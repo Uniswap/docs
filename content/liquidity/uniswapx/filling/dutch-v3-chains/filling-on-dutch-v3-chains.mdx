@@ -32,6 +32,12 @@ Use one of the following chain IDs: Arbitrum `42161`, Arc `5042`, Avalanche `431
 
 Decode the `encodedOrder` field returned from the endpoint with the [UniswapX SDK](https://github.com/Uniswap/sdks/tree/main/sdks/uniswapx-sdk). Each order represents a fillable user trade.
 
+<Callout type="warn" title="Price orders the way the reactor resolves them">
+Orders with a non-zero `startingBaseFee` or `adjustmentPerGweiBaseFee` on any input or output are not supported. Check both fields on every order you decode, wherever you obtained it. If either is non-zero, skip the order or price it with an onchain simulation.
+
+The reactor adjusts amounts for the difference between the block base fee and `startingBaseFee`, keeps them within the input `maxAmount` and output `minAmount` bounds, and applies the exclusivity override. To get the same amounts, use `@uniswap/uniswapx-sdk` 4.0.1 or later and pass `blockBaseFee` and `filler` (the address that calls the reactor, usually your executor contract) to `resolve()`, or simulate onchain with `UniswapXOrderQuoter.quote`.
+</Callout>
+
 ## Filling orders
 
 To execute a discovered order, call the [`execute`](https://github.com/Uniswap/UniswapX/blob/main/src/reactors/BaseReactor.sol#L31) method of the reactor specified in the retrieved `encodedOrder` body. Always confirm the reactor address from the retrieved order before submitting.
@@ -75,7 +81,7 @@ If you already fill on mainnet, the integration is the same with the following a
 
 - **Block-based timing**: The reactor uses block numbers for both exclusivity and decay. Cosigner data carries only `decayStartBlock`; there is no separate end time, since the decay end is implied by the curve. See [`dutchBlockDecay.ts`](https://github.com/Uniswap/sdks/blob/main/sdks/uniswapx-sdk/src/utils/dutchBlockDecay.ts).
 - **Cosignature digest includes the chain ID**: The digest hashes in `chainid` as `orderHash || chainid || cosignerData`. See `cosignerDigest()` in [`V3DutchOrder.ts`](https://github.com/Uniswap/sdks/blob/main/sdks/uniswapx-sdk/src/order/V3DutchOrder.ts).
-- **Base fee adjustment is unused for now**: DutchV3 supports a dynamic base fee adjustment on inputs and outputs. It is not used today, so set `startingBaseFee` and `adjustmentPerGweiBaseFee` to zero on every input and output to keep it a no-op.
+- **Base fee adjustment is unused for now**: DutchV3 supports a dynamic base fee adjustment on inputs and outputs. It is not used today, so set `startingBaseFee` and `adjustmentPerGweiBaseFee` to zero on every input and output to keep it a no-op. Orders with non-zero values are not supported.
 - **Same quote response budget**: Quote responses must be returned within 500ms, the same budget as Ethereum.
 - **No timeouts**: Answer every quote request, including the ones you do not want to quote. See [Become a Quoter](/docs/liquidity/uniswapx/filling/mainnet/become-a-quoter#performance-expectations) for the full response expectations.
 
