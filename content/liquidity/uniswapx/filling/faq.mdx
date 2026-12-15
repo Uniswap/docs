@@ -6,7 +6,7 @@ faqs:
   - question: How do I get orders?
     answer: Fillers should start with polling for orders and rate limit at 4 RPS. The orders endpoint serves cached responses, and requests above 4 RPS return 429. Each response returns at most the last 50 orders, ordered by most recent.
   - question: Do I need an API key to poll for orders?
-    answer: No. The orders API is a separate service from the Trading API, and polling for open orders requires no API key. Raising a Trading API key's rate limit does not increase your polling throughput.
+    answer: No. The orders API is a separate service from the Trading API, and polling for open orders requires no API key. Raising a Trading API key's rate limit does not increase your polling throughput. The orders endpoint limits by client IP, so every request from the same egress IP shares one budget no matter which Trading API key, if any, is attached.
   - question: How do I become a quoter?
     answer: Apply at https://developers.uniswap.org/quoter. Uniswap Labs reviews each application and selects quoters, who compete for an exclusivity window on each order. After the window ends, any filler can fill the order. For questions, email quoters@uniswap.org.
   - question: Which orders endpoint should I use?
@@ -94,7 +94,7 @@ faqs:
 
   <div style={{ marginInlineStart: '1rem' }}>
 
-  No. The orders API is a separate service from the Trading API, and polling for open orders requires no API key. Raising a Trading API key's rate limit does not increase your polling throughput.
+  No. The orders API is a separate service from the Trading API, and polling for open orders requires no API key. Raising a Trading API key's rate limit does not increase your polling throughput. The orders endpoint limits by client IP, so every request from the same egress IP shares one budget no matter which Trading API key, if any, is attached.
 
   </div>
 
