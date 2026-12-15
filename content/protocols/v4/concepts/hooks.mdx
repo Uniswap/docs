@@ -84,7 +84,7 @@ The introduction of hooks in Uniswap v4 opens up a world of possibilities for de
 - Derivative and synthetic asset platforms built on top of Uniswap v4 liquidity.
 - Lending hooks integrated with Uniswap v4 pools.
 
-As a hook developer you can easily bootstrap the codebase of an entirely new DeFi protocol through hook designs, which subsequently drives down your audit costs and allows you to develop faster. However, it's important to note that just because you made a hook, that does not mean you will get liquidity routed to your hook from the Uniswap frontend.
+As a hook developer you can easily bootstrap the codebase of an entirely new DeFi protocol through hook designs, which subsequently drives down your audit costs and allows you to develop faster. Deploying a hook does not mean liquidity gets routed to it. The Uniswap Labs routing algorithm picks up many hooks automatically, and some need a manual review by the Uniswap Labs team before routing considers pools that use them. Check the [routing criteria](https://support.uniswap.org/hc/en-us/articles/48291859140621-Routing-for-hooked-pools) and, if your hook needs a review, [submit your hook](/hook-allowlist).
 
 ## FAQ
 

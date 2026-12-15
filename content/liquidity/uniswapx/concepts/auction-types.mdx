@@ -102,5 +102,5 @@ The exclusive filler has a short exclusivity window before decay begins. After i
 The cosigner sets the exclusivity window per order, so these values can change. On the DutchV3 chains the window and decay are counted in blocks, and the wall-clock duration follows each chain's block time.
 
 <Callout type="info" title="Base fee adjustment is unused">
-The DutchV3 reactor supports a dynamic base fee adjustment on inputs and outputs. It is not used today. Set `startingBaseFee` and `adjustmentPerGweiBaseFee` to zero on every input and output to keep it a no-op.
+The DutchV3 reactor supports a dynamic base fee adjustment on inputs and outputs. It is not used today. Set `startingBaseFee` and `adjustmentPerGweiBaseFee` to zero on every input and output to keep it a no-op. Orders with non-zero values are not supported. Fillers should price Dutch V3 orders as described in [Filling Dutch V3 Auctions](/docs/liquidity/uniswapx/filling/dutch-v3-chains/filling-on-dutch-v3-chains#retrieving-signed-orders).
 </Callout>
