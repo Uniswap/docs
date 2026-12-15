@@ -46,6 +46,10 @@ See the [Releaser contract source](https://github.com/Uniswap/protocol-fees/tree
 
 `Firepit.threshold()` is the minimum UNI amount required to call `release()`. Governance can update this threshold through the configured governance flow.
 
+### Decaying Threshold
+
+Governance can hand a releaser's threshold to a `DecayingThresholdSetter`, which starts it high and halves it every half-life down to a floor, then returns control to governance. Searchers call the setter's permissionless `poke()` to write the current value before `release()`. See [X Layer Decaying Release Threshold](/docs/protocols/protocol-fee/guides/x-layer-decaying-threshold).
+
 ### Release
 
 `Firepit.release()` is user-triggered. The caller submits the transaction with their signer and burns the required UNI amount to withdraw configured assets from the releaser flow.

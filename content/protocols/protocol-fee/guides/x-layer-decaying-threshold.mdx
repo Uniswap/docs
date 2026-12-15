@@ -1,0 +1,203 @@
+---
+title: X Layer Decaying Release Threshold
+sidebarTitle: X Layer Decaying Threshold
+description: X Layer decaying threshold for protocol fee releases. Track the falling UNI threshold, then call poke() and release() in one transaction.
+---
+
+On X Layer (chain ID 196), releasing protocol fees works differently for a limited period. The amount of UNI you burn to release the fees in the TokenJar starts at 400,000 UNI and falls over about 15.4 days until it reaches 2,000 UNI, where it stays. Searchers track that falling threshold and release when the assets in the TokenJar are worth more than the UNI they burn.
+
+This guide is for searchers who already release fees on other chains.
+
+To read the current decayed threshold, call `currentThreshold()` on the `DecayingThresholdSetter`. The releaser's `threshold()` only changes when someone calls `poke()`, so it can be above the setter's live `currentThreshold()`. To pay the live decayed value, call `poke()` in the same transaction as `release()`.
+
+When the assets in the TokenJar are worth more than the current threshold, a release takes two calls:
+
+1. `DecayingThresholdSetter.poke()` writes the live threshold to the releaser.
+2. `XLayerReleaser.release()` burns that amount of UNI and sends the assets to your recipient.
+
+To execute these calls in the same transaction, a custom contract or 7702 batch will be needed, generic multicall won't work as `release` pulls UNI from `msg.sender`. Alternatively you can execute 2 individual transactions.
+
+<Callout type="note">
+This applies once Uniswap governance [proposal 103](https://vote.uniswapfoundation.org/proposals/103) executes on X Layer. It sets the new releaser on the TokenJar, then calls `start()` on the setter.
+
+The decay is live when `TokenJar.releaser()` returns `0x6d01c9682925CfffC483872F27135Bfcec839f68` and the setter's `startTime()` is nonzero.
+</Callout>
+
+## Contracts
+
+| Contract | Address |
+|---|---|
+| XLayerReleaser | [0x6d01c9682925CfffC483872F27135Bfcec839f68](https://web3.okx.com/explorer/x-layer/evm/address/0x6d01c9682925CfffC483872F27135Bfcec839f68) |
+| DecayingThresholdSetter | [0xeaa9e5a405F65C49A19bE5C2B02A3Eb2a0E63A13](https://web3.okx.com/explorer/x-layer/evm/address/0xeaa9e5a405F65C49A19bE5C2B02A3Eb2a0E63A13) |
+| TokenJar | [0x8Dd8B6D56e4a4A158EDbBfE7f2f703B8FFC1a754](https://web3.okx.com/explorer/x-layer/evm/address/0x8Dd8B6D56e4a4A158EDbBfE7f2f703B8FFC1a754) |
+| UNI (unified bridge wrapped UNI) | [0x2548C94A3092494dB3aF864cc2cF781a72f55678](https://web3.okx.com/explorer/x-layer/evm/address/0x2548C94A3092494dB3aF864cc2cF781a72f55678) |
+| Unified bridge (Ethereum) | [0x2a3DD3EB832aF982ec71669E178424b10Dca2EDe](https://etherscan.io/address/0x2a3DD3EB832aF982ec71669E178424b10Dca2EDe) |
+
+The releaser pulls the unified bridge's wrapped UNI, not the OP Stack bridged UNI at `0x57FB37d035e6Ad0E687E0a50dC3F515691deB815` that the previous releaser used. Contract source: [`DecayingThresholdSetter.sol`](https://github.com/Uniswap/protocol-fees/blob/main/src/DecayingThresholdSetter.sol) and [`XLayerReleaser.sol`](https://github.com/Uniswap/protocol-fees/blob/main/src/releasers/XLayerReleaser.sol).
+
+## How the Threshold Decays
+
+| Parameter | Value |
+|---|---|
+| `START_THRESHOLD` | 400,000 UNI (`400000e18`) |
+| `FLOOR_THRESHOLD` | 2,000 UNI (`2000e18`) |
+| `HALF_LIFE` | 172,800 seconds (2 days) |
+
+The threshold halves every `HALF_LIFE` and falls linearly within each half-life:
+
+```solidity
+elapsed = block.timestamp - startTime;
+base = START_THRESHOLD >> (elapsed / HALF_LIFE);
+threshold = base - base * (elapsed % HALF_LIFE) / (2 * HALF_LIFE);
+if (threshold < FLOOR_THRESHOLD) threshold = FLOOR_THRESHOLD;
+```
+
+| Time after `start()` | Threshold (UNI) |
+|---|---|
+| 0 | 400,000 |
+| 1 day | 300,000 |
+| 2 days | 200,000 |
+| 4 days | 100,000 |
+| 6 days | 50,000 |
+| 8 days | 25,000 |
+| 10 days | 12,500 |
+| 12 days | 6,250 |
+| 14 days | 3,125 |
+| 1,334,016 seconds (about 15.4 days) | 2,000 (floor) |
+
+`currentThreshold()` on the setter returns the live value. Before `start()`, it returns `START_THRESHOLD`.
+
+## Release Steps
+
+### Bridge UNI to X Layer
+
+Bridge UNI from Ethereum to X Layer through the unified bridge, which mints the wrapped UNI listed above. On Ethereum, the bridge is at [0x2a3DD3EB832aF982ec71669E178424b10Dca2EDe](https://etherscan.io/address/0x2a3DD3EB832aF982ec71669E178424b10Dca2EDe), the same address as on X Layer. X Layer's network ID in the unified bridge is 3. Approve Ethereum UNI to the bridge, then call `bridgeAsset`:
+
+```bash
+cast send 0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984 \
+    "approve(address,uint256)(bool)" \
+    0x2a3DD3EB832aF982ec71669E178424b10Dca2EDe <AMOUNT> \
+    --rpc-url <ETHEREUM_RPC_URL>
+
+cast send 0x2a3DD3EB832aF982ec71669E178424b10Dca2EDe \
+    "bridgeAsset(uint32,address,uint256,address,bool,bytes)" \
+    3 <RECIPIENT_ON_X_LAYER> <AMOUNT> 0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984 true 0x \
+    --rpc-url <ETHEREUM_RPC_URL>
+```
+
+The wrapped UNI is available on X Layer once the deposit is claimed there. The `XLayerReleaser` contract notes say the bridge service auto-claims deposits into an L2. Do this ahead of time: you need at least the threshold you plan to pay. Gas on X Layer is paid in OKB.
+
+### Approve the releaser
+
+The releaser pulls UNI with `transferFrom(msg.sender, releaser, threshold)`. Approve the new releaser on the wrapped UNI token. If a contract calls `release()`, that contract is `msg.sender`, so it must hold the UNI and give the approval.
+
+```bash
+cast send 0x2548C94A3092494dB3aF864cc2cF781a72f55678 \
+    "approve(address,uint256)(bool)" \
+    0x6d01c9682925CfffC483872F27135Bfcec839f68 <AMOUNT> \
+    --rpc-url <XLAYER_RPC_URL>
+```
+
+### Read the threshold and nonce
+
+```bash
+# Live threshold on the decay curve
+cast call 0xeaa9e5a405F65C49A19bE5C2B02A3Eb2a0E63A13 "currentThreshold()(uint256)" --rpc-url <XLAYER_RPC_URL>
+
+# Threshold release() charges today: the last value written
+cast call 0x6d01c9682925CfffC483872F27135Bfcec839f68 "threshold()(uint256)" --rpc-url <XLAYER_RPC_URL>
+
+# Nonce to pass to release()
+cast call 0x6d01c9682925CfffC483872F27135Bfcec839f68 "nonce()(uint256)" --rpc-url <XLAYER_RPC_URL>
+
+# Decay status
+cast call 0xeaa9e5a405F65C49A19bE5C2B02A3Eb2a0E63A13 "startTime()(uint256)" --rpc-url <XLAYER_RPC_URL>
+cast call 0xeaa9e5a405F65C49A19bE5C2B02A3Eb2a0E63A13 "controlReturned()(bool)" --rpc-url <XLAYER_RPC_URL>
+```
+
+The nonce works as on other chains: read `nonce()` offchain, associate it with the assets you plan to release, and pass it as calldata. See the [nonce guidance](/docs/protocols/protocol-fee/guides/getting-started).
+
+## Example Contract
+
+A minimal example that pokes and releases in one transaction, with a cap on the threshold it accepts. It is not audited.
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Currency} from "v4-core/types/Currency.sol";
+
+interface IERC20 {
+    function approve(address spender, uint256 amount) external returns (bool);
+    function transfer(address to, uint256 amount) external returns (bool);
+}
+
+interface IDecayingThresholdSetter {
+    function poke() external returns (uint256);
+    function controlReturned() external view returns (bool);
+}
+
+interface IXLayerReleaser {
+    function threshold() external view returns (uint256);
+    function release(uint256 nonce, Currency[] calldata assets, address recipient) external;
+}
+
+contract XLayerReleaseExample {
+    IERC20 constant UNI = IERC20(0x2548C94A3092494dB3aF864cc2cF781a72f55678);
+    IDecayingThresholdSetter constant SETTER =
+        IDecayingThresholdSetter(0xeaa9e5a405F65C49A19bE5C2B02A3Eb2a0E63A13);
+    IXLayerReleaser constant RELEASER = IXLayerReleaser(0x6d01c9682925CfffC483872F27135Bfcec839f68);
+    address immutable OWNER = msg.sender;
+
+    error Unauthorized();
+    error ThresholdTooHigh(uint256 threshold);
+
+    /// @dev This contract pays the threshold, so it must hold enough wrapped UNI.
+    constructor() {
+        UNI.approve(address(RELEASER), type(uint256).max);
+    }
+
+    /// @param nonce Read offchain from RELEASER.nonce(), never inside this call.
+    function pokeAndRelease(
+        uint256 nonce,
+        Currency[] calldata assets,
+        address recipient,
+        uint256 maxThreshold
+    ) external {
+        if (msg.sender != OWNER) revert Unauthorized();
+        // poke() reverts once control is returned to governance.
+        uint256 threshold = SETTER.controlReturned() ? RELEASER.threshold() : SETTER.poke();
+        if (threshold > maxThreshold) revert ThresholdTooHigh(threshold);
+        RELEASER.release(nonce, assets, recipient);
+    }
+
+    function withdraw(address to, uint256 amount) external {
+        if (msg.sender != OWNER) revert Unauthorized();
+        require(UNI.transfer(to, amount));
+    }
+}
+```
+
+## Edge Cases
+
+### Before the decay starts
+
+`poke()` reverts with `NotStarted` and `currentThreshold()` returns 400,000 UNI.
+
+### After a release
+
+The decay does not reset. The threshold keeps falling on the same curve, and later releases pay the value at that time.
+
+### At the floor
+
+The first `poke()` at the floor writes 2,000 UNI and returns ownership and the threshold setter role of the releaser to governance. After that, `controlReturned()` is true and `poke()` reverts with `ControlAlreadyReturned`, so a bundle that always pokes reverts. Check `controlReturned()` and call `release()` directly once it is true.
+
+## What Happens to the Burned UNI
+
+After each release, the releaser bridges the UNI it collected to `0xdead` on Ethereum through the unified bridge, which burns the wrapped UNI on X Layer. The transfer to `0xdead` finalizes with a separate, permissionless `claimAsset` transaction on Ethereum. There is no challenge period, and searchers do not need to submit the claim.
+
+## Where to Go Next
+
+- [Get Started with the Protocol Fee System](/docs/protocols/protocol-fee/guides/getting-started)
+- [Protocol Fee Overview](/docs/protocols/protocol-fee/overview)
+- [Deployments](/docs/protocols/protocol-fee/deployments)

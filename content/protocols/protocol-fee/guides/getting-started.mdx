@@ -26,6 +26,10 @@ Integrating *contracts* should **NEVER** read the `nonce` at the time of the tra
 The `Firepit` contract requires integrators to hold a minimum amount of UNI to call `release()`.
 Participants can view the `threshold` by calling [`Firepit.threshold()`](/docs/protocols/protocol-fee/overview#threshold)
 
+<Callout type="note">
+On X Layer, once governance proposal 103 executes, a `DecayingThresholdSetter` controls the releaser's threshold. The releaser's `threshold()` only changes when someone calls `poke()`, so it can be above the setter's live `currentThreshold()`. To pay the live value, call `poke()` in the same transaction as `release()`. See [X Layer Decaying Release Threshold](/docs/protocols/protocol-fee/guides/x-layer-decaying-threshold).
+</Callout>
+
 ```solidity
 uint256 threshold = IFirepit(address(0x0D5Cd355e2aBEB8fb1552F56c965B867346d6721)).threshold();
 ```
