@@ -732,6 +732,17 @@ Both endpoints support it with the same rules, so use whichever fits your integr
 
 When it works, the swapper gets at least the quoted minimum output, and if the bridge over-delivers the extra is swapped too. If anything fails, the whole transaction reverts and nothing moves.
 
+<Callout title="The minimum output doesn't grow with over-delivery" type="warn">
+
+The minimum output is fixed at quote time from `amount` and `slippageTolerance`. If more than `amount` arrives, the extra gets swapped, but the minimum stays where it was. That original floor is the only protection on the extra, so on a chain with a public mempool someone can sandwich the fill and keep most of what the extra would have added. The swapper still gets at least the quoted minimum.
+
+To keep that exposure small:
+
+- If your bridge solution guarantees a minimum delivery, set `amount` to that minimum and add `enforceExactIn: true`. Then only the over-delivery above it is exposed.
+- Submit fills through a private RPC or builder where the chain supports it, not the public mempool.
+
+</Callout>
+
 <Callout title="Atomicity is on you" type="warn">
 
 Fund the router and execute the calldata in the same transaction, and never continue past a failed call. If funding and execution split across transactions, or a failure is swallowed, the deposited funds sit in a permissionless contract where anyone can take them. Your users' protection depends on your fill reverting as a unit.

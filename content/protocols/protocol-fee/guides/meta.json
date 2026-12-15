@@ -1,4 +1,4 @@
 {
   "title": "Guides",
-  "pages": ["getting-started", "read-asset-balances"]
+  "pages": ["getting-started", "read-asset-balances", "x-layer-decaying-threshold"]
 }
