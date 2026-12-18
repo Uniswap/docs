@@ -1,21 +1,21 @@
 ---
 title: Request for Quote (RFQ)
-description: Learn how UniswapX RFQ separates indicative and hard quotes to improve reliability on Ethereum swaps.
+description: Learn how UniswapX runs its RFQ auction to deliver competitive prices on every UniswapX chain.
 ---
 
-**UniswapX RFQ V2** improves quote handling by redesigning order quote flow to reduce quoter gaming. It minimizes the time between quote submission and required fill, targeting high fill rates and making Ethereum mainnet trading more efficient and reliable.
+**UniswapX RFQ V2** improves quote handling by redesigning order quote flow to reduce quoter gaming. It minimizes the time between quote submission and required fill, targeting high fill rates on every UniswapX chain.
 
 To achieve this, the quoting flow is divided into two phases:
 
 1. **Indicative Quotes**: Provided pre-signature when the swapper is exploring quotes but has not committed to trading. Quoters can participate here without being held fully accountable.
 2. **Hard Quotes**: Provided post-signature when the swapper has committed to trading. Quoters are held fully accountable for these quotes.
 
-Since hard quotes are provided post-signature, they are instantly executable by fillers removing the risk of market movements causing the order to fail.
+Because the final quote round runs post-signature, the winning quoter can fill the order right away, which reduces the risk that market movements leave it unfilled.
 
 To prevent gaming, quoters cannot distinguish between indicative and hard quotes. As a result, they must always assume all quotes are hard and provide competitive prices.
 
 <Callout type="info" title="Current Status">
-UniswapX RFQ V2 is the default version running on Ethereum mainnet across Uniswap interfaces.
+This two-phase RFQ runs on every UniswapX chain. Ethereum orders settle through the `V2DutchOrderReactor`, and orders on the other chains through the `V3DutchOrderReactor`, which measures exclusivity and decay in blocks.
 </Callout>
 
 ## V2 Flow
@@ -26,13 +26,14 @@ See the [`V2DutchOrderReactor`](https://github.com/Uniswap/UniswapX/blob/main/sr
 </Callout>
 
 1. The user requests a quote from the interface.  
-2. The Uniswap Backend (URA) runs an indicative RFQ auction, soliciting quotes for the best price. (**Note:** Quoters do not know whether the RFQ is indicative or hard, forcing them to always provide competitive prices.)
+2. The Uniswap backend runs an indicative RFQ auction, soliciting quotes for the best price. (**Note:** Quoters cannot tell which round a request belongs to, so they must always provide competitive prices.)
 3. The quotes from the RFQ process parameterize an [initial quote](https://github.com/Uniswap/UniswapX/blob/33fa564cfaa6d58f6e3fcf7e7988cb5fc1c61de7/src/lib/V2DutchOrderLib.sol#L31) order shown to the user.  
 4. The user signs the order and submits it.  
-5. The Uniswap Backend (GPA) runs a second "hard" RFQ process, soliciting new quotes.  
+5. The Uniswap backend runs a second RFQ round on the signed order, soliciting new quotes.  
 6. Quoters return updated prices.  
-   * If the price is within or improves on the user’s signed parameters, it is finalized and added to the order’s [CosignerData](https://github.com/Uniswap/UniswapX/blob/33fa564cfaa6d58f6e3fcf7e7988cb5fc1c61de7/src/lib/V2DutchOrderLib.sol#L20).  
-   * If the price moves outside the signed parameters, the order fails, and the user must try again.  
+   * If the winning quote from this round improves the outcome for the swapper, the improved amount and the winning quoter are added to the order’s [CosignerData](https://github.com/Uniswap/UniswapX/blob/33fa564cfaa6d58f6e3fcf7e7988cb5fc1c61de7/src/lib/V2DutchOrderLib.sol#L20), and that quoter gets the exclusivity window.  
+   * Orders can also be posted without an exclusive filler; those go straight to the Dutch auction decay.  
+   * If no quoter returns a quote in this round, the order is not posted and the submission fails with "No quotes available". The user must request a new quote.  
 7. The finalized order containing CosignerData is posted to the filler network for execution.  
 8. The winning filler executes the order.
 

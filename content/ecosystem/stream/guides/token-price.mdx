@@ -1,0 +1,178 @@
+---
+title: Streaming a Token Price
+sidebarTitle: Token Price
+description: A small Stream client that prints USDT's live USD price on Ethereum, starting from the latest price, skipping stale ones and moving to a new connection before the old one expires.
+type: how-to
+---
+
+In this guide you write a small Stream client that prints USDT's USD price on Ethereum each time it is repriced. Besides authenticating with your API key, it does the four things a long-running client needs:
+
+- **Reconnects** when its connection closes.
+- **Moves before expiry.** A connection lives for about an hour (54 to 66 minutes), and Stream announces the end with a `reconnect` frame 30 seconds ahead, or 5 seconds ahead during a deploy. The client opens a new connection and keeps reading the old one until the new one's subscription is confirmed, so it's never left without a price.
+- **Starts from the latest price.** Each connection subscribes with `"from": "last"`, so the topic's latest price, kept for a day, arrives at once instead of with the next publish.
+- **Keeps the freshest price.** The topic repeats a price about every 30 seconds even when nothing moved it, and its `priceTime` can go backwards from one message to the next. The client prints a price only when its `priceTime` is newer than the last one printed.
+
+It does nothing else, such as validating payloads.
+
+## Setup
+
+The client runs in Node with the [`ws`](https://github.com/websockets/ws) package, which can send the API key header that a browser's `WebSocket` can't:
+
+```bash
+npm install ws
+```
+
+Put your Uniswap API key in the `UNISWAP_API_KEY` environment variable.
+
+## Client
+
+The client subscribes to [`price.token.1.0xdac17f958d2ee523a2206206994597c13d831ec7`](/docs/ecosystem/stream/all-topics/token-price): USDT on Ethereum (chain `1`).
+
+```typescript
+import WebSocket from 'ws'
+
+const STREAM_URL = 'wss://rpc.uniswap.org/stream'
+const TOPIC = 'price.token.1.0xdac17f958d2ee523a2206206994597c13d831ec7'
+
+type Ack = { ok: string[]; err: { t: string; code: string; msg: string }[] }
+type Price = { price: string; priceTime: string }
+
+// The connection whose subscription Stream last confirmed.
+let current: WebSocket | undefined
+// The priceTime of the last price printed, in Unix milliseconds.
+let lastPriceTime = 0
+
+function printIfNewer({ price, priceTime }: Price): void {
+  // Skip a repeat of the price already printed, and a price older than it.
+  const time = Date.parse(priceTime)
+  if (time <= lastPriceTime) {
+    return
+  }
+  lastPriceTime = time
+  console.log(priceTime, `USDT = $${price}`)
+}
+
+function connect(): void {
+  const socket = new WebSocket(STREAM_URL, { headers: { 'x-api-key': process.env.UNISWAP_API_KEY ?? '' } })
+
+  function subscribe(): void {
+    // "last" replays the latest price first, then sends each new one.
+    socket.send(JSON.stringify({ op: 'subscribe', id: 1, topics: [{ t: TOPIC, from: 'last' }] }))
+  }
+
+  function resubscribeSoon(): void {
+    setTimeout(subscribe, 1000)
+  }
+
+  function onAck({ ok, err }: Ack): void {
+    // A refused topic, such as auth_required without a key, is listed in err.
+    for (const refused of err) {
+      console.error(refused.t, refused.code, refused.msg)
+    }
+    if (err.some((refused) => refused.code === 'auth_unavailable')) {
+      // The key couldn't be checked, so this connection opened as anonymous: close it,
+      // and the close handler opens a new one unless another is delivering prices.
+      socket.close()
+      return
+    }
+    if (!ok.includes(TOPIC)) {
+      // Keep the connection that still works, and ask again in a second.
+      resubscribeSoon()
+      return
+    }
+    // Subscribed here: this connection takes over, and the one it replaces can go.
+    const previous = current
+    current = socket
+    // A re-subscribe after revoked is acked on this same connection: keep it open.
+    if (previous !== socket) {
+      previous?.close()
+    }
+  }
+
+  socket.on('open', subscribe)
+
+  socket.on('message', (data) => {
+    const frame = JSON.parse(data.toString())
+    // Until its subscription is confirmed, or once replaced, a connection only reads acks.
+    if (socket !== current && frame.op !== 'ack') {
+      return
+    }
+
+    // A topic message has no op, only the topic t it was published on.
+    if (frame.t) {
+      switch (frame.t) {
+        case TOPIC:
+          return printIfNewer(frame.d)
+      }
+      return
+    }
+
+    switch (frame.op) {
+      case 'ack':
+        return onAck(frame)
+      case 'reconnect':
+        // This connection closes in frame.in seconds: move to a new one first.
+        return connect()
+      case 'revoked':
+        // The credential no longer allows the topic; the connection stays open.
+        console.error(TOPIC, frame.code, frame.msg)
+        return resubscribeSoon()
+    }
+  })
+
+  // A refused handshake or a network failure emits 'error', then 'close'.
+  // Without this listener, Node would exit on the error instead of reconnecting.
+  socket.on('error', (err) => console.error(err.message))
+
+  socket.on('close', () => {
+    if (socket === current) {
+      current = undefined
+    }
+    // Reconnect unless another connection is still delivering prices.
+    if (current === undefined) {
+      setTimeout(connect, 1000)
+    }
+  })
+}
+
+connect()
+```
+
+## Run it
+
+Save it as `price.ts` and run it with a TypeScript runner such as `tsx`:
+
+```bash
+UNISWAP_API_KEY=YOUR_API_KEY npx tsx price.ts
+```
+
+The latest price prints at once, then a line each time USDT is repriced:
+
+```
+2026-12-15T21:41:47.000Z USDT = $0.9989114323200919
+2026-12-15T21:42:23.000Z USDT = $0.9989124762670344
+2026-12-15T21:42:35.000Z USDT = $0.9989244896254831
+2026-12-15T21:43:23.000Z USDT = $0.9989189267881914
+```
+
+Stream sends the price at least about every 30 seconds, but the client prints only a newer `priceTime`, so a quiet stretch with no swap prints nothing.
+
+## How the pieces fit
+
+| Situation | What the client does |
+| --- | --- |
+| The connection drops | `close` fires on the current connection, which reconnects after a second and starts from `last` again. Prices published while it was down are skipped; the replayed latest price supersedes them, and prints unless it was already printed. |
+| The `ack` refuses the topic, for example `auth_required` when no key was sent, or `history_unavailable` for a moment | The reason is logged and the client subscribes again a second later on the same connection. Any connection already delivering prices keeps doing so. See [Connection Lifecycle](/docs/ecosystem/stream/concepts/connection-lifecycle) for each code. |
+| The `ack` refuses the topic with `auth_unavailable` | Stream couldn't check the key, so the connection opened as anonymous and re-subscribing on it can't help. The client closes it, and `close` reconnects after a second unless another connection is still delivering prices. |
+| The handshake is refused (`401`, `503`) or the network fails | `error` logs the reason, then `close` reconnects after a second, unless another connection is still delivering prices. |
+| A `revoked` frame names the topic | The reason is logged and the client subscribes again a second later on the same connection, which keeps failing, and logging why, until the key allows the topic again. |
+| A `reconnect` frame arrives | A new connection opens and subscribes from `last`, while the old one keeps printing prices. When the new connection's `ack` accepts the topic, it becomes current and the old one closes; that `close` doesn't reconnect, since a connection is still delivering prices. |
+| A message repeats the price, carries an older `priceTime`, or is the replayed latest price already printed | It is skipped, since its `priceTime` isn't newer than the last price printed. |
+
+See [History and Replay](/docs/ecosystem/stream/concepts/history-and-replay) for every way a subscription can start, and [Connection Lifecycle](/docs/ecosystem/stream/concepts/connection-lifecycle) for the other control frames.
+
+## Next steps
+
+- On a topic that keeps every message, such as [`heartbeat`](/docs/ecosystem/stream/all-topics/heartbeat), subscribe `after` the last version instead of from `last`, so the messages published while you were disconnected are replayed ([Resume after a reconnect](/docs/ecosystem/stream/concepts/history-and-replay#resume-after-a-reconnect)).
+- Follow many tokens on one connection: put all their topics in one `subscribe`, and keep the last `priceTime` per topic.
+- Treat a long silence, for example 60 seconds without any frame, as a dead connection and reconnect.

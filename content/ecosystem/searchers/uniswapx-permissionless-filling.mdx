@@ -1,0 +1,55 @@
+---
+title: Permissionless UniswapX Filling
+sidebarTitle: UniswapX Filling
+description: Fill UniswapX orders as a permissionless filler or MEV searcher, without quoter access. When orders open, how to find them, and how to fill.
+type: how-to
+keywords: ["UniswapX", "filler", "permissionless", "searcher", "MEV", "Dutch auction", "exclusivity", "exclusivityOverrideBps"]
+---
+
+Anyone can fill a UniswapX order without being an approved [quoter](/docs/liquidity/uniswapx/filling/become-a-quoter). Quoters compete in an RFQ for an exclusivity window on each order. Once that window ends, or when an order never had one, any filler can fill it while it decays in an open Dutch auction. The [Fillers Overview](/docs/liquidity/uniswapx/filling/overview) and the per-chain guides have the full integration.
+
+## When an Order Opens to Any Filler
+
+The reactor checks filling rights on every fill. You can fill an order when any of these holds:
+
+- **No exclusive filler.** `cosignerData.exclusiveFiller` is the zero address. The cosigner assigns an exclusive filler only when the winning quote improves on the amounts the swapper signed, so these orders are open from the start.
+- **Exclusivity has ended.** The window ends when the decay starts (see the table below).
+- **You pay the override.** During the window, a non-exclusive filler can still fill if `exclusivityOverrideBps` is greater than zero. The reactor scales each output amount up by that many basis points, so the swapper receives more. If it is zero, the fill reverts with `NoExclusiveOverride`.
+
+The reactor compares the exclusive filler with the address that calls it. If you fill through an executor contract, the executor address is the filler.
+
+| Chain | Order type | Exclusivity ends at |
+|---|---|---|
+| Ethereum | `Dutch_V2` | `decayStartTime` |
+| Arbitrum, Arc, Avalanche, Base, BNB Smart Chain, Ink, Monad, Robinhood Chain, Tempo, Unichain | `Dutch_V3` | `decayStartBlock` |
+
+The cosigner sets the decay start and `exclusivityOverrideBps` per order, so read both from each order.
+
+## Find Open Orders
+
+Poll the UniswapX Orders Endpoint with the chain ID and order type of the chain you fill:
+
+```bash
+curl "https://api.uniswap.org/v2/orders?orderStatus=open&chainId=8453&orderType=Dutch_V3&limit=50"
+```
+
+The endpoint returns one page of the newest matching orders and does not paginate. Keep your polling within the limits in the [Fillers Overview](/docs/liquidity/uniswapx/filling/overview#order-discovery), which also lists the chain IDs. On Ethereum, limit orders are served separately from `https://api.uniswap.org/v2/limit-orders`; see [Filling on Mainnet](/docs/liquidity/uniswapx/filling/mainnet/filling-on-mainnet#limit-orders).
+
+The JSON `cosignerData` in the response shows `exclusiveFiller` and the decay start, but not `exclusivityOverrideBps`. Decode the `encodedOrder` field with the [UniswapX SDK](https://github.com/Uniswap/sdks/tree/main/sdks/uniswapx-sdk) to read every cosigner field and the reactor address before you price the order.
+
+## Submit a Fill
+
+Call the reactor named in the decoded order, either with `execute` from your own inventory or with `executeWithCallback` from an executor contract that implements `IReactorCallback`. The reactor applies any exclusivity override and transfers each output amount from the caller to the order's recipients; if an output cannot be delivered, the transaction reverts. The [filler execution strategy](/docs/liquidity/uniswapx/filling/mainnet/filling-on-mainnet#filler-execution-strategy) covers both paths with examples.
+
+On DutchV3 chains, read the pricing callout in [Filling Dutch V3 Auctions](/docs/liquidity/uniswapx/filling/dutch-v3-chains/filling-on-dutch-v3-chains#retrieving-signed-orders) before you price an order. Reactor addresses are on the [UniswapX Deployments](/docs/liquidity/uniswapx/deployments) page.
+
+## Stay Updated
+
+<Callout type="info" title="Searcher updates on Telegram">
+The Uniswap Foundation announces new searcher opportunities in its [searcher updates channel](https://t.me/uniswapsearcherupdates) on Telegram. [Searchers](/docs/ecosystem/searchers) lists the other opportunities on Uniswap.
+</Callout>
+
+## Where to Go Next
+
+- [Auction types](/docs/liquidity/uniswapx/concepts/auction-types)
+- [Filler FAQ](/docs/liquidity/uniswapx/filling/faq)

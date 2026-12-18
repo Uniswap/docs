@@ -1,0 +1,48 @@
+---
+title: Connection Lifecycle
+description: How a Stream connection is accepted, kept alive, moved and closed, and every error code Stream sends.
+---
+
+## Opening a connection
+
+Stream checks your credential during the WebSocket handshake. It refuses a handshake with an HTTP status before the connection opens:
+
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| `401` | The API key is invalid | Check the key |
+| `503` | Stream is at capacity or restarting | Retry after a short, random delay |
+
+If Stream can't check your key just then, the connection opens as anonymous (`"auth": "anon"` in `welcome`), and topics that need a key are refused with `auth_unavailable`. Reconnect after a short delay.
+
+While a connection is open, Stream rechecks its credential every minute. If the key is revoked, Stream ends just the subscriptions it no longer allows, with a `revoked` frame, and the connection stays open.
+
+## Control frames
+
+Besides data frames, Stream sends these control frames, each with an `op`:
+
+| Frame | Meaning | What to do |
+| --- | --- | --- |
+| `{"op":"hb","ts":…}` | Nothing else was sent for 20 seconds. `ts` is the server's clock in Unix milliseconds. | Treat a long silence (for example 60 seconds) as a dead connection and reconnect. |
+| `{"op":"reconnect","in":30,"reason":"max_lifetime"}` | The connection closes in `in` seconds: 30 at its lifetime limit of about an hour (`max_lifetime`), 5 for a deploy (`deploy`). | Open a new connection, subscribe again, then close the old one. See [Resume after a reconnect](/docs/ecosystem/stream/concepts/history-and-replay#resume-after-a-reconnect). |
+| `{"op":"dropped","n":…}` | You read too slowly and lost `n` frames. | Read faster, or subscribe to fewer topics or to `@1s` topics. [Repair the gap](/docs/ecosystem/stream/concepts/history-and-replay#repair-a-gap) on topics that keep history. |
+| `{"op":"revoked","topics":[…],"code":…,"msg":…}` | Those subscriptions ended because your credential no longer allows them; the rest stay. | Fix the credential, then subscribe again. |
+| `{"op":"error","code":…,"msg":…}` | The connection is being closed. A close frame follows. | Fix the request named by `code`, then reconnect. |
+
+## Close codes
+
+Close codes in the 4000 range are specific to Stream: `4002` means the connection reached its maximum lifetime, and `4008` means the client read too slowly: its socket couldn't be written for 5 seconds. Other codes have their standard WebSocket meanings; `1001` follows a `reconnect` for a deploy. Reconnect with a short random delay so clients don't all return at once.
+
+## Errors
+
+An `ack` lists each refused topic in `err` as `{ "t", "code", "msg" }`. The same codes appear in `revoked` frames:
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| `bad_topic` | The topic name doesn't match any [topic](/docs/ecosystem/stream/all-topics/overview) | Check the name, the chain ID, the lower-case address and the `@1s` suffix |
+| `auth_required` | The topic needs a credential the connection doesn't have | Connect with your API key in the `x-api-key` header |
+| `auth_unavailable` | Your credential couldn't be checked just then | Retry after a short, random delay |
+| `too_many_topics` | The connection already holds 500 topics | Unsubscribe from some, or open another connection |
+| `rate_limited` | You sent messages faster than the [limit](/docs/ecosystem/stream/overview#limits). Every topic in that message is refused, `unsubscribe` included, so those topics stay as they were. | Retry after a short, random delay |
+| `bad_start`, `history_auth_required`, `history_unavailable`, `no_history` | A history start couldn't be honored | See [History and Replay](/docs/ecosystem/stream/concepts/history-and-replay#errors) |
+
+An `error` frame's codes are `bad_message` (a message that isn't valid JSON, or has an unknown `op`), `message_too_big`, `unsupported_data` (a binary frame), `invalid_utf8`, `protocol_error`, `max_lifetime` and `draining` (Stream is restarting; a `reconnect` frame came first).

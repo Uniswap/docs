@@ -1,10 +1,10 @@
 ---
 title: Swapping with Chained Actions
 sidebarTitle: Chained Actions
-description: Cross-chain and multi-step swaps execute as an ordered plan of steps through the Uniswap Trading API.
+description: Chained Actions run opt-in cross-chain swaps as an ordered plan of steps through the Uniswap API.
 ---
 
-A Chained Action is a trade that the Uniswap Trading API executes as an ordered sequence of steps, such as approvals, swaps, and bridges, tracked together under a single `planId`. The API returns `"routing": "CHAINED"` from `/quote` when a trade cannot settle in one transaction, either because it crosses chains or because it needs more than one step on the same chain. You do not request chained routing explicitly. The API detects it and selects it automatically.
+A Chained Action is a trade that the Uniswap API executes as an ordered sequence of steps, such as approvals, swaps, and bridges, tracked together under a single `planId`. The API returns `"routing": "CHAINED"` from [`/quote`](/docs/api-reference/aggregator_quote) for a cross-chain trade that cannot settle in one transaction. Chained Actions are opt-in: send the `x-chained-actions-enabled: true` header on the `/quote` request. The API picks the steps, as described in [routing patterns](#routing-patterns).
 
 A few common shapes:
 
@@ -14,17 +14,17 @@ A few common shapes:
 
 Without a coordinating API, an integrator would orchestrate each leg by hand: quote a swap, submit it, wait for confirmation, quote a bridge, submit it, wait again, and handle a failure at any stage. Chained Actions package that sequence into a state-tracked plan. The API handles routing and quoting. Your application handles execution and user confirmation.
 
-To build against the plan endpoints, see the [Chained Actions Integration Guide](/docs/trading/swapping-api/start-building/chained-actions-integration).
+To build against the plan endpoints, see the [Chained Actions Integration Guide](/docs/trading/swapping-api/start-building/chained-actions-integration). For a single-deposit alternative, see [Bridge Swaps](/docs/trading/swapping-api/concepts/bridge-swaps).
 
 ## Execution flow
 
-A trade becomes a Chained Action when `/quote` returns `"routing": "CHAINED"`. From there, three `/plan` endpoints drive execution: `POST /plan` creates the plan, `PATCH /plan` advances it as each step completes, and `GET /plan` reports the current state.
+A trade becomes a Chained Action when `/quote` returns `"routing": "CHAINED"`. From there, three `/plan` endpoints drive execution: [`POST /plan`](/docs/api-reference/create_plan) creates the plan, [`PATCH /plan`](/docs/api-reference/update_plan) advances it as each step completes, and [`GET /plan`](/docs/api-reference/get_plan) reports the current state.
 
 ![Chained Actions execution flow](../../images/chained-actions-flow.png)
 
 At a high level:
 
-1. Call `/quote` and receive a chained quote.
+1. Call `/quote` with the `x-chained-actions-enabled: true` header and receive a chained quote.
 2. Submit the quote to `POST /plan` to get a `planId` and the ordered steps.
 3. Execute the active step, then submit proof with `PATCH /plan` to advance the plan.
 4. Poll `GET /plan` until the step confirms, then move to the next step.
@@ -62,11 +62,12 @@ AMM swap steps can route through Uniswap v2, v3, or v4. The longest plan has thr
 
 ## Constraints
 
-- **Exact-input behavior**: Chained Actions operate as exact-input. An `EXACT_OUTPUT` request is treated as per-leg exact-input, so do not rely on exact-output behavior.
+- **Exact-input behavior**: Chained Actions operate as exact-input. An `EXACT_OUTPUT` request is not rejected, but its `amount` is used as the input amount. Do not rely on exact-output behavior.
 - **Solana chain is not supported**.
 - **`permitData` is always `null`** on a chained quote. Any required approval appears as an explicit step inside the plan.
 
 ## Next steps
 
 - [Chained Actions Integration Guide](/docs/trading/swapping-api/start-building/chained-actions-integration): the full execution loop, with `cURL` examples for each step, proof submission, polling, and error recovery.
+- [Cross-Chain Swaps](/docs/trading/swapping-api/concepts/cross-chain-swaps): how Chained Actions compare with bridge swaps, and which header to send.
 - [Swap Routing](/docs/trading/swapping-api/concepts/swap-routing): how to choose protocols and routing preferences on the underlying swaps.

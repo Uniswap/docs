@@ -1,6 +1,6 @@
 ---
 title: Deployment
-description: Find UniswapX reactor, quoter, and Permit2 deployment addresses across supported chains.
+description: Find UniswapX reactor, quoter, Permit2, and ERC20ETH deployment addresses across supported chains.
 ---
 
 <Callout>
@@ -36,7 +36,7 @@ UniswapX on Unichain uses the DutchV3 reactor.
 
 ## Base
 
-Base supports both Priority and DutchV3 orders.
+UniswapX orders on Base use the DutchV3 reactor. Priority auctions are retired, so the `PriorityOrderReactor` below no longer receives new orders.
 
 | Contract | Contract Address | Source Code | Example Filler Implementation |
 |-----------|------------------|----------------------|------------------------------|
@@ -100,3 +100,15 @@ Base supports both Priority and DutchV3 orders.
 | DutchV3OrderReactor | [0x0000000015134054eA82AE0bb9fda66b36402C36](https://explorer.arc.io/address/0x0000000015134054eA82AE0bb9fda66b36402C36) | [V3DutchOrderReactor](https://github.com/Uniswap/UniswapX/blob/main/src/reactors/V3DutchOrderReactor.sol) | [dutchv3_strategy](https://github.com/Uniswap/uniswapx-artemis/blob/main/src/strategies/dutchv3_strategy.rs) |
 | OrderQuoter| [0x00000000a3db63Df9078cBF3dF88B4CAdD5a7F58](https://explorer.arc.io/address/0x00000000a3db63Df9078cBF3dF88B4CAdD5a7F58) | [OrderQuoter](https://github.com/Uniswap/UniswapX/blob/main/src/lens/OrderQuoter.sol)| N/A |
 | Permit2| [0x000000000022D473030F116dDEE9F6B43aC78BA3](https://explorer.arc.io/address/0x000000000022D473030F116dDEE9F6B43aC78BA3) | [Permit2](https://github.com/Uniswap/permit2)| N/A|
+
+## ERC20ETH
+
+[`ERC20ETH`](https://github.com/Uniswap/ERC20-eth) lets EIP-7702 smart wallets use native ETH as UniswapX order input. It has the same address on every chain that carries it, but it is not deployed on every UniswapX chain. See the [Native ETH Input FAQ](/docs/liquidity/uniswapx/filling/faq#native-eth-input) for how fillers handle it.
+
+| Chain | Address |
+|---|---|
+| Ethereum | [0x00000000e20E49e6dCeE6e8283A0C090578F0fb9](https://etherscan.io/address/0x00000000e20E49e6dCeE6e8283A0C090578F0fb9) |
+| Arbitrum | [0x00000000e20E49e6dCeE6e8283A0C090578F0fb9](https://arbiscan.io/address/0x00000000e20E49e6dCeE6e8283A0C090578F0fb9) |
+| Base | [0x00000000e20E49e6dCeE6e8283A0C090578F0fb9](https://basescan.org/address/0x00000000e20E49e6dCeE6e8283A0C090578F0fb9) |
+| BNB Smart Chain | [0x00000000e20E49e6dCeE6e8283A0C090578F0fb9](https://bscscan.com/address/0x00000000e20E49e6dCeE6e8283A0C090578F0fb9) |
+| Unichain | [0x00000000e20E49e6dCeE6e8283A0C090578F0fb9](https://uniscan.xyz/address/0x00000000e20E49e6dCeE6e8283A0C090578F0fb9) |

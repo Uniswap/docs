@@ -1,0 +1,27 @@
+---
+title: Searchers on Uniswap
+sidebarTitle: Overview
+description: Searcher, MEV, and keeper bot opportunities on Uniswap, from protocol fee releases and Token Jars to launch fees and UniswapX filling.
+keywords: ["searcher", "MEV", "keeper", "bot", "filler", "permissionless", "Firepit", "TokenJar", "TJAR", "UniswapX", "buyback and burn"]
+---
+
+Searchers run bots that submit a transaction when a permissionless onchain action pays more than it costs. Uniswap exposes six of these actions, and none requires an allowlist.
+
+Each row links to the guide that covers the mechanics. Whether a call is profitable depends on asset prices, gas, and competing searchers, and profit cannot be guaranteed.
+
+## Opportunities
+
+| Opportunity | What you do | Where | Get started |
+|---|---|---|---|
+| **Protocol fee releases (Firepit)** | Pay the releaser's UNI `threshold` and withdraw the assets you name from the TokenJar with `release()`. | Ethereum and the other chains on the [Protocol Fee deployments](/docs/protocols/protocol-fee/deployments) page | [Get Started](/docs/protocols/protocol-fee/guides/getting-started) |
+| **X Layer decaying threshold** | Track the falling UNI threshold, then call `poke()` and `release()`. | X Layer | [X Layer Decaying Threshold](/docs/protocols/protocol-fee/guides/x-layer-decaying-threshold) |
+| **TJAR Token Jars** | Send a jar's `threshold` in its resource token and take the assets you name. | Chains on the [TJAR deployments](/docs/protocols/tjar/deployments) page | [Search Token Jars](/docs/protocols/tjar/guides/search-token-jars) |
+| **Launch fee collection and compounding** | Call `collectFees` on the FeeSplitter, then `claim` on the `CompoundingClaimRecipient` from an executor that adds the fees back as liquidity. Covers FeeSplitter positions, including pools.trade launches. | Robinhood Chain | [Collect and Compound Fees](/docs/liquidity/liquidity-launchpad/guides/collect-and-compound-fees) |
+| **Launch buyback and burn** | Claim the fees accumulated by the `BuybackAndBurnClaimRecipient` and burn a fixed amount of the pool's token in the same transaction. | Arc, Robinhood Chain | [Buyback and Burn](/docs/liquidity/liquidity-launchpad/guides/buyback-and-burn) |
+| **UniswapX permissionless filling** | Fill open UniswapX orders after the quoter's exclusivity window ends, when no quoter holds exclusivity, or during the window by paying the override. | Ethereum and the DutchV3 chains | [UniswapX Filling](/docs/ecosystem/searchers/uniswapx-permissionless-filling) |
+
+## Stay Updated
+
+<Callout type="info" title="Searcher updates on Telegram">
+The Uniswap Foundation announces new searcher opportunities in its [searcher updates channel](https://t.me/uniswapsearcherupdates) on Telegram.
+</Callout>

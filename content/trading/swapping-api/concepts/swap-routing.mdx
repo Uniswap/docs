@@ -19,6 +19,11 @@ For complete information on the available values and combinations for the `proto
 - To obtain the most efficient route based on current inputs from all protocols or the limited set of `protocols` specified, set `routingPreference` to `BEST_PRICE`
 - To obtain the fastest possible quote from all protocols or the limited set of `protocols` specified, set `routingPreference` to `FASTEST`. (Note that this will not consider private liquidity available via the UniswapX protocols.)
 
-## Cross-chain and multi-step routing
+## Cross-chain routing
 
-Some trades cannot settle in a single transaction, either because they cross chains or because they need more than one step on the same chain. For these, `/quote` returns `"routing": "CHAINED"` and the API drives execution as an ordered plan of steps. See [Swapping with Chained Actions](/docs/trading/swapping-api/concepts/chained-actions).
+A cross-chain trade that changes the token cannot settle in a single swap. The API serves it in one of two opt-in ways:
+
+- As a [bridge swap](/docs/trading/swapping-api/concepts/bridge-swaps) (`"routing": "BRIDGE_SWAP"`), started from one deposit. Opt in with `x-bridge-swap-enabled: true` and `RELAY` in `bridgeProviders`.
+- As a [Chained Action](/docs/trading/swapping-api/concepts/chained-actions) (`"routing": "CHAINED"`), an ordered plan of steps driven through the `/plan` endpoints. Opt in with `x-chained-actions-enabled: true`.
+
+See [Cross-Chain Swaps](/docs/trading/swapping-api/concepts/cross-chain-swaps) to compare them and pick one.

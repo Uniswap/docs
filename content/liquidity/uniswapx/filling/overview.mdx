@@ -7,8 +7,10 @@ description: Learn how UniswapX fillers and quoters compete to settle swaps acro
 
 | Chain | Auction type | Reactor | Guide |
 |---|---|---|---|
-| Ethereum | RFQ + Exclusive Dutch Auction | Dutch V2 | [Filling on Mainnet](/docs/liquidity/uniswapx/filling/mainnet/filling-on-mainnet), [Become a Quoter](/docs/liquidity/uniswapx/filling/mainnet/become-a-quoter) |
+| Ethereum | RFQ + Exclusive Dutch Auction | Dutch V2 | [Filling on Mainnet](/docs/liquidity/uniswapx/filling/mainnet/filling-on-mainnet) |
 | Arbitrum, Arc, Avalanche, Base, BNB Smart Chain, Ink, Monad, Robinhood Chain, Tempo, Unichain | RFQ + Exclusive Dutch Auction (block-based decay) | Dutch V3 | [Filling Dutch V3 Auctions](/docs/liquidity/uniswapx/filling/dutch-v3-chains/filling-on-dutch-v3-chains) |
+
+Quoters on any chain follow [Become a Quoter](/docs/liquidity/uniswapx/filling/become-a-quoter).
 
 UniswapX fillers compete to settle swaps through permissionless auctions. Use this section to choose a chain, ingest orders, and fill.
 
@@ -20,18 +22,20 @@ UniswapX has one permissioned role (quoter) and one permissionless role (filler)
 
 | Role | Permission | When they fill | Fade risk | How they discover orders |
 |---|---|---|---|---|
-| **Quoter** | Permissioned, vetted by Uniswap Labs | Responds to the off-chain RFQ; if it wins the hard quote, it gets the exclusivity window | Yes: if it wins exclusivity and does not fill, it triggers the circuit breaker | Receives quote requests from the parameterization service |
+| **Quoter** | Permissioned, vetted by Uniswap Labs | Responds to the off-chain RFQ; if it wins the final quote round, it gets the exclusivity window | Yes: if it wins exclusivity and does not fill, the fade counts toward the circuit breaker | Receives quote requests from the parameterization service |
 | **Exclusive filler** | The quoter that won the RFQ | During the exclusivity window (about 24 seconds, or 2 blocks, on mainnet) | Yes | It is the RFQ winner |
 | **Non-exclusive filler** | Permissionless, no vetting | After exclusivity expires in the open Dutch auction, or during exclusivity through a soft-exclusivity override (`exclusivityOverrideBps` greater than zero) | No: it never held exclusivity, so it cannot fade and is not subject to the circuit breaker | Polls the orders API at 4 RPS |
 
 A non-exclusive filler carries no fade risk and is never subject to the circuit breaker, because it never commits to an exclusivity it could fail to honor.
+
+To fill as a non-exclusive filler, see [Permissionless UniswapX Filling](/docs/ecosystem/searchers/uniswapx-permissionless-filling).
 
 [Apply to become a quoter](/quoter). Uniswap Labs reviews each application and selects quoters, who compete for an exclusivity window on each order. After the window ends, any filler can fill the order. For questions, email [quoters@uniswap.org](mailto:quoters@uniswap.org).
 
 An order reaches the open, non-exclusive period in two ways:
 
 - **Exclusivity expiration**: after the exclusivity window ends, the order enters an open Dutch auction for all fillers with no penalty.
-- **Missing exclusivity**: if the hard quote comes back enough lower than the soft quote, no exclusivity is assigned and the order goes straight to decay. See [the Filler FAQ](/docs/liquidity/uniswapx/filling/faq) for details.
+- **Missing exclusivity**: when no quote from the final round qualifies for exclusivity, none is assigned and the order goes straight to decay. See [the Filler FAQ](/docs/liquidity/uniswapx/filling/faq#order-mechanics) for details.
 
 ## How Filling Works
 
@@ -61,7 +65,11 @@ Retrieve open orders from the UniswapX Orders Endpoint. The [Swagger documentati
 GET https://api.uniswap.org/v2/orders?orderStatus=open&chainId=1&orderType=Dutch_V2&limit=50
 ```
 
-The endpoint serves cached responses and returns at most the last 50 orders, ordered by most recent. Poll at no more than 4 RPS; requests above that return `429`.
+The endpoint serves cached responses and returns a single page of at most 50 orders, ordered by most recent. There is no pagination: a larger `limit` returns 50 orders and a `cursor` parameter is rejected. Poll at no more than 4 RPS; requests above that return `429`. To track specific orders, filter by `swapper` or `filler`; `swapper` cannot be combined with `chainId`.
+
+Open Dutch orders stay open for minutes, so polling serves monitoring and non-exclusive fills. Quoters receive their orders through RFQ requests and the exclusivity they win.
+
+The Uniswap API creates a UniswapX order only when the swap is worth about 300 USD or more (Tempo has no minimum), unless the RFQ quote improves on the AMM route by at least 0.2%. Smaller swaps route to the AMM, so few small orders appear in the feed.
 
 ## Native ETH Input
 
@@ -72,6 +80,8 @@ For the required filler handling and contract details, see the [Native ETH Input
 ## Troubleshooting
 
 For common RFQ and execution issues, see the [Filler FAQ](/docs/liquidity/uniswapx/filling/faq).
+
+If you submit UniswapX orders through the Uniswap API and `POST /order` rejects them, see [POST /order errors](/docs/trading/swapping-api/common-errors#post-order).
 
 Subscribe to the [Telegram channel](https://t.me/UniswapXdiscussion) for announcements.
 

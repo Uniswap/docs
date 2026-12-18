@@ -1,0 +1,11 @@
+{
+  "title": "Guides",
+  "pages": [
+    "[Protocol Fees (Firepit)](/docs/protocols/protocol-fee/guides/getting-started)",
+    "[X Layer Decaying Threshold](/docs/protocols/protocol-fee/guides/x-layer-decaying-threshold)",
+    "[TJAR Token Jars](/docs/protocols/tjar/guides/search-token-jars)",
+    "[Launchpad Fee Compounding](/docs/liquidity/liquidity-launchpad/guides/collect-and-compound-fees)",
+    "[Launchpad Buyback and Burn](/docs/liquidity/liquidity-launchpad/guides/buyback-and-burn)",
+    "[UniswapX Filling](/docs/ecosystem/searchers/uniswapx-permissionless-filling)"
+  ]
+}

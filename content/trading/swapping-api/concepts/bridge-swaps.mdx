@@ -1,0 +1,309 @@
+---
+title: Bridge Swaps
+sidebarTitle: Bridge Swaps
+description: Cross-chain swaps that settle from a single deposit, through a bridge provider and the Uniswap Universal Router.
+---
+
+A bridge swap is a cross-chain trade that starts from one deposit. The Uniswap API returns it from `/quote` as `"routing": "BRIDGE_SWAP"`. Relay bridges the funds, and the Uniswap Universal Router swaps on one side of the bridge:
+
+- **Buy:** bridge the input token, then swap it into the output token on the destination chain. For example, USDC on Base to ARB on Arbitrum.
+- **Sell:** swap the input token into a bridgeable token on the origin chain, then bridge it. For example, cbBTC on Base to USDC on Arbitrum.
+
+The API picks the side. When the input token is an ERC-20 the bridge carries to the destination chain, the trade is a buy, so WETH on Base to USDC on Arbitrum is a buy too. Otherwise it's a sell.
+
+A bridge swap is a separate product from [Chained Actions](/docs/trading/swapping-api/concepts/chained-actions). There is no plan to create or advance: the quote carries everything the swapper needs to start the trade. To compare the two, see [Cross-Chain Swaps](/docs/trading/swapping-api/concepts/cross-chain-swaps).
+
+## Integration steps
+
+1. **Quote.** Call `/quote` with the opt-in header and `RELAY` in `bridgeProviders`. From an EIP-7702 wallet, also send `walletExecutionContext` (see [EIP-7702 wallets](#eip-7702-wallets)). See [Requesting a bridge swap](#requesting-a-bridge-swap).
+2. **Read the quote.** Show the user `quote.output.amount` as the expected result and `quote.output.minimumAmount` as the guaranteed minimum. With [integrator fees](#integrator-fees), both are already after fees. See [The quote](#the-quote).
+3. **Start the trade.** Run `quote.deposit`: a single transaction from a plain wallet, or one atomic batch from an EIP-7702 wallet. See [Buys](#buys) and [EIP-7702 wallets](#eip-7702-wallets).
+4. **Track it.** Poll `GET /swaps` with the transaction hash until the bridge provider fills it. See [Tracking a bridge swap](#tracking-a-bridge-swap).
+
+| Wallet | Buys | Sells |
+| --- | --- | --- |
+| Plain wallet (EOA) | `TRANSACTION`: approve if needed, then send the deposit | Not supported |
+| EIP-7702 wallet, declared in `walletExecutionContext` | `BATCH`: one atomic batch, approval included | `BATCH`: one atomic batch with the approvals, swap and deposit |
+
+## Requesting a bridge swap
+
+Bridge swaps are opt-in. Send both of these on the `/quote` request:
+
+- the `x-bridge-swap-enabled: true` header
+- `RELAY` in `bridgeProviders` (see [bridge providers](/docs/trading/swapping-api/start-building/integration-guide#bridge-providers))
+
+```bash
+curl -X POST https://trade-api.gateway.uniswap.org/v1/quote \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -H "x-bridge-swap-enabled: true" \
+  -d '{
+    "type": "EXACT_INPUT",
+    "amount": "10000000",
+    "tokenInChainId": 8453,
+    "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "tokenOutChainId": 42161,
+    "tokenOut": "0x912CE59144191C1204E64559FE8253a0e49E6548",
+    "swapper": "0x...",
+    "bridgeProviders": ["RELAY"]
+  }'
+```
+
+This buys ARB on Arbitrum with 10 USDC on Base from a plain wallet. A sell swaps the tokens and the chain IDs, takes `amount` in the new input token's smallest unit, and adds `walletExecutionContext` (see [EIP-7702 wallets](#eip-7702-wallets)).
+
+- `type` must be `EXACT_INPUT`.
+- `amount` is in the input token's smallest unit. USDC has 6 decimals, so `10000000` is 10 USDC.
+- `recipient` is optional and defaults to `swapper`. It receives the output on the destination chain.
+- `slippageTolerance` is optional and is a percent: `0.5` means 0.5%.
+- `integratorFees` is optional. See [Integrator fees](#integrator-fees).
+- Quote an `amount` the swapper holds. See [Errors](#errors).
+
+With the header, the request never returns a `CHAINED` quote, even when a bridge swap can't serve it, so don't send it on a request you want as a [chained quote](/docs/trading/swapping-api/concepts/chained-actions). A pair a direct bridge serves (the same token on both chains, or one family such as USDC and USDC.e) is never quoted as `BRIDGE_SWAP`. It can come back as a `BRIDGE` from a provider in `bridgeProviders`. The header value is case-insensitive. Without the header, or with any value other than `true`, the API never returns `BRIDGE_SWAP` and nothing else changes.
+
+## The quote
+
+A bridge swap quote names the swapper, both chains, the input and output, and the bridge provider. Trimmed:
+
+```json
+{
+  "routing": "BRIDGE_SWAP",
+  "quote": {
+    "quoteId": "<uuid>",
+    "chainId": 8453,
+    "destinationChainId": 42161,
+    "swapper": "0x...",
+    "provider": "RELAY",
+    "input": { "token": "0x8335...2913", "amount": "10000000" },
+    "output": {
+      "token": "0x912C...6548",
+      "amount": "<expected ARB>",
+      "minimumAmount": "<guaranteed ARB>",
+      "recipient": "0x..."
+    },
+    "estimatedFillTimeMs": 4000,
+    "deposit": { "type": "TRANSACTION", "approvalSpender": "0x...", "transaction": { "to": "0x...", "data": "0x...", "value": "0x0" } }
+  }
+}
+```
+
+- `quote.output.amount` is the expected output, and `quote.output.minimumAmount` is the minimum the recipient receives on the destination chain. Both are in the output token's smallest unit.
+- `quote.estimatedFillTimeMs` is the bridge provider's estimate of how long the trade takes to fill, in milliseconds.
+- `quote.chainId` is the origin chain, where the deposit runs.
+
+The swap uses the request's `slippageTolerance` whenever it's set, `0` included. Without it, the swap uses a flat default for the chain it runs on: 0.5% on Ethereum, Avalanche, BNB and Monad, and 2.5% on other chains. `autoSlippage` doesn't apply. `quote.output.minimumAmount` reflects that slippage. A buy's minimum also leaves room, on top of the slippage, for our estimate of the fee the bridge provider charges to run the swap on the destination chain, including that swap's gas. If the provider charges more, the difference comes out of the slippage.
+
+`quote.deposit` tells the swapper how to start the trade, by `type`:
+
+| `deposit.type` | Returned for | What to do |
+| --- | --- | --- |
+| `TRANSACTION` | Buys from a plain wallet: any wallet the request doesn't [declare as EIP-7702](#eip-7702-wallets) on the origin chain | If `approvalSpender` is set and the swapper's allowance to it is below the input amount, approve it for at least the input amount (see [`TRANSACTION` buys](#transaction-buys) for tokens like USDT). Then send `transaction`. |
+| `BATCH` | Sells, and buys from a wallet the request declares as EIP-7702 on the origin chain | Run `calls` as one atomic batch from the swapper's wallet, sending each call with its `value`. The calls include any approval the trade needed when it was quoted. |
+
+<Callout title="Run a BATCH all-or-nothing" type="warn">
+
+The calls in a `BATCH` deposit must run as one batch that reverts entirely if any call fails: an EIP-7702 batch with no try or can-revert mode, or `wallet_sendCalls` with `atomicRequired: true`. Never send them as separate transactions. In a sell, between the calls, the swap output sits in the bridge provider's router, where anyone can take it.
+
+</Callout>
+
+Only a plain wallet's buy can need an approval from the swapper. A `BATCH` never does. Always branch on `deposit.type`: a wallet you declare as EIP-7702 can still get a `TRANSACTION` (see [`BATCH` buys](#batch-buys)).
+
+## Integrator fees
+
+Bridge swaps accept `integratorFees` with the same limits as any [`/quote` request](/docs/trading/swapping-api/faqs#fees): up to 4 entries, each recipient once, at most 500 bips in total. The fees are paid in the bridged token, on the chain where the swap runs, never in the output token:
+
+- **Buy:** on the destination chain, out of what the bridge delivers, before the swap. In a buy of ARB on Arbitrum with USDC on Base, the fees are paid in USDC on Arbitrum.
+- **Sell:** on the origin chain, out of the swap's output, before the bridge. In a sell of cbBTC on Base for USDC on Arbitrum, the fees are paid in USDC on Base.
+
+The API only checks that each fee recipient is a valid address, so make sure it can receive that token on that chain.
+
+The deposit already pays the fees, so there's nothing extra to send. A fee'd quote adds `aggregatedOutputs`: the recipient's leg first, then one leg per fee with `fee: "INTEGRATOR"`, in request order. Trimmed, for a sell with one 25 bip fee:
+
+```json
+{
+  "output": {
+    "token": "0xaf88...5831",
+    "amount": "<expected USDC on Arbitrum, after fees>",
+    "minimumAmount": "<guaranteed USDC on Arbitrum, after fees>",
+    "recipient": "0x..."
+  },
+  "aggregatedOutputs": [
+    { "token": "0xaf88...5831", "amount": "<same as output.amount>", "minAmount": "<same as output.minimumAmount>", "recipient": "0x...", "bps": 9975 },
+    { "token": "0x8335...2913", "amount": "<expected fee in USDC on Base>", "minAmount": "<guaranteed fee>", "recipient": "0x<fee recipient>", "bps": 25, "fee": "INTEGRATOR" }
+  ]
+}
+```
+
+- `quote.output.amount` and `quote.output.minimumAmount` are what the recipient gets after fees. On a classic swap, `output.amount` is before fees, so don't reuse classic fee math here.
+- A fee leg's `amount` is its share of the expected amount it's paid from, and its `minAmount` its share of the guaranteed one.
+- A fee leg has no `chainId`. Its `token` is the bridged token on the chain where the fee is paid, which can have the same address as a token on the other chain (WETH on OP Stack chains, for example).
+- The recipient's leg repeats `output`. Its `bps` is what's left after the fees.
+- The optional endpoints serve the fees of the quote `/quote` issued and ignore the `aggregatedOutputs` you send back.
+
+A bridge swap never drops a fee to return a quote. When it can't pay the fees, it returns no `BRIDGE_SWAP` quote, and if nothing else answers, the 404's `errorCode` is `NoRouteFoundError` with the detail "This bridge route cannot deliver the requested integratorFees." That happens when the Universal Router that pays the fees is older than 2.1.1:
+
+- **Buy:** the destination chain's default router pays them, and `x-universal-router-version` doesn't change that. A buy with fees into zkSync, whose router is 2.0, gets no bridge swap.
+- **Sell:** the origin chain's router pays them: the one `x-universal-router-version` names, or the chain's default without the header. A sell with fees from zkSync gets no bridge swap, and neither does one that sends `x-universal-router-version: 2.0`.
+
+## Endpoints
+
+`/quote` is the only endpoint you need. Run `deposit` straight from its response. The other endpoints below (`/check_approval`, `/swap` and `/swap_7702`) are optional: they return the issued quote's deposit, or an approval for it, in another shape, without re-quoting it.
+
+| Endpoint | `TRANSACTION` (plain wallet buy) | `BATCH` (sell, or EIP-7702 wallet buy) |
+| --- | --- | --- |
+| `/quote` | Returns everything needed to start the trade: `deposit.transaction`, and for an ERC-20 input, `approvalSpender`, the contract to approve | Returns everything needed to start the trade: `deposit.calls`, with any approvals included |
+| `/check_approval` | Optional: returns an unlimited approval of `approvalSpender` when the allowance is short | 400: the batch already includes its approvals |
+| `/swap` | Optional: returns the same deposit as a transaction | 400: run the batch, or use `/swap_7702` |
+| `/swap_7702` | Optional: returns the approval, if needed, and the deposit as one batch | Optional: returns the batch encoded for the Uniswap delegation contract, with its approvals rebuilt from the swapper's current allowances |
+| Other `/swap_*` endpoints | 400 | 400 |
+
+If you use the optional endpoints, pass the quote to them unchanged. They return a 400, with one of these as `detail`, for a quote they won't serve:
+
+| `detail` | Cause |
+| --- | --- |
+| "Bridge provider quote expired or unknown; request a new quote" | The quote is older than 15 minutes, or `/quote` didn't issue its `quoteId` |
+| "Bridge swap quote does not match the quote /quote returned" | The trade in the quote (provider, swapper, chains, tokens, input `amount` or recipient) was changed |
+
+Request a new quote and try again.
+
+## Buys
+
+A buy from a plain wallet comes back as a `TRANSACTION` deposit. A buy from a wallet the request [declares as EIP-7702](#eip-7702-wallets) on the origin chain comes back as a `BATCH`.
+
+### `TRANSACTION` buys
+
+This is the only case where the swapper may need to approve anything. The deposit pulls the input token through `approvalSpender`. To run it:
+
+1. Read the swapper's allowance to `approvalSpender` for the input token. If it's below the input amount, approve `approvalSpender` for at least that amount. Some tokens, such as USDT on Ethereum, revert an approval that changes a nonzero allowance, so set the allowance to 0 first unless it's already 0. You can build these yourself. `/check_approval`, called with the quote in its `quote` field, is a convenience: it returns an unlimited approval of the same contract in `approval`, plus the reset in `cancel` when one is needed, or neither when the allowance already covers the input.
+2. Send `deposit.transaction`.
+
+Plain wallets get buys only. A sell needs an [EIP-7702 wallet](#eip-7702-wallets).
+
+### `BATCH` buys
+
+A buy from a wallet the request declares as EIP-7702 on the origin chain comes back as a `BATCH`. Its calls already include any approval the deposit needs, so the swapper doesn't approve anything. The `calls`, in order:
+
+1. A reset of the allowance to 0, for a token that requires one, such as USDT on Ethereum.
+2. An unlimited approval of the deposit's target, the same approval `/check_approval` returns for a plain wallet's buy.
+3. The deposit.
+
+The first two calls are there only when the wallet's allowance at quote time is short of the input amount, or couldn't be read, and the reset only when the allowance isn't already 0. Run the calls as one atomic batch. If the allowance has dropped since the quote, request a new quote. A wallet delegated to the Uniswap delegation contract can instead send this one to `/swap_7702`, which rebuilds the approval from the current allowance. `/swap` and `/check_approval` return a 400 for a batched buy.
+
+If the API can't read the wallet's delegation, the buy comes back as a `TRANSACTION` instead.
+
+## EIP-7702 wallets
+
+Sells, and batched buys, need a swapper wallet with EIP-7702 delegation on the origin chain, such as an embedded wallet upgraded to a smart account. The `/quote` request has to declare it in `walletExecutionContext`. This sells 5 ARB on Arbitrum for USDC on Base:
+
+```json
+{
+  "type": "EXACT_INPUT",
+  "amount": "5000000000000000000",
+  "tokenInChainId": 42161,
+  "tokenIn": "0x912CE59144191C1204E64559FE8253a0e49E6548",
+  "tokenOutChainId": 8453,
+  "tokenOut": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "swapper": "0x...",
+  "bridgeProviders": ["RELAY"],
+  "walletExecutionContext": {
+    "scopes": {
+      "eip155:0": {
+        "accounts": ["0x..."],
+        "chains": ["eip155:0"],
+        "methods": ["eth_sendTransaction"],
+        "capabilities": {},
+        "clientContext": {
+          "directPrivateKeyAccess": true,
+          "nextEvmUpgradeAddress": "0x..."
+        }
+      }
+    }
+  }
+}
+```
+
+| Field | What to send |
+| --- | --- |
+| Scope key | `eip155:0` covers every origin chain. A per-chain key such as `eip155:42161` also works, but needs one scope per origin chain. When both are present, the origin chain's scope wins. |
+| `accounts` | The swapper wallet. |
+| `methods` | At least one method, such as `eth_sendTransaction`. |
+| `clientContext.directPrivateKeyAccess` | `true`. The API treats the wallet as EIP-7702 only when this is set. |
+| `clientContext.nextEvmUpgradeAddress` | The contract the wallet is delegated to: the address its EIP-7702 authorization names. `eth_getCode` on the wallet returns `0xef0100` followed by this address. |
+
+Always send `nextEvmUpgradeAddress`, and only for a wallet that is delegated: the API takes it as given without checking onchain, so for a wallet that isn't, a buy comes back as a `BATCH` the wallet can't run. Without it, the API reads the wallet's delegation onchain and counts only a delegation to the Uniswap delegation contract. Without a scope for the origin chain or `eip155:0`, the wallet counts as an EOA. Either way, a sell gets no `BRIDGE_SWAP` quote, and a buy comes back as a `TRANSACTION`.
+
+Any delegation contract works, as long as the wallet runs the calls as one atomic batch.
+
+### Running the batch
+
+Run the quote's `deposit.calls`, in order, as one transaction from the swapper's wallet that reverts entirely if any call fails. Never one by one.
+
+- **EIP-5792 wallets:** call `wallet_sendCalls` with `atomicRequired: true`. Pass each call's `to`, `data` and `value` unchanged (`value` is already hex):
+
+```json
+{
+  "method": "wallet_sendCalls",
+  "params": [{
+    "version": "2.0.0",
+    "chainId": "0xa4b1",
+    "from": "0x...",
+    "atomicRequired": true,
+    "calls": [
+      { "to": "0x...", "data": "0x...", "value": "0x0" }
+    ]
+  }]
+}
+```
+
+- **Other EIP-7702 wallets:** call the delegation contract's own batch function on the wallet, with no try or can-revert mode.
+- **Wallets delegated to the Uniswap delegation contract:** the optional `/swap_7702` returns the batch already encoded for that contract's `execute`.
+
+To [track the trade](#tracking-a-bridge-swap), use the hash of the transaction that ran the batch. With `wallet_sendCalls`, read it from the receipts `wallet_getCallsStatus` returns.
+
+### Sells
+
+A sell's `BATCH` runs any approvals the swap needs, the swap, then the deposit, so the swapper doesn't approve anything. Like a buy's, its approvals reflect the wallet's allowances at quote time. If an allowance has dropped since the quote, the batch reverts and nothing moves: request a new quote. A wallet delegated to the Uniswap delegation contract can instead send this one to `/swap_7702`, which rebuilds the approvals from the current allowances.
+
+A sell can start from the origin chain's native token, such as ETH on Base to USDC on Arbitrum. Its `BATCH` has no approvals, and the swap call carries the ETH as its `value`.
+
+## Tracking a bridge swap
+
+After sending the deposit, poll [`GET /swaps`](/docs/api-reference/get_swaps) with the deposit's transaction hash in `txHashes` and the origin chain in `chainId`. For a `BATCH`, that's the hash of the transaction that ran the batch. Until the deposit lands, the API reports `swapType: CLASSIC`, and a deposit that reverted stays `CLASSIC` with `FAILED`. Once the deposit lands, the API reports it as `swapType: BRIDGE` and follows it to the fill on the destination chain. Treat `SUCCESS` as filled only when `swapType` is `BRIDGE`:
+
+| `status` | Meaning |
+| --- | --- |
+| `PENDING` | The deposit hasn't landed yet, or the bridge provider hasn't filled it yet. Keep polling. |
+| `SUCCESS` | The bridge provider filled it on the destination chain. For a buy, that fill includes the destination swap. |
+| `EXPIRED` | The bridge provider won't fill the deposit: it refunded it, or the request failed. |
+| `FAILED` | The deposit transaction reverted on the origin chain, so nothing was bridged. |
+| `NOT_FOUND` | The API can't find the transaction on the origin chain yet. |
+
+Once the bridge provider reports the fill, a `SUCCESS` also carries `fillTxHash`, the destination chain's fill transaction, and `fillChainId`, its chain.
+
+## Errors
+
+When no routing answers, `/quote` returns a 404, and its `errorCode` says why. The ones a bridge swap adds to the [common errors](/docs/trading/swapping-api/common-errors#404-no-quotes-available):
+
+| `errorCode` | Cause for a bridge swap | What to do |
+| --- | --- | --- |
+| `QuoteAmountTooLowError` | The amount is too small: the bridge provider refuses it, or, on a buy, its estimated fee to run the destination swap would be more than 5% of what the bridge delivers | Quote a larger amount |
+| `NoRouteFoundError` | The bridge provider or the swap has no route, `bridgeProviders` lists providers but not `RELAY`, the bridge provider charges more than a small buy's slippage leaves room for, or the quote [can't pay its integrator fees](#integrator-fees) (see `detail`) | Don't retry unchanged |
+| `UpstreamTimeoutError` | The bridge provider or routing timed out or failed | Retry with backoff |
+
+The smallest buy that clears the fee cap moves with the destination chain's gas price. At recent prices it's about $5 or less into most chains, $5 to about $15 into Linea, and about $8 to $20 into Ethereum. Zora's is $20 to $40 at the default slippage, whatever the gas price: the bridge provider charges a high fixed fee to run the swap there, and a buy whose slippage can't absorb it gets `NoRouteFoundError`. A higher `slippageTolerance` lowers it.
+
+On a buy, if the swapper has already approved the bridge provider but holds less than `amount` of the input token, `/quote` can return a 404 `NoRouteFoundError` instead of a quote. Fund the wallet or quote a smaller amount.
+
+## Not supported
+
+These requests get no `BRIDGE_SWAP` quote. Other routings can still answer them, and if none does, `/quote` returns a 404.
+
+- **Exact output:** a request with `type: EXACT_OUTPUT`.
+- **No bridgeable token:** a buy's input token, or a sell's output token, has to be one the bridge carries between the two chains: USDC or a variant such as USDC.e, pathUSD on Tempo or USDG on Robinhood, USDG between Ethereum and Robinhood, USDT, DAI, WETH or WBTC.
+- **Chains the bridge provider doesn't serve:** X Layer, Celo or a testnet from [Supported Chains](/docs/trading/swapping-api/supported-chains) on either side.
+- **No Uniswap AMM protocol:** a request whose `protocols` lists none of `V2`, `V3` or `V4`. Leave `protocols` out to use the default.
+- **Native tokens:** a buy whose bridged token would arrive as the destination chain's native token, a sell whose bridged token on the origin chain is that chain's native token, and a native-token sell whose swap would only wrap it (for example ETH on Base to WETH on Arbitrum). Arc's USDC counts as an ERC-20 here, so buys into Arc are supported.
+- **Very small buys:** a buy where the bridge provider's estimated fee to run the destination swap would be more than 5% of what the bridge delivers (see [Errors](#errors)).
+- **Sells without an EIP-7702 wallet** declared as described in [EIP-7702 wallets](#eip-7702-wallets).
+
+Bridge swaps are never gas-sponsored. The swapper pays gas for the deposit.

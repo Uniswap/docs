@@ -1,0 +1,35 @@
+---
+title: Topic
+description: What a Stream topic is, how its name is built, who may subscribe to it, and what history it keeps.
+---
+
+A topic is a named stream of messages, such as `heartbeat` or a token's price. You subscribe to topics by name, and each message published to a topic reaches every connection subscribed to it. A connection can hold up to 500 topics.
+
+## Names
+
+Some topic names are fixed, such as `heartbeat`. Others are patterns with parameters, such as `price.token.{chainId}.{tokenAddress}`: fill each parameter in the exact form its [parameter type](/docs/ecosystem/stream/concepts/parameter-types) requires, with chain IDs in decimal and addresses in lower case. A name that matches no topic is refused with `bad_topic`.
+
+```
+price.token.1.0x6982508145454ce325ddbe47a25d4ec3d2311933
+```
+
+## Access
+
+Each topic says who may subscribe to it:
+
+| Access | Who may subscribe |
+| --- | --- |
+| Open | Every connection, with or without a key |
+| Any API key | A connection that sent a valid API key |
+
+A subscription the connection isn't allowed is refused in the `ack`, with `auth_required` when there is no credential. See [Errors](/docs/ecosystem/stream/concepts/connection-lifecycle#errors).
+
+## History
+
+A topic either keeps no history, so a subscription starts with the next message, or keeps its recent messages for a time and up to a count, so a subscription can start from earlier ones. See [History and Replay](/docs/ecosystem/stream/concepts/history-and-replay).
+
+## Throttled topics
+
+Add `@1s` to any topic, for example `price.token.1.0x0000000000000000000000000000000000000000@1s`, to receive at most one message per second: the newest one from that second. It suits a display that refreshes once per second. A throttled topic starts from the next message or from the newest one (`"from": "last"`), never further back.
+
+[All Topics](/docs/ecosystem/stream/all-topics/overview) lists the Stream topics documented for integrators, with the access, history and an example message of each.

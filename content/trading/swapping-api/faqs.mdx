@@ -1,6 +1,6 @@
 ---
 title: Uniswap API FAQs
-description: Find answers to common Uniswap API integration questions about authentication, quotes, routing, rate limits, Permit2 approvals, UniswapX, error handling, fees, and support.
+description: Find answers to common Uniswap API integration questions about authentication, CORS errors, API key security, quotes, routing, rate limits, Permit2 approvals, UniswapX, error handling, fees, and support.
 keywords:
   - uniswap-api
   - swapping
@@ -9,6 +9,8 @@ keywords:
   - gasless
   - integration
   - authentication
+  - cors
+  - api-key-security
   - error-handling
 type: faq
 faqs:
@@ -18,6 +20,10 @@ faqs:
     answer: By default, each API key is rate limited to 6 requests per second. If a higher rate is needed, request an increase through the Help form.
   - question: How do I authenticate API requests?
     answer: "All requests require an API key, which must be provided in the x-api-key header of each request along with Content-Type: application/json and Accept: application/json."
+  - question: Why am I getting a CORS error when using the Uniswap API?
+    answer: "Call the Uniswap API from a server, not from a browser. The gateway sends CORS headers only to a small allow-list of origins, so the browser blocks a request from your own domain with an error such as No 'Access-Control-Allow-Origin' header is present on the requested resource. During local development a browser call can work from http://localhost on a dev server port, for example http://localhost:3000, but do not rely on it: the error usually shows up once you deploy to your own domain. CORS is not what protects your API key. Call the API from a backend server, a serverless function, or server-side code in a full-stack framework, keep the key in an environment variable there, and have your frontend call your own route. Protect that route with your own authentication and rate limiting, forward any optional headers your app uses, and plan for your key's rate limit, since every user of your app now shares one key."
+  - question: How do I keep my API key safe?
+    answer: "The following are general practices, not a complete security checklist. Keep the key on your server, in an environment variable or a secret manager, and add it to requests there. Never ship it in frontend or mobile app code, and never commit it to a repository: anyone who can read your page or app can copy the key and use it from curl or their own server, where CORS does not apply. If you proxy requests through your own route, put it behind your own authentication and rate limiting; a request origin check alone is not enough, because clients outside a browser can send any origin. If a key is exposed, create a new key in the Uniswap Developer Platform dashboard, switch your app to it, then delete the exposed key. A new key starts with the default rate limit, so if your current key has a higher limit or other custom settings, request the same limit for the new key through the Help form before you switch. A deleted key may keep working for a short time after you delete it."
   - question: Is there an OpenAPI / OAS specification I can use to build a client?
     answer: "Yes. AI builders can consume the full Open API Specification (OAS) at https://trade-api.gateway.uniswap.org/v1/api.json."
   - question: What Permit2 address do I need to whitelist for approvals?
@@ -26,7 +32,7 @@ faqs:
     answer: |-
       When the /quote endpoint's routingPreference is set to BEST_PRICE, the endpoint will attempt to find a quote that nets users the best execution price for a trade. Assuming the protocols are not limited, the endpoint will attempt to get a gasless order and a Uniswap Protocol swap quote, calculate which is currently providing the best price to the user including transaction costs, and return that quote. Integrators of the API who only want gasless quotes may limit the protocols considered to just gasless options (for example UniswapX). There are some scenarios where the API will not be able to get a gasless quote, even if the integrator attempts to force it. The most common reason for this (on chains where UniswapX is supported) is that the gas price of the swap is too high relative to the value of the trade. In cases where the gas cost is 20% or more of the total trade value, the API will always return Uniswap Protocol swap quotes (if permitted by protocols) or fail.
   - question: How often are quotes refreshed?
-    answer: Whenever you request a quote from the APIs, a new check is performed to get the freshest pricing.
+    answer: Whenever you request a quote from the APIs, a new check is performed to get the freshest pricing. To show a token's USD price as it changes between quotes, subscribe to it over a WebSocket with Stream (wss://rpc.uniswap.org/stream).
   - question: How do you recommend setting slippage?
     answer: We recommend using our automatic slippage option in the /quote request. However, you may use your own slippage algorithm and directly populate your preferred slippage in the /quote request. When setting your own slippage, we recommend setting a low slippage for stable-to-stable swaps (for example 20bps) and a higher slippage for stable-to-non-stable swaps and non-stable-to-non-stable swaps (since there is more price volatility between these pairs).
   - question: How should I handle failed quotes?
@@ -46,10 +52,10 @@ faqs:
     answer: Whenever you request a quote from our endpoints we will automatically simulate the quote to ensure that the result will be a viable route should you decide to proceed to the swap step. Further, when you make a request to the /swap endpoint, you may request that the calldata we generate be simulated to further ensure that it is valid and will be processed. Note that simulation is not a guarantee that a swap will be successful onchain as factors including gas and slippage may change between the time of the /swap response and you placing the transaction onchain.
   - question: After /quote, when do I call /swap versus /order?
     answer: |-
-      Check the top-level routing field in the /quote response. If routing is DUTCH_V2, DUTCH_V3, or PRIORITY, call POST /order (UniswapX). If routing is CLASSIC, WRAP, UNWRAP, or BRIDGE, call POST /swap (AMM).
+      Check the top-level routing field in the /quote response. If routing is DUTCH_V2, DUTCH_V3, or PRIORITY, call POST /order (UniswapX). If routing is CLASSIC, WRAP, UNWRAP, or BRIDGE, call POST /swap (AMM). If routing is BRIDGE_SWAP, run the quote's deposit. If routing is CHAINED, call POST /plan. If routing is SVM_SWAP (a Solana quote), have the swapper sign the swapTransaction from /quote and send it to POST /submit, which broadcasts it.
   - question: What values can the routing field in a /quote response take?
     answer: |-
-      The possible values are CLASSIC (Standard AMM swap through Uniswap pools), DUTCH_V2 (UniswapX Dutch auction V2), DUTCH_V3 (UniswapX Dutch auction V3), PRIORITY (UniswapX MEV-protected priority order), WRAP (ETH to WETH wrap), UNWRAP (WETH to ETH unwrap), and BRIDGE (Cross-chain bridge).
+      The possible values are CLASSIC (Standard AMM swap through Uniswap pools), DUTCH_V2 (UniswapX Dutch auction V2), DUTCH_V3 (UniswapX Dutch auction V3), PRIORITY (UniswapX MEV-protected priority order), WRAP (ETH to WETH wrap), UNWRAP (WETH to ETH unwrap), BRIDGE (Cross-chain bridge), BRIDGE_SWAP (Cross-chain bridge plus swap from one deposit, opt-in), CHAINED (Cross-chain plan of steps, opt-in), and SVM_SWAP (Solana swap, executed through /submit).
   - question: What are the /swap_5792 and /swap_7702 endpoints?
     answer: POST /swap_5792 generates batch transactions for EIP-5792. POST /swap_7702 generates swap calldata which can be executed by a Uniswap 7702 delegation contract (not necessarily any EIP-7702 delegation contract). If you know your end user has a Uniswap 7702 wallet delegation, you can use this to get a calldata which will provide the swapper with a smoother experience including batched/chained transactions.
   - question: Why should I never modify the data field of the swap response?
@@ -85,7 +91,7 @@ faqs:
     answer: |-
       A Priority quote comes from the PriorityOrderReactor, an older UniswapX auction type that is not currently returned by the API. Today the API returns DutchV2 on Mainnet and DutchV3 on the other supported chains, and it notifies you of the auction type in the quote response. For more information on different auction types, see the auction-types docs.
   - question: Which chains and protocol versions does UniswapX support?
-    answer: "UniswapX v2 is supported on Mainnet (chain ID 1), Arbitrum (42161), and Base (8453). UniswapX v3 is supported on Arbitrum (42161), Arc (5042), Avalanche (43114), Base (8453), BNB Smart Chain (56), Ink (57073), Monad (143), Robinhood Chain (4663), Tempo (4217), and Unichain (130). If you submit a quote request with protocols set to UNISWAPX_V2 or UNISWAPX_V3 on a chain not listed above, the request will fail. Most integrators do not need to set protocols and can let the API select the best route."
+    answer: "UniswapX v2 is supported on Mainnet (chain ID 1). UniswapX v3 is supported on Arbitrum (42161), Arc (5042), Avalanche (43114), Base (8453), BNB Smart Chain (56), Ink (57073), Monad (143), Robinhood Chain (4663), Tempo (4217), and Unichain (130). If you submit a quote request with protocols set to UNISWAPX_V2 or UNISWAPX_V3 on a chain not listed above, the request will fail. Most integrators do not need to set protocols and can let the API select the best route."
   - question: Are there restrictions on how I can integrate the API?
     answer: The API is free to integrate into any application including whitelabeled swap experiences, wallets, mobile apps, and more. You are responsible for ensuring that your integration complies with the API Terms of Use. We are flexible regarding how you decide to offer the API through your application. Developers may create a whitelabel swap experience, add swapping to a custodial wallet, integrate the APIs into a mobile application, and more.
   - question: Can I restrict token pairs available to my users?
@@ -95,7 +101,7 @@ faqs:
   - question: Is there a cost to use the API?
     answer: No, the API is free to use.
   - question: How can I set my own fees?
-    answer: API integrators can set their own fees by providing up to 4 fee entries in the integratorFees field of their /quote request. Each entry is at most 500 bips (5%), the entries combined are at most 500 bips, and recipients must be distinct. Two or more entries require Universal Router 2.1.1+.
+    answer: API integrators can set their own fees by providing up to 4 fee entries in the integratorFees field of their /quote request. Each entry is at most 500 bips (5%), the entries combined are at most 500 bips, and recipients must be distinct. Two or more entries require Universal Router 2.1.1+. On Solana, send at most one entry, with whole-number bips and a base58 recipient; the fee is taken in SOL when the swapper can cover it.
   - question: Does Uniswap take positive slippage as fees?
     answer: No. Uniswap Labs never takes positive slippage. All price improvement achieved at execution is for the benefit of the end swapper.
   - question: How do I submit a ticket?
@@ -153,6 +159,74 @@ Use this page to find answers to the questions Uniswap API integrators ask most 
 
 </details>
 
+<details id="cors-errors">
+  <summary>Why am I getting a CORS error when using the Uniswap API?</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  Call the Uniswap API from a server, not from a browser. In Chrome, a blocked browser request shows an error like this:
+
+  ```text
+  Access to fetch at 'https://trade-api.gateway.uniswap.org/v1/quote' from origin 'https://your-app.example' has been blocked by CORS policy: Response to preflight request doesn't pass access control check: No 'Access-Control-Allow-Origin' header is present on the requested resource.
+  ```
+
+  The gateway sends CORS headers only to a small allow-list of origins, so the browser blocks a request from your own domain. During local development, a browser call can work from `http://localhost` on a dev server port, for example `http://localhost:3000`. Don't rely on that: it's a development convenience, and the error usually shows up once you deploy to your own domain.
+
+  CORS isn't what protects your API key. Every request carries the key in the `x-api-key` header, so if your frontend sends it, anyone can copy it from your page and call the API from their own server or from curl, where CORS doesn't apply. See [How do I keep my API key safe?](#api-key-safety)
+
+  Call the API from code that runs on a server, and keep the key in an environment variable there:
+
+  * **A backend server.** Route API calls through your own server and add the key to each request.
+  * **A serverless function.** The same pattern, run by your hosting platform.
+  * **Server-side code in a full-stack framework.** For example, a Next.js route handler:
+
+  ```ts
+  // Example only. Add authentication and rate limiting before you use this in production.
+  // app/api/quote/route.ts
+  export async function POST(req: Request) {
+    const res = await fetch('https://trade-api.gateway.uniswap.org/v1/quote', {
+      method: 'POST',
+      headers: {
+        'x-api-key': process.env.UNISWAP_API_KEY!,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: await req.text(),
+    });
+
+    return new Response(await res.text(), {
+      status: res.status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+  ```
+
+  Your frontend then sends requests to `/api/quote` instead of calling the Uniswap API directly. Before you ship a proxy like this:
+
+  * **Forward optional headers.** If your app sends optional headers such as `x-universal-router-version`, `x-permit2-disabled`, or `X-Agent-Info`, add them to the server-side `fetch`. Otherwise the proxy drops them.
+  * **Protect your route.** An open route lets anyone use your key through your server. Require your own authentication on the route and add your own rate limiting. Don't rely on the request origin alone: a client outside a browser can set it to any value.
+  * **Plan for your key's rate limit.** Every user of your app now shares one API key and its rate limit (6 requests per second by default). Avoid sending a quote request on every keystroke, and request a higher limit through the <HelpCenter topic="uniswap-api" category="rate-limits">Help form</HelpCenter> if you need one.
+
+  </div>
+
+</details>
+
+<details id="api-key-safety">
+  <summary>How do I keep my API key safe?</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  The following are general practices, not a complete security checklist.
+
+  * Keep the key on your server, in an environment variable or a secret manager, and add it to requests there.
+  * Never ship it in frontend or mobile app code, and never commit it to a repository. Anyone who can read your page or app can copy the key and use it from curl or their own server, where CORS doesn't apply.
+  * If you proxy requests through your own route, put it behind your own authentication and rate limiting. A request origin check alone isn't enough, because clients outside a browser can send any origin. See [Why am I getting a CORS error?](#cors-errors) for an example.
+  * If a key is exposed, create a new key in the [Uniswap Developer Platform](https://developers.uniswap.org/dashboard), switch your app to it, then delete the exposed key. A new key starts with the default rate limit, so if your current key has a higher limit or other custom settings, request the same limit for the new key through the <HelpCenter topic="uniswap-api" category="rate-limits">Help form</HelpCenter> before you switch. A deleted key may keep working for a short time after you delete it.
+
+  </div>
+
+</details>
+
 <details>
   <summary>Is there an OpenAPI / OAS specification I can use to build a client?</summary>
 
@@ -197,7 +271,7 @@ Use this page to find answers to the questions Uniswap API integrators ask most 
 
   <div style={{ marginInlineStart: '1rem' }}>
 
-  Whenever you request a quote from the APIs, a new check is performed to get the freshest pricing.
+  Whenever you request a quote from the APIs, a new check is performed to get the freshest pricing. To show a token's USD price as it changes between quotes, subscribe to it over a WebSocket with [Stream](/docs/ecosystem/stream/all-topics/token-price).
 
   </div>
 
@@ -309,6 +383,9 @@ Use this page to find answers to the questions Uniswap API integrators ask most 
 
   * If `routing` is `DUTCH_V2`, `DUTCH_V3`, or `PRIORITY` → call `POST /order` (UniswapX).
   * If `routing` is `CLASSIC`, `WRAP`, `UNWRAP`, or `BRIDGE` → call `POST /swap` (AMM).
+  * If `routing` is `BRIDGE_SWAP` → run the quote's `deposit` (see [Bridge Swaps](/docs/trading/swapping-api/concepts/bridge-swaps)).
+  * If `routing` is `CHAINED` → call `POST /plan` (see the [Chained Actions Integration Guide](/docs/trading/swapping-api/start-building/chained-actions-integration)).
+  * If `routing` is `SVM_SWAP` → have the swapper sign the `swapTransaction` from `/quote`, then call `POST /submit`, which broadcasts it to Solana. See [Swapping on Solana](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana).
 
   </div>
 
@@ -328,6 +405,9 @@ Use this page to find answers to the questions Uniswap API integrators ask most 
   * `WRAP`: ETH to WETH wrap
   * `UNWRAP`: WETH to ETH unwrap
   * `BRIDGE`: Cross-chain bridge
+  * `BRIDGE_SWAP`: Cross-chain bridge plus swap from one deposit, opt-in. See [Cross-Chain Swaps](/docs/trading/swapping-api/concepts/cross-chain-swaps)
+  * `CHAINED`: Cross-chain plan of steps, opt-in. See [Cross-Chain Swaps](/docs/trading/swapping-api/concepts/cross-chain-swaps)
+  * `SVM_SWAP`: Solana swap, executed through `/submit`
 
   </div>
 
@@ -541,7 +621,7 @@ Use this page to find answers to the questions Uniswap API integrators ask most 
 
   <div style={{ marginInlineStart: '1rem' }}>
 
-  UniswapX v2 is supported on Mainnet (chain ID 1), Arbitrum (42161), and Base (8453). UniswapX v3 is supported on Arbitrum (42161), Arc (5042), Avalanche (43114), Base (8453), BNB Smart Chain (56), Ink (57073), Monad (143), Robinhood Chain (4663), Tempo (4217), and Unichain (130).
+  UniswapX v2 is supported on Mainnet (chain ID 1). UniswapX v3 is supported on Arbitrum (42161), Arc (5042), Avalanche (43114), Base (8453), BNB Smart Chain (56), Ink (57073), Monad (143), Robinhood Chain (4663), Tempo (4217), and Unichain (130).
 
   If you submit a quote request with `protocols` set to `UNISWAPX_V2` or `UNISWAPX_V3` on a chain not listed above, the request will fail. Most integrators do not need to set `protocols` and can let the API select the best route.
 
@@ -613,6 +693,8 @@ Use this page to find answers to the questions Uniswap API integrators ask most 
   - The quoted output and the enforced minimum are what the swapper actually receives after fees. If you need to know what's guaranteed, use `aggregatedOutputs[0].minAmount` for the swapper and `aggregatedOutputs[i].minAmount` for each fee recipient. `output.minimumAmount` is the pre-fee minimum on the gross output and is only there for compatibility, so don't size guarantees off it.
   - Don't use a Universal Router sentinel address (`0x…0000`, `0x…0001`, `0x…0002`) as a recipient. The router treats those specially and the fee wouldn't reach you.
   - `integratorFees: []` means no fees, same as leaving the field out.
+
+  On Solana, send at most one entry, with a whole-number `bips` and a base58 `recipient`. The fee is taken in SOL when the swapper can cover it, and `quote.appliedFee` shows the fee that was applied. See [Solana integrator fees](/docs/trading/swapping-api/start-building/integration-guide#solana-integrator-fees).
 
   </div>
 

@@ -1,0 +1,35 @@
+---
+title: 'Solana Swaps on the Trading API'
+description: 'Posted: December 16, 2026'
+type: changelog
+datePublished: '2026-12-16'
+---
+
+The Trading API now supports swaps on Solana (chain ID `501000101`). Solana swaps are powered by Jupiter. You request a Solana quote from the same `/quote` endpoint, have the swapper sign the returned transaction, and send it to the new `/submit` endpoint, which broadcasts it for you.
+
+**What is changing?**
+
+`/quote` accepts Solana mints when `tokenInChainId` and `tokenOutChainId` are both `501000101`. A Solana quote comes back with `routing: "SVM_SWAP"`. When the request includes a `swapper`, the response usually carries a `swapTransaction` with these fields (the [integration guide](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana) covers when it's left out):
+
+| Field | Value |
+| --- | --- |
+| `chainType` | `"solana"` |
+| `transaction` | The unsigned transaction, base64-encoded |
+| `svmRequestId` | An opaque ID to pass back to `/submit` unchanged |
+| `lastValidBlockHeight` or `expiresAt` | When the transaction stops being valid. RFQ-routed quotes return `expiresAt`, a unix timestamp in seconds. Other quotes return `lastValidBlockHeight` |
+
+`POST /submit` takes the signed transaction and broadcasts it to Solana, and a failed submit says whether it failed onchain, never landed, or may still land (`UNKNOWN`). `GET /supported_chains` lists Solana. On EVM chains nothing changes: the API never broadcasts transactions, and you send them yourself.
+
+Solana requests follow extra rules, for example `EXACT_INPUT` only, base58 addresses, and at most one integrator fee. The [Solana section of the integration guide](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana) lists them all.
+
+The `swapTransaction` field on the `/quote` response is now documented as a union of an EVM shape and a Solana shape, told apart by `chainType`. EVM quotes have included `chainType: "evm"` in `swapTransaction` since December 11, 2026. Every other EVM field is unchanged, and `/swap` is unchanged.
+
+**Why is this changing?**
+
+Integrators can offer Solana swaps with the same API key and `/quote` endpoint they already use for EVM chains.
+
+**What do I need to do?**
+
+No change is required for EVM integrations. If you read the EVM fields of `swapTransaction` today, they're still there. If you validate responses strictly, allow the new `chainType` field. If you generate a typed client from our OpenAPI spec, regenerating it turns `swapTransaction` into an EVM-or-Solana union: narrow it on `chainType`, or keep reading it as the EVM shape if you never quote Solana.
+
+To add Solana, follow [Swapping on Solana](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana). Solana launches for every API key at once. If it's ever switched off, Solana requests to `/quote` and `/submit` return a 404. See [Common Errors](/docs/trading/swapping-api/common-errors#post-quote-and-submit-on-solana) for the Solana errors and what to do about each.

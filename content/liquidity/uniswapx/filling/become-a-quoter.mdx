@@ -1,0 +1,144 @@
+---
+title: Become a Quoter
+description: Set up a UniswapX quoter for every supported chain, meet the response requirements, and move from beta to production.
+---
+
+Integrate as a quoter on UniswapX to compete for exclusive filling rights on every UniswapX chain: Ethereum and the [Dutch V3 chains](/docs/liquidity/uniswapx/filling/dutch-v3-chains/filling-on-dutch-v3-chains). This page is intended for experienced DeFi teams that have run similar systems on other protocols.
+
+<Callout type="info" title="Quoters are allowlisted by Uniswap Labs">
+
+This guide is for quoters only. Quoters are allowlisted by Uniswap Labs: [apply to become a quoter](/quoter) and complete the integration below once approved. Filling without exclusivity requires no allowlisting; see the [filling overview](/docs/liquidity/uniswapx/filling/overview) and join the [UniswapX Telegram channel](https://t.me/UniswapXdiscussion) for filler announcements and support.
+
+</Callout>
+
+## Quoter Requirements
+To participate as a quoter, you must host a service that adheres to the UniswapX RFQ API schema and responds to requests with quotes. The RFQ participant who submits the most competitive quote for a given order receives exclusive rights to fill it using their Executor during the _Exclusivity Period_ of the auction.
+
+## Performance Expectations
+To ensure a smooth experience for swappers and a fair auction process for quoters, participants are held to the following performance standards:
+
+<Callout type="warning" title="Respond to Every Quote Request Within 500ms">
+
+Your server must respond to every quote request within 500ms. The budget applies on every chain and includes the whole round trip.
+
+If you cannot quote, return a `204` with an empty body.
+
+Do not let quote requests time out. Endpoints that time out on a meaningful share of requests may be disabled at Uniswap Labs' discretion until the issue is fixed.
+
+</Callout>
+
+## Handling Fades & the Circuit Breaker
+Quoters are expected to honor and execute the quotes they submit. If a quoter submits a winning quote but fails to fill the subsequent order, that counts as a fade. A high enough fade rate triggers the "circuit breaker", temporarily disabling the quoter from receiving new requests.
+
+<Callout type="warning" title="Cooldown Time">
+A quoter is blocked when its smoothed fade rate rises above the blocking threshold. The first block lasts 15 minutes and each consecutive block doubles, up to 32 hours. See the [source code](https://github.com/Uniswap/uniswapx-parameterization-api/blob/72d594919da363af579f6e79e8bb3fc9d170deb8/lib/core/circuit-breaker.ts) for the full calculation.
+</Callout>
+
+For more details on what counts as a fade (and what doesn't), see the [fade mechanics FAQ](/docs/liquidity/uniswapx/filling/faq#fade-mechanics).
+
+## RFQ API Integration Details
+To successfully receive and respond to UniswapX RFQ Quotes, you must have a publicly accessible endpoint that handles incoming quote requests according to the following schema:
+
+### Request schema
+```json
+{
+  "method": "POST",
+  "headers": {
+    "content-type": "application/json"
+  },
+  "data": {
+    "requestId": "uuid",
+    "tokenInChainId": 1,
+    "tokenOutChainId": 1,
+    "swapper": "0x0000000000000000000000000000000000000000",
+    "tokenIn": "0xA0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+    "tokenOut": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+    "amount": "1000000",
+    "type": "EXACT_INPUT",
+    "protocol": "v2",
+    "numOutputs": 1,
+    "quoteId": "uuid"
+  }
+}
+```
+
+The `protocol` field is the order version the quote is for: `v2` for Ethereum orders and `v3` for orders on the Dutch V3 chains. `swapper` is always the zero address, so quotes cannot be priced per swapper.
+
+### Chains and versions you receive
+By default your endpoint receives quote requests for every UniswapX chain and for both `v2` and `v3` orders. Answer `204` for any chain or order version you do not quote.
+
+Requests also arrive for swaps below the UniswapX minimum of about 300 USD (Tempo has no minimum), because they are sent in parallel with AMM routing, before the minimum applies. Quote them at real prices instead of filtering them by size: a quote that improves on the AMM route by at least 0.2% keeps UniswapX in the route below the minimum.
+
+### Response schema
+If you can fulfill the quote request, your server should respond with status `200` and the following data:
+```json
+{
+  "chainId": 1,
+  "amountIn": "1000000",
+  "amountOut": "548123456789000000",
+  "filler": "0x1234567890abcdef1234567890abcdef12345678",
+  "requestId": "uuid",
+  "tokenIn": "0xA0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+  "tokenOut": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+  "quoteId": "uuid"
+}
+```
+
+A `204` with an empty body is the expected signal when you cannot or will not quote. A `200` whose quoted amount (`amountOut` for `EXACT_INPUT`, `amountIn` for `EXACT_OUTPUT`) is `0` is also treated as a non-quote.
+
+A response is discarded if any of these is true:
+
+- `filler` is missing or is not an address. `filler` is the address that fills the order, and the circuit breaker attributes fades to it.
+- `chainId`, `requestId`, `tokenIn`, `tokenOut`, `amountIn` or `amountOut` is missing.
+- `tokenIn` or `tokenOut` does not match the request.
+
+A `swapper` field in the response is ignored.
+
+Echo the `requestId` you received. A response with a different `requestId` is discarded.
+
+### Paired requests
+Each quote request reaches your endpoint as a pair: the real request and its inverse, with `tokenIn` and `tokenOut` swapped, the same `amount`, and the opposite `type` (`EXACT_INPUT` or `EXACT_OUTPUT`). Both are sent at the same time in random order, each with its own 500ms deadline.
+
+If either request in the pair times out or fails with an error (a non-2xx status or a connection failure), the whole pair is dropped, including a valid quote on the real side. If your `EXACT_OUTPUT` pricing is slower than your `EXACT_INPUT` pricing, make sure both sides answer within the budget. A `204` on one side does not drop the pair.
+
+### Request IDs and re-quotes
+Every request carries a unique `quoteId` and `requestId`. Each quote round for a swap, including the hard quote that runs right before an order is posted, sends a new pair with new IDs, so requests for the same swap cannot be linked by ID. The order is posted with the `quoteId` from your winning hard-quote response.
+
+### Schema when disabled due to circuit breaker
+If you are an onboarded quoter who is currently disabled by the circuit breaker, your endpoint stops receiving quote requests. Instead, while quote requests are running, it receives a separate `POST` on the same URL whose body holds only `blockUntilTimestamp`, the Unix time in seconds when the block ends. Each notice has a 10ms timeout and is not retried, so do not rely on receiving it:
+
+```json
+{
+  "method": "POST",
+  "headers": {
+    "content-type": "application/json"
+  },
+  "data": {
+    "blockUntilTimestamp": 1735689600
+  }
+}
+```
+
+## Moving to Production
+All new quoter instances start by being onboarded to the [Beta environment](https://beta.api.uniswap.org/v2/uniswapx/docs). There, at least **5 valid Exclusive RFQ fills** must be demonstrated before moving to production. The Beta environment serves valid mainnet orders that should be filled against production contracts but does not receive traffic from production interfaces.
+
+<Callout type="info" title="Onboarding requires Uniswap Labs approval">
+Quoters are allowlisted by Uniswap Labs. If you have not applied yet, [apply to become a quoter](/quoter) before starting these steps.
+</Callout>
+
+### Steps to move to production
+
+1. **Provide the quote server URL** to your Uniswap Labs contact along with the contract address used to fill. It is recommended to use the same quoting infrastructure intended for production.
+2. **Begin sending quotes and orders to beta** via the [UniswapX CLI](https://github.com/Uniswap/uniswapx-tool?tab=readme-ov-file#simple-order-creation), a public repository.
+
+   The beta environment requires a Uniswap API key issued for beta. Your Uniswap Labs contact provides it during onboarding; keys generated at [developers.uniswap.org](https://developers.uniswap.org/) are for the production Uniswap API and do not work on beta. See the [CLI README](https://github.com/Uniswap/uniswapx-tool?tab=readme-ov-file) for how to configure the key and the signing wallet.
+3. **Send hashes of 5 filled transactions** that demonstrate that the integration was able to fill during the exclusive period; specifically before [`decayStartTime`](https://github.com/Uniswap/UniswapX/blob/4003bedfe781d125d9eadfb92ef98b06aae14321/src/lib/V2DutchOrderLib.sol#L10) on Ethereum or [`decayStartBlock`](https://github.com/Uniswap/UniswapX/blob/4003bedfe781d125d9eadfb92ef98b06aae14321/src/lib/V3DutchOrderLib.sol#L11) on the Dutch V3 chains.
+
+The Uniswap Labs team will review the 5 transactions to confirm they were successful exclusive fills. Once confirmed, the quoter setup will be promoted to production and will start receiving traffic.
+
+<Callout title="Interested in becoming a quoter?" type="warn">
+
+To get started, [apply to become a quoter](/quoter). For questions about the onboarding process, reach out to [quoters@uniswap.org](mailto:quoters@uniswap.org).
+
+</Callout>
+

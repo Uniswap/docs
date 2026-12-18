@@ -1,0 +1,30 @@
+---
+title: Parameter Types
+description: The value types a Stream topic's parameters take, and the one way to write each value.
+---
+
+A topic pattern such as `price.token.{chainId}.{tokenAddress}` has parameters, written in braces. Each parameter has a type, and each type has exactly one way to write a value, so the same value always names the same topic. A value written another way, such as a checksummed address or a chain ID with a leading zero, is refused with `bad_topic`.
+
+## Parameters by topic
+
+| Topic | Parameters |
+| --- | --- |
+| `heartbeat` | None |
+| `price.token.{chainId}.{tokenAddress}` | `chainId`: [Chain ID](#chain-id). `tokenAddress`: [EVM address](#evm-address), the zero address for the chain's native currency. |
+
+## Chain ID
+
+An EVM chain ID that Uniswap serves, in decimal: no `+` and no leading zeros. An accepted chain ID only means the subscribe succeeds, not that anything is published for that chain; [Token Price](/docs/ecosystem/stream/all-topics/token-price#chains) lists the chains that have prices.
+
+```
+1
+8453
+```
+
+## EVM address
+
+An address in lower case: `0x` and 40 hex digits. A checksummed address is refused, so lower-case it first.
+
+```
+0x4200000000000000000000000000000000000006
+```
