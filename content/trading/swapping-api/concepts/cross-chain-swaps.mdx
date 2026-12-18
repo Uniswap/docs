@@ -1,0 +1,103 @@
+---
+title: "Cross-Chain Swaps: Bridge Swaps vs Chained Actions"
+sidebarTitle: Cross-Chain Swaps
+description: Bridge swaps vs Chained Actions, the two ways the Uniswap API serves cross-chain swaps. Compare them and pick one.
+---
+
+A cross-chain swap moves value between chains. The Uniswap API answers cross-chain [`/quote`](/docs/api-reference/aggregator_quote) requests with one of three `routing` values:
+
+- **`BRIDGE`**: the same token on both chains (or one family, such as USDC and USDC.e), moved by a bridge provider. No swap. See [bridge providers](/docs/trading/swapping-api/start-building/integration-guide#bridge-providers).
+- **`BRIDGE_SWAP`**: a [bridge swap](/docs/trading/swapping-api/concepts/bridge-swaps). Relay bridges the funds and the Uniswap Universal Router swaps on one side of the bridge, all started from one deposit. This is the one-click cross-chain flow: one transaction, or one atomic EIP-7702 batch.
+- **`CHAINED`**: a [Chained Action](/docs/trading/swapping-api/concepts/chained-actions). The API returns an ordered plan of steps (approvals, swaps, a bridge) that you execute one at a time through the `/plan` endpoints.
+
+`BRIDGE` needs no opt-in. Bridge swaps and Chained Actions both cover a change of token across chains, and each needs its own opt-in header.
+
+## Comparison
+
+| | Bridge swap | Chained Action |
+| --- | --- | --- |
+| `routing` | `BRIDGE_SWAP` | `CHAINED` |
+| Opt-in on `/quote` | `x-bridge-swap-enabled: true` and `RELAY` in `bridgeProviders` | `x-chained-actions-enabled: true` |
+| Endpoints | `/quote`, then [`GET /swaps`](/docs/api-reference/get_swaps) to track. [`/check_approval`](/docs/api-reference/check_approval), [`/swap`](/docs/api-reference/create_swap_transaction) and [`/swap_7702`](/docs/api-reference/create_swap_7702_transaction) are optional | `/quote`, then [`POST /plan`](/docs/api-reference/create_plan), [`PATCH /plan/:planId`](/docs/api-reference/update_plan) and [`GET /plan/:planId`](/docs/api-reference/get_plan) |
+| What the user does | One deposit: a transaction (after an approval if the allowance is short) or one atomic batch | One transaction or signature per step |
+| Wallet | Buys from any wallet. Sells need a wallet with EIP-7702 delegation on the origin chain, declared in `walletExecutionContext` | Any wallet |
+| Trade shape | A swap on one side of the bridge: bridge then swap (buy), or swap then bridge (sell) | Swap then bridge, bridge then swap, or swap, bridge, swap |
+| Bridge provider | Relay | Across by default, or any provider listed in `bridgeProviders` |
+| Trade type | `EXACT_INPUT` only. `EXACT_OUTPUT` gets no bridge swap quote | Exact input. An `EXACT_OUTPUT` request is not rejected, but its `amount` is spent as the input amount. Send `EXACT_INPUT` |
+| Output guarantee | `quote.output.minimumAmount`: the minimum the recipient receives on the destination chain, end to end | No end-to-end onchain minimum: each swap step enforces its own slippage. `quote.output.minimumAmount` compounds the step slippages. Later steps are re-quoted from the confirmed output of the step before, and a plan whose re-quoted output falls below that minimum returns a 422 that requires a new quote |
+| Tracking | `GET /swaps` with the deposit's transaction hash | `GET /plan/:planId`, step by step |
+| Integrator fees | Supported, paid in the bridged token | Not applied: a chained quote ignores `integratorFees` |
+| Gas | The swapper pays the deposit's gas. Never gas-sponsored | The swapper pays gas on each transaction step. The response's `gasFee` totals them |
+| If a leg fails | The deposit either fills on the destination chain or ends without a fill (`EXPIRED` on `GET /swaps`), in which case the bridge provider refunds it to the swapper. For a sell, the refund is in the bridged token, since the origin swap already ran. A reverted deposit moves nothing | Completed steps stay done. The user can hold an intermediate token, such as ETH on the destination chain, until you refresh the plan and run the remaining steps |
+
+## Which one to use
+
+Use a **bridge swap** when you want the user to start a cross-chain swap with one confirmation and a guaranteed minimum output, and your trade fits its shape: exact input, a token Relay bridges on one side, and, for sells, an EIP-7702 wallet. It is also the option for charging integrator fees on a cross-chain swap.
+
+Use **Chained Actions** when your users hold plain wallets and need to sell into another chain, when you want Across or a choice of bridge providers, or when the trade needs a swap on both sides of the bridge. Your application drives each step and handles recovery.
+
+You can't fall back from one to the other in a single request. A request with `x-bridge-swap-enabled: true` never returns a `CHAINED` quote, even when no bridge swap can serve it. To try both, send a second `/quote` request with the other header.
+
+## Header combinations
+
+For a cross-chain request that changes the token (a pair no direct bridge serves):
+
+| Headers sent | Result |
+| --- | --- |
+| Neither, or `x-bridge-swap-enabled: true` without `RELAY` in `bridgeProviders` | No `BRIDGE_SWAP` and no `CHAINED` quote. `/quote` returns a [404](/docs/trading/swapping-api/common-errors#404-no-quotes-available) |
+| `x-chained-actions-enabled: true` | A `CHAINED` quote, when the chain pair is [bridgeable](/docs/trading/swapping-api/supported-chains#supported-tokens-for-bridging) and a route exists |
+| `x-bridge-swap-enabled: true`, with `RELAY` in `bridgeProviders` | A `BRIDGE_SWAP` quote when one can serve the trade, otherwise a 404. Never `CHAINED` |
+| Both headers | Same as `x-bridge-swap-enabled: true` alone. The chained header is ignored |
+
+A pair that a direct bridge serves comes back as `BRIDGE` whatever the headers. Header values are case-insensitive, and only `true` opts in.
+
+## Requesting each one
+
+The two requests differ only in the opt-in header and `bridgeProviders`.
+
+A bridge swap, buying ARB on Arbitrum with 10 USDC on Base:
+
+```bash
+curl -X POST https://trade-api.gateway.uniswap.org/v1/quote \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "x-bridge-swap-enabled: true" \
+  -d '{
+    "type": "EXACT_INPUT",
+    "amount": "10000000",
+    "tokenInChainId": 8453,
+    "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "tokenOutChainId": 42161,
+    "tokenOut": "0x912CE59144191C1204E64559FE8253a0e49E6548",
+    "swapper": "0x...",
+    "bridgeProviders": ["RELAY"]
+  }'
+```
+
+A Chained Action for the same trade:
+
+```bash
+curl -X POST https://trade-api.gateway.uniswap.org/v1/quote \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "x-chained-actions-enabled: true" \
+  -d '{
+    "type": "EXACT_INPUT",
+    "amount": "10000000",
+    "tokenInChainId": 8453,
+    "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "tokenOutChainId": 42161,
+    "tokenOut": "0x912CE59144191C1204E64559FE8253a0e49E6548",
+    "swapper": "0x..."
+  }'
+```
+
+Always branch on the `routing` value of the response, not on the header you sent: a cross-chain request can still come back as another routing, such as `BRIDGE`.
+
+## Next steps
+
+- [Bridge Swaps](/docs/trading/swapping-api/concepts/bridge-swaps): deposits, EIP-7702 wallets, integrator fees, tracking and errors.
+- [Swapping with Chained Actions](/docs/trading/swapping-api/concepts/chained-actions): plans, steps and routing patterns.
+- [Chained Actions Integration Guide](/docs/trading/swapping-api/start-building/chained-actions-integration): the `/plan` execution loop, with `cURL` examples.
+- [Swap Routing](/docs/trading/swapping-api/concepts/swap-routing): how `protocols` and `routingPreference` shape a quote.
+- [Common Errors](/docs/trading/swapping-api/common-errors#404-no-quotes-available): the `errorCode` values a cross-chain `/quote` can return with a 404.

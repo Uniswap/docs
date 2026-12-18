@@ -19,7 +19,7 @@ faqs:
   - question: Which IPs do I need to whitelist to receive quote requests?
     answer: 'Whitelist the UniswapX quote-request source IPs so your quoting server can receive RFQ requests. Beta test environment: 3.135.148.114. Production environment: 3.138.88.28.'
   - question: Why don't I get quote requests for all chains?
-    answer: UniswapX uses RFQ to parameterize orders across supported chains. You receive quote requests for the chains where you are onboarded as a quoter. Use the tokenInChainId field to filter, and respond with HTTP status code 204 for chains you do not quote. If a hard quote does not come back better than the threshold, the order skips exclusivity and goes straight to the open Dutch auction (see "Why do some orders not have exclusive fillers?").
+    answer: By default a quoter endpoint receives requests for every UniswapX chain and for both v2 and v3 orders. Use the tokenInChainId field to filter, and respond with HTTP status code 204 for chains you do not quote.
   - question: How do I know which chain I need to quote on?
     answer: Quote requests include the tokenInChainId field, which identifies the chain of the intent. If you are not interested in quoting for a given chain, respond with HTTP status code 204.
   - question: How quickly do I need to quote?
@@ -30,11 +30,11 @@ faqs:
     answer: All tokens are supported, except those on the unsupported token list at unsupportedtokens.uniswap.org.
   - question: I'm getting 404, no quotes available?
     answer: |-
-      There are several reasons why you might receive this error. Price Impact: UniswapX has filters that route trades to the AMM when direct AMM execution would be superior. If the price impact is too high or the benefit of routing through UniswapX isn't significant enough, no quote will be returned for this pair. Order Size: Very small orders may not be economical to fill through UniswapX due to gas costs. Similarly, extremely large orders might exceed available liquidity from quoters. Response Latency: If your filler responds but takes longer than 500ms, on any chain, your quote will be rejected. Ensure your infrastructure can consistently respond within this latency requirement. The quote server is located in AWS US-EAST-2 if you wish to co-locate to reduce latency.
+      There are several reasons why you might receive this error. Price Impact: UniswapX has filters that route trades to the AMM when direct AMM execution would be superior. If the price impact is too high or the benefit of routing through UniswapX isn't significant enough, no quote will be returned for this pair. Order Size: UniswapX quotes have a minimum swap value of 300 USD equivalent on every UniswapX chain except Tempo, which has no minimum. Below the minimum, UniswapX is included only when its quote improves on the AMM route by at least 0.2%. Extremely large orders might exceed available liquidity from quoters. Response Latency: If your filler responds but takes longer than 500ms, on any chain, your quote will be rejected. Ensure your infrastructure can consistently respond within this latency requirement. The quote server is located in AWS US-EAST-2 if you wish to co-locate to reduce latency.
   - question: The transaction is reverting for a certain reason (e.g. DeadlineReached). What does this mean?
     answer: UniswapX reactors revert with custom errors such as DeadlineReached, InvalidCosignerInput, and InvalidCosignerOutput. Look up the revert selector against the reactor and base contracts in the UniswapX repository to find the cause. Custom errors defined under src/v4 (for example IntentAlreadyCancelled and ChunkSizeBelowMin) belong to the v4 DCA hook, not the production Dutch reactors, so do not confuse them with live order reverts.
   - question: Why did my server stop receiving quote requests?
-    answer: There are two reasons. The first is a fade-rate block. Your server may be temporarily blocked by the fade-rate monitor. If you win an RFQ but don't fill the order, this counts as a "fade." After too many fades, RFQ requests are temporarily paused. You'll know you're blocked when quote requests include a blockUntilTimestamp field indicating when you'll start receiving requests again. Handle this field in your code so your service backs off until the block clears, and log it so you can detect and debug circuit breaker events. The second is timeouts. Uniswap Labs may disable a quote endpoint that times out on a meaningful share of quote requests, at its discretion, until the issue is fixed.
+    answer: There are two reasons. The first is a fade-rate block. Your server may be temporarily blocked by the fade-rate monitor. If you win an RFQ but don't fill the order, this counts as a "fade." After too many fades, RFQ requests are temporarily paused. While you are blocked, your endpoint stops receiving quote requests and may instead receive a separate POST whose body is only blockUntilTimestamp, the Unix time in seconds when the block ends. The notice has a 10ms timeout and is not retried, so log it when it arrives but do not rely on it. The second is timeouts. Uniswap Labs may disable a quote endpoint that times out on a meaningful share of quote requests, at its discretion, until the issue is fixed.
   - question: Why does my fill transaction fail the Permit2 nonce check?
     answer: |-
       A Permit2 nonce check failure typically means the order has already been filled by another filler, the user cancelled the order, or the signature has expired. Before attempting to fill, verify the order is still valid. See "How do I know if an order is still fillable?".
@@ -53,13 +53,13 @@ faqs:
   - question: How is orderHash generated? Is it guaranteed to be unique?
     answer: orderHash values are generated from the hash of the witness information from the order and are thus guaranteed to be cryptographically unique.
   - question: Why do I receive inverse requests for every quote (e.g. USDC<>ETH and ETH<>USDC)?
-    answer: Two quote requests are performed per actual quote to obfuscate the swapper's actual request and reduce the chances of front-running.
+    answer: Two quote requests are performed per actual quote to obfuscate the swapper's actual request and reduce the chances of front-running. The two requests are a pair. If either one times out or fails with an error, the whole pair is dropped, including a valid quote on the other side. A 204 on one side does not drop the pair.
   - question: How long is the exclusivity period after a winning quote? Is it fixed or dynamic?
-    answer: The exclusivity period on mainnet is currently 24 seconds (2 blocks) and is set by the cosigner when it cosigns the order. It is not a fixed protocol constant and could change in the future. On chains that use the DutchV3 reactor (Arbitrum, Arc, Avalanche, Base, BNB Smart Chain, Ink, Monad, Robinhood Chain, Tempo, and Unichain), the exclusivity window is measured in block numbers rather than seconds and is currently about 2 to 4 seconds, likewise set by the cosigner per order. Block times vary by chain, from sub-second to a couple of seconds.
+    answer: The exclusivity period on mainnet is currently 24 seconds (2 blocks) and is set by the cosigner when it cosigns the order. It is not a fixed protocol constant and could change in the future. On chains that use the DutchV3 reactor, the exclusivity window is measured in block numbers. The cosigner sets decayStartBlock to the current block plus ceil(5 seconds / average block time), which is currently 20 blocks on Arbitrum, 11 on Arc, 5 on Avalanche, 3 on Base, 12 on BNB Smart Chain, 5 on Ink, 13 on Monad, 50 on Robinhood Chain, 10 on Tempo, and 5 on Unichain. That is about 5 to 6 seconds on every DutchV3 chain at its average block time.
   - question: Why do some orders not have exclusive fillers?
-    answer: The Order Service gets a soft quote to decide between UniswapX and Classic routing. If UniswapX is chosen and the hard quote comes back a certain amount lower than the soft quote, the Order Service cannot assign exclusivity. We call this missing exclusivity. The order then goes straight to decay.
+    answer: When the order is posted, a final quote round runs. Exclusivity is assigned to the winning quote only when it improves the outcome for the swapper. When no quote qualifies, the order is posted with no exclusive filler and goes straight to decay. We call this missing exclusivity. If no quoter answers the final round at all, the order is never created, so there is nothing to fill; the user is asked to request a new quote.
   - question: What counts as a fade?
-    answer: A fade occurs when a quoter wins exclusivity on an order through the RFQ process but does not fill it before the exclusivity window expires. Fading triggers the circuit breaker, which temporarily disables the quoter from receiving new RFQ requests. Only quoters who win exclusivity can fade. Non-exclusive fillers never hold exclusivity, so they cannot fade and are never subject to the circuit breaker.
+    answer: A fade occurs when a quoter wins exclusivity on an order through the RFQ process but does not fill it before the exclusivity window expires, whether the order is filled later or expires unfilled. Orders that end cancelled, with insufficient funds, or in an error state are not scored. Fading counts toward the circuit breaker, which temporarily disables the quoter from receiving new RFQ requests. Only quoters who win exclusivity can fade. Non-exclusive fillers never hold exclusivity, so they cannot fade and are never subject to the circuit breaker.
   - question: Does it count as a fade if another filler overrides my exclusivity?
     answer: |-
       No. On mainnet, orders may use soft exclusivity (exclusivityOverrideBps > 0), which allows non-exclusive fillers to fill during the exclusivity window by paying an override penalty, which means extra tokens to the swapper. This is not considered a fade. The system explicitly allows it to balance honoring exclusivity with getting the swapper the best possible price. A fade is only counted when the exclusivity window expires without any filler (including the exclusive filler) settling the order.
@@ -67,7 +67,7 @@ faqs:
     answer: Once the exclusivity window ends (at decayStartBlock on the DutchV3 chains, decayStartTime on Ethereum), all fillers compete equally in the Dutch auction. If the original filler, or another filler, fills the order during the decay period, the filler who faded the order is still penalized.
   - question: How does the cooldown work after a fade?
     answer: |-
-      After a fade, the circuit breaker disables the quoter for a cooldown period that uses exponential backoff. The formula is cooldown = 15 min × 1.5^(fades - 1) × 2^(consecutiveOffenses). First fade, first offense: 15 minutes. 2 fades in one period, first offense: ~22 minutes. 1 fade, second consecutive offense: 30 minutes. 2 fades, second consecutive offense: ~45 minutes. The system periodically checks for new fades. If no new fades are detected in a check, the consecutive offense count resets to 0. Beyond the timed cooldown, a quoter whose fade rate stays above the program threshold (about 10%) can be removed from the quoter set entirely.
+      The circuit breaker runs every 10 minutes and blocks a quoter based on a smoothed fade rate, not on a single fade. It scores each quoter's completed exclusive orders from the last 24 hours, capped at the 100 most recent orders per filler address, across all chains. After a block ends, only orders completed after the block count. The rate is (fades + 1) / (orders + 20), which pulls small samples toward 5%. A quoter is blocked when this rate rises above the blocking threshold. The block lasts 15 min × 2^n, where n is the quoter's escalation level (0 for a first block, up by one with each block, capped at 7): 15 minutes, then 30, 60, 120, and so on, up to 32 hours. If orders still in flight during a block fade at a rate above the threshold, the block is extended from its current end by the next step. n drops by one after 6 consecutive clean checks (about one hour). A clean check has at least one newly scored order and no new fades. A new fade resets the count; checks with no newly scored orders are skipped. Orders are scored for recovery about 2 hours after their deadline. Beyond the timed cooldown, a quoter whose fade rate stays above the program threshold can be removed from the quoter set entirely.
   - question: Do simulation failures count as fades?
     answer: No. Fades are only counted when a quoter wins exclusivity but fails to fill the order onchain before the exclusivity window expires. Offchain simulation failures (for example quote validation or gas estimation) do not trigger the circuit breaker.
   - question: How do I submit a ticket?
@@ -169,9 +169,9 @@ faqs:
 
   <div style={{ marginInlineStart: '1rem' }}>
 
-  UniswapX uses RFQ to parameterize orders across supported chains. You receive quote requests for the chains where you are onboarded as a quoter. Use the `tokenInChainId` field to filter, and respond with HTTP status code `204` for chains you do not quote.
+  By default a quoter endpoint receives requests for every UniswapX chain and for both `v2` and `v3` orders. See [Chains and versions you receive](/docs/liquidity/uniswapx/filling/become-a-quoter#chains-and-versions-you-receive).
 
-  If a hard quote does not come back better than the threshold, the order skips exclusivity and goes straight to the open Dutch auction (see "Why do some orders not have exclusive fillers?").
+  Use the `tokenInChainId` field to filter, and respond with HTTP status code `204` for chains you do not quote.
 
   See the [Choose Your Integration Path](/docs/liquidity/uniswapx/filling/overview#choose-your-integration-path) table for the auction type and reactor used on each chain.
 
@@ -234,7 +234,7 @@ faqs:
 
   - **Price Impact**: UniswapX has filters that route trades to the AMM when direct AMM execution would be superior. If the price impact is too high or the benefit of routing through UniswapX isn't significant enough, no quote will be returned for this pair.
 
-  - **Order Size**: Very small orders may not be economical to fill through UniswapX due to gas costs. Similarly, extremely large orders might exceed available liquidity from quoters.
+  - **Order Size**: UniswapX quotes have a minimum swap value of 300 USD equivalent on every UniswapX chain except Tempo, which has no minimum. Below the minimum, UniswapX is included only when its quote improves on the AMM route by at least 0.2%. Extremely large orders might exceed available liquidity from quoters.
 
   - **Response Latency**: If your filler responds but takes longer than 500ms, on any chain, your quote will be rejected. Ensure your infrastructure can consistently respond within this latency requirement. The quote server is located in AWS `US-EAST-2` if you wish to co-locate to reduce latency.
 
@@ -264,11 +264,9 @@ faqs:
 
   **Fade-rate block**: your server may be temporarily blocked by the fade-rate monitor. If you win an RFQ but don't fill the order, this counts as a "fade." After too many fades, RFQ requests are temporarily paused.
 
-  You'll know you're blocked when quote requests include a `blockUntilTimestamp` field indicating when you'll start receiving requests again.
+  While you are blocked, your endpoint stops receiving quote requests. It may instead receive a separate `POST` whose body is only `blockUntilTimestamp`, the Unix time in seconds when the block ends. The notice has a 10ms timeout and is not retried, so log it when it arrives but do not rely on it. See [Schema when disabled due to circuit breaker](/docs/liquidity/uniswapx/filling/become-a-quoter#schema-when-disabled-due-to-circuit-breaker).
 
-  Handle this field in your code so your service backs off until the block clears, and log it so you can detect and debug circuit breaker events.
-
-  **Timeouts**: Uniswap Labs may disable a quote endpoint that times out on a meaningful share of quote requests, at its discretion, until the issue is fixed. See [Become a Quoter](/docs/liquidity/uniswapx/filling/mainnet/become-a-quoter#performance-expectations) for the full response expectations.
+  **Timeouts**: Uniswap Labs may disable a quote endpoint that times out on a meaningful share of quote requests, at its discretion, until the issue is fixed. See [Become a Quoter](/docs/liquidity/uniswapx/filling/become-a-quoter#performance-expectations) for the full response expectations.
 
   </div>
 
@@ -322,6 +320,8 @@ faqs:
 
   Two quote requests are performed per actual quote to obfuscate the swapper's actual request and reduce the chances of front-running.
 
+  If either request in the pair times out or fails, the whole pair is dropped. See [Paired requests](/docs/liquidity/uniswapx/filling/become-a-quoter#paired-requests).
+
   </div>
 
 </details>
@@ -333,7 +333,22 @@ faqs:
 
   The exclusivity period on mainnet is currently **24 seconds (2 blocks)** and is set by the cosigner when it cosigns the order. It is not a fixed protocol constant and could change in the future.
 
-  On chains that use the DutchV3 reactor (Arbitrum, Arc, Avalanche, Base, BNB Smart Chain, Ink, Monad, Robinhood Chain, Tempo, and Unichain), the exclusivity window is measured in **block numbers** rather than seconds and is currently about 2 to 4 seconds, likewise set by the cosigner per order. Block times vary by chain, from sub-second to a couple of seconds.
+  On chains that use the DutchV3 reactor, the exclusivity window is measured in **block numbers** rather than seconds. The cosigner sets `decayStartBlock` to the current block plus `ceil(5 seconds / average block time)`:
+
+  | Chain | Blocks | Approximate seconds |
+  | --- | --- | --- |
+  | Arbitrum | 20 | 5 |
+  | Arc | 11 | 5.3 |
+  | Avalanche | 5 | 5 |
+  | Base | 3 | 6 |
+  | BNB Smart Chain | 12 | 5.4 |
+  | Ink | 5 | 5 |
+  | Monad | 13 | 5.2 |
+  | Robinhood Chain | 50 | 5 |
+  | Tempo | 10 | 5 |
+  | Unichain | 5 | 5 |
+
+  Seconds assume each chain's average block time; actual block times vary.
 
   </div>
 
@@ -344,7 +359,9 @@ faqs:
 
   <div style={{ marginInlineStart: '1rem' }}>
 
-  The Order Service gets a soft quote to decide between UniswapX and Classic routing. If UniswapX is chosen and the hard quote comes back a certain amount lower than the soft quote, the Order Service cannot assign exclusivity. We call this missing exclusivity. The order then goes straight to decay.
+  When the order is posted, a final quote round runs. Exclusivity is assigned to the winning quote only when it improves the outcome for the swapper.
+
+  When no quote qualifies, the order is posted with no exclusive filler and goes straight to decay. We call this missing exclusivity. If no quoter answers the final round at all, the order is never created, so there is nothing to fill; the user is asked to request a new quote.
 
   </div>
 
@@ -441,7 +458,7 @@ faqs:
 
   <div style={{ marginInlineStart: '1rem' }}>
 
-  A **fade** occurs when a quoter wins exclusivity on an order through the RFQ process but **does not fill it before the exclusivity window expires**. Fading triggers the circuit breaker, which temporarily disables the quoter from receiving new RFQ requests.
+  A **fade** occurs when a quoter wins exclusivity on an order through the RFQ process but **does not fill it before the exclusivity window expires**, whether the order is filled later or expires unfilled. Orders that end cancelled, with insufficient funds, or in an error state are not scored. Fading counts toward the circuit breaker, which temporarily disables the quoter from receiving new RFQ requests.
 
   Only quoters who win exclusivity can fade. Non-exclusive fillers never hold exclusivity, so they cannot fade and are never subject to the circuit breaker.
 
@@ -478,20 +495,18 @@ faqs:
 
   <div style={{ marginInlineStart: '1rem' }}>
 
-  After a fade, the circuit breaker disables the quoter for a cooldown period that uses **exponential backoff**:
+  The circuit breaker runs every 10 minutes and blocks a quoter based on a **smoothed fade rate**, not on a single fade.
 
-  ```
-  cooldown = 15 min × 1.5^(fades - 1) × 2^(consecutiveOffenses)
-  ```
+  - **Window**: the quoter's completed exclusive orders from the last 24 hours, capped at the 100 most recent orders per filler address, across all chains. After a block ends, only orders completed after the block count.
+  - **Rate**: `(fades + 1) / (orders + 20)`. The smoothing pulls small samples toward 5%, so one fade on a handful of orders does not trigger a block.
+  - **Trigger**: the quoter is blocked when the rate rises above the blocking threshold.
+  - **Block length**: `15 min × 2^n`, where `n` is the quoter's escalation level (0 for a first block, up by one with each block, capped at 7): 15 minutes, then 30, 60, 120, and so on, up to 32 hours.
+  - **Fades during a block**: if orders still in flight during a block fade at a rate above the threshold, the block is extended from its current end by the next step.
+  - **Recovery**: `n` drops by one after 6 consecutive clean checks (about one hour). A clean check has at least one newly scored order and no new fades. A new fade resets the count; checks with no newly scored orders are skipped. Orders are scored for recovery about 2 hours after their deadline.
 
-  - **First fade, first offense**: 15 minutes
-  - **2 fades in one period, first offense**: ~22 minutes
-  - **1 fade, second consecutive offense**: 30 minutes
-  - **2 fades, second consecutive offense**: ~45 minutes
+  The full policy is available in the [source code](https://github.com/Uniswap/uniswapx-parameterization-api/blob/72d594919da363af579f6e79e8bb3fc9d170deb8/lib/core/circuit-breaker.ts).
 
-  The system periodically checks for new fades. If no new fades are detected in a check, the consecutive offense count resets to 0. The full policy is available in the [source code](https://github.com/Uniswap/uniswapx-parameterization-api/blob/bf87dcc0066fa21b72255f7155f5fbd04a518594/lib/cron/fade-rate-v2.ts#L215).
-
-  Beyond the timed cooldown, a quoter whose fade rate stays above the program threshold (about 10%) can be removed from the quoter set entirely.
+  Beyond the timed cooldown, a quoter whose fade rate stays above the program threshold can be removed from the quoter set entirely.
 
   </div>
 

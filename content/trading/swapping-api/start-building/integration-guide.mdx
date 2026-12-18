@@ -4,9 +4,9 @@ sidebarTitle: Swap Integration Guide
 description: Build swapping integrations with the Uniswap API using this practical step-by-step guide.
 ---
 
-<Callout title="Cross-chain and multi-step trades" type="info">
+<Callout title="Cross-chain trades" type="info">
 
-This guide covers single-transaction swaps. When `/quote` returns `"routing": "CHAINED"` (a trade that crosses chains or needs more than one step), drive execution through the `/plan` endpoints instead. See the [Chained Actions Integration Guide](/docs/trading/swapping-api/start-building/chained-actions-integration).
+This guide covers single-transaction swaps. A cross-chain trade that changes the token needs an opt-in header and comes back as `BRIDGE_SWAP` (one deposit) or `CHAINED` (a plan of steps driven through the `/plan` endpoints). See [Cross-Chain Swaps](/docs/trading/swapping-api/concepts/cross-chain-swaps) to pick one.
 
 </Callout>
 
@@ -77,7 +77,7 @@ The Uniswap API swapping endpoints are a quote and transaction building service 
 Your application handles:
 
 - **Nonce Management**: Track transaction nonces for the user's wallet
-- **Transaction Broadcasting**: Sign and submit transactions via your RPC provider
+- **Transaction Broadcasting**: Sign and submit transactions via your RPC provider. Solana is the one exception: you sign, and [`/submit`](#swapping-on-solana) broadcasts the signed transaction for you
 - **Gas Payment**: Actual gas usage
 - **Transaction Error Handling**: Handle reverts
 
@@ -119,6 +119,7 @@ Your Application
 | [POST /quote](/docs/api-reference/aggregator_quote) | Generate a quote for a token swap |
 | [POST /swap](/docs/api-reference/create_swap_transaction) | Convert an AMM quote into an unsigned transaction |
 | [POST /order](/docs/api-reference/post_order) | Create a UniswapX order (gasless) |
+| [POST /submit](/docs/api-reference/submit) | Broadcast a signed Solana swap transaction |
 | [GET /swaps](/docs/api-reference/get_swaps) | Check status of an AMM transaction |
 | [GET /orders](/docs/api-reference/get_order) | Check status of a UniswapX order |
 
@@ -142,10 +143,16 @@ The API returns different quote types based on the optimal routing strategy. The
 | WRAP | ETH to WETH wrap |
 | UNWRAP | WETH to ETH unwrap |
 | BRIDGE | Cross-chain bridge |
+| BRIDGE_SWAP | Cross-chain bridge plus swap from one deposit, opt-in (see [Bridge Swaps](/docs/trading/swapping-api/concepts/bridge-swaps)) |
+| CHAINED | Cross-chain plan of steps, opt-in (see [Chained Actions](/docs/trading/swapping-api/concepts/chained-actions)) |
+| SVM_SWAP | Solana swap |
 
 After receiving a /quote response, check the `routing` field:
 - If routing is "DUTCH_V2", "DUTCH_V3", or "PRIORITY" → call POST /order
 - If routing is "CLASSIC", "WRAP", "UNWRAP", or "BRIDGE" → call POST /swap
+- If routing is "BRIDGE_SWAP" → run the quote's `deposit` (see [Bridge Swaps](/docs/trading/swapping-api/concepts/bridge-swaps))
+- If routing is "CHAINED" → call POST /plan (see the [Chained Actions Integration Guide](/docs/trading/swapping-api/start-building/chained-actions-integration))
+- If routing is "SVM_SWAP" → have the swapper sign `swapTransaction`, then call POST /submit (see [Swapping on Solana](#swapping-on-solana))
 
 ### Native ETH input for UniswapX
 
@@ -185,6 +192,8 @@ Each provider pulls the input token through its own contract, so when you list a
 3. Send the quote to `/swap` unchanged and broadcast the returned transaction. A provider quote that was altered or has expired returns a 400, so request a new quote.
 
 If you approve before quoting, the approval goes to Across's contract and a Relay deposit reverts. Bridges don't use Permit2: the approval is a plain ERC-20 approval of the provider's contract, and bridging the native token needs none.
+
+Quote an `amount` the swapper holds. With `RELAY` listed, a swapper that has already approved Relay but holds less than `amount` of the input token can get no Relay quote, and if no other provider answers, a 404 with `errorCode` `NoRouteFoundError`. Fund the wallet or quote a smaller amount.
 
 ```typescript
 const headers = {
@@ -701,7 +710,7 @@ The API does not return every field that some libraries expect to generate an EI
 
 <Callout title="UniswapX Constraints" type="warn">
 
-- **`UNISWAPX_V2`**: Mainnet, Arbitrum, Base only
+- **`UNISWAPX_V2`**: Mainnet (1) only
 - **`UNISWAPX_V3`**: Arbitrum, Arc, Avalanche, Base, BNB Smart Chain, Ink, Monad, Robinhood Chain, Tempo, Unichain
 - **UniswapX minimum**: a per-chain minimum quotable size (see [Supported Chains](/docs/trading/swapping-api/supported-chains#uniswapx-chain-support))
 - **Native token swaps**: UniswapX for native token input only when the `x-erc20eth-enabled` header is set to `true` on `/quote` and `/order`
@@ -770,5 +779,156 @@ If the simulation fails for any other reason, like the swap reverting outright o
 - Integrator fees work here. Send `integratorFees` just like you would on a wallet-funded quote.
 
 Invalid requests get a 400 and quotes we couldn't fulfill (no route, failed simulation, unsupported pair) get a 422, each with a `detail` that says why. The full list is in [Common Errors](/docs/trading/swapping-api/common-errors#universal-router-balance-swap-errors).
+
+## Swapping on Solana
+
+The Trading API supports swaps on Solana (chain ID `501000101`) for every API key. Solana swaps are powered by Jupiter. Jupiter finds the route and builds the transaction, and `/submit` hands your signed transaction to Jupiter, which lands it onchain.
+
+Solana has a shorter flow than EVM chains. There's no approval step and no `/swap` or `/order` call; `/check_approval` and `/swap` don't support Solana.
+
+1. **Quote.** Send a [`/quote`](/docs/api-reference/aggregator_quote) request with Solana mints and the swapper's address. The response has `"routing": "SVM_SWAP"` and a `swapTransaction` with `"chainType": "solana"`.
+2. **Sign.** Have the swapper sign `swapTransaction.transaction`.
+3. **Submit.** Send the signed transaction to [`POST /submit`](/docs/api-reference/submit). We broadcast it to Solana and return the result.
+
+### Request rules
+
+Solana uses the regular `/quote` request with a few extra rules. A request that breaks one gets a 400:
+
+- Set both `tokenInChainId` and `tokenOutChainId` to `501000101`. Swaps between Solana and an EVM chain aren't supported.
+- Send `tokenIn`, `tokenOut`, and `swapper` as base58 Solana addresses. To swap SOL, use the wSOL mint `So11111111111111111111111111111111111111112`. The native address `0x0000000000000000000000000000000000000000` is rejected.
+- Use `type: "EXACT_INPUT"`. Exact-output quotes aren't supported.
+- Send `amount` as a positive integer in the input token's base units, no larger than 18446744073709551615 (the largest u64), with no leading zeros.
+- Use two different mints for `tokenIn` and `tokenOut`.
+- `slippageTolerance` is applied in whole basis points, so if you set it, it must be at least `0.01`. Leave it out to get automatic slippage.
+- Don't send `swapSource` or `enforceExactIn`.
+- Don't send a custom `recipient`. Output always goes to the swapper, so `recipient` is only accepted when it equals `swapper`.
+- Send at most one `integratorFees` entry (see [Solana integrator fees](#solana-integrator-fees)).
+- `swapper` is optional. Leave it out for a price-only quote with no `swapTransaction`.
+
+Fields that only apply to EVM routing, such as `protocols`, `routingPreference`, `autoSlippage`, `urgency`, and the Permit2 options, are ignored.
+
+```typescript
+const quoteResponse = await fetch('https://trade-api.gateway.uniswap.org/v1/quote', {
+  method: 'POST',
+  headers: {
+    'x-api-key': 'YOUR_API_KEY',
+    'Content-Type': 'application/json',
+    'Accept': 'application/json',
+  },
+  body: JSON.stringify({
+    tokenIn: 'So11111111111111111111111111111111111111112', // wSOL mint, for SOL
+    tokenOut: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', // USDC
+    tokenInChainId: 501000101,
+    tokenOutChainId: 501000101,
+    type: 'EXACT_INPUT',
+    amount: '100000000', // 0.1 SOL in lamports
+    swapper: 'YOUR_SWAPPER_BASE58_ADDRESS',
+  }),
+});
+```
+
+### What comes back
+
+```json
+{
+  "requestId": "...",
+  "routing": "SVM_SWAP",
+  "quote": {
+    "chainId": 501000101,
+    "swapper": "YOUR_SWAPPER_BASE58_ADDRESS",
+    "inputMint": "So11111111111111111111111111111111111111112",
+    "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "inAmount": "100000000",
+    "outAmount": "...",
+    "otherAmountThreshold": "..."
+  },
+  "permitData": null,
+  "swapTransaction": {
+    "chainType": "solana",
+    "transaction": "<base64 unsigned transaction>",
+    "svmRequestId": "a2c8e7a6-6a44-4bd6-8a12-1e3f0f8a2b7d",
+    "lastValidBlockHeight": "353152681"
+  }
+}
+```
+
+- Amounts are raw base-unit strings. `outAmount` is net of Jupiter's fee and your integrator fee. `otherAmountThreshold` is the worst-case output after slippage, net of your integrator fee. The quote can also include `priceImpact`, `slippageBps`, and `appliedFee`.
+- `priceImpact` works as on EVM: a number, in percent, where positive means the trade moves the price against the swapper (`1.1` is 1.1% worse). A quote that beats the market price can be slightly negative.
+- `swapTransaction` carries exactly one of `lastValidBlockHeight` and `expiresAt`. Quotes filled by a market maker (RFQ) carry `expiresAt`, a unix timestamp in seconds, usually less than a minute after the quote. Other quotes carry `lastValidBlockHeight`. Either way, the transaction can't land after that point.
+- Solana quotes have no `swapGasFee`.
+- A quote with a `swapper` can still come back without `swapTransaction` when a transaction can't be served for the request. It's a 200 with the price only; quote again if you need a transaction.
+
+### Signing
+
+Sign the transaction with the swapper's key and send it as-is.
+
+- Quotes filled by a market maker (the ones that return `expiresAt`) have two signers: the market maker and the swapper. You sign for the swapper, and the market maker's signature is added after you call `/submit`. So after you sign, one signature is still missing. That's expected.
+- The swapper's signature slot isn't always the first one. Use a signing method that finds the slot by the signer's public key, like `VersionedTransaction.sign([swapperKeypair])` in `@solana/web3.js` or a wallet's `signTransaction`. Don't write the signature into the first slot yourself.
+
+<Callout title="Don't change the transaction" type="warn">
+
+`/submit` checks the signed transaction against the one the quote returned and rejects a changed message with a 400.
+
+</Callout>
+
+### Submitting
+
+```bash
+curl -X POST https://trade-api.gateway.uniswap.org/v1/submit \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -d '{
+    "chainId": 501000101,
+    "chainType": "solana",
+    "signedTransaction": "<base64 signed transaction>",
+    "svmRequestId": "a2c8e7a6-6a44-4bd6-8a12-1e3f0f8a2b7d",
+    "lastValidBlockHeight": "353152681"
+  }'
+```
+
+- Call `/submit` with the same API key that requested the quote. A different key gets the same 400 as a mismatched transaction.
+- Pass `svmRequestId` back unchanged. Send `lastValidBlockHeight` when the quote returned one, and leave it out when the quote returned `expiresAt`.
+- `signedTransaction` is the base64-encoded signed transaction, at most 2048 characters.
+- Submit before the transaction expires. Once `expiresAt` or `lastValidBlockHeight` has passed, it can't land: get a new quote and sign the new transaction.
+
+The response:
+
+```json
+{
+  "requestId": "...",
+  "status": "SUCCESS",
+  "chainType": "solana",
+  "svmRequestId": "a2c8e7a6-6a44-4bd6-8a12-1e3f0f8a2b7d",
+  "signature": "...",
+  "slot": "353152681"
+}
+```
+
+`status` is `SUCCESS` or `FAILED`. A `FAILED` status still comes back as a 200, with a `failureReason`. Every `failureReason` except `UNKNOWN` is final:
+
+- `FAILED_ONCHAIN`: the transaction landed and failed onchain, for example on slippage. The network fee was paid, and `signature` and `slot` point at it.
+- `EXPIRED`: it expired before it landed. Nothing was charged.
+- `NOT_LANDED`: it was refused before sending, so it never reached the chain. Nothing was charged.
+- `UNKNOWN`: the outcome isn't known yet, and the transaction may still land. Resend the same request or look up `signature`. Don't get a new quote and sign a new transaction until `lastValidBlockHeight` or `expiresAt` has passed, since both could execute.
+
+`signature` is left out for `EXPIRED` and `NOT_LANDED`, since that transaction never reached the chain. Otherwise `signature` and `slot` are included when available.
+
+To check on a swap, for example if you lost the response, send the same `/submit` request again up to 2 minutes after the first. It returns the result, or `UNKNOWN` again if the outcome still isn't known, and the swap doesn't run twice.
+
+If `/submit` returns a 5xx (503, 504 or 500) or the request times out, the swap may still land. Resend the same request with backoff. Don't get a new quote and sign a new transaction while the first one can still land, since both could execute. Once it has expired, or a retry returns a 400, get a new quote.
+
+### Solana integrator fees
+
+- Send at most one `integratorFees` entry, with a whole-number `bips` (500 at most, as on EVM) and a base58 `recipient`.
+- The fee is taken in SOL when the swapper can cover it. A SOL fee doesn't need a token account on your fee wallet, but the fee wallet itself must already exist onchain (hold some SOL), or the SOL fee can't be applied. Otherwise it's taken in the output token, which needs your fee wallet to already hold that token's account. If neither works, the quote is served without your fee.
+- `quote.appliedFee` shows the fee that was applied: `feeBps`, `feeMint` (the wSOL mint for a SOL fee, or the output mint), `feeReceiver`, and a display-only `feeUsdValue`. If you requested a fee and `appliedFee` is missing, the fee wasn't applied to that quote.
+- On Solana, `bips` apply to the swap's input value, not to the output as on EVM. `outAmount` is already net of your fee.
+- A SOL fee is paid on top of the input, so the swapper receives slightly more than `outAmount`. The total cost is the same.
+- Jupiter charges its own platform fee on top of your integrator fee.
+
+### Solana rate limits and errors
+
+Solana quotes and submits have their own rate limits. Those, and every other Solana error, are in [Common Errors](/docs/trading/swapping-api/common-errors#post-quote-and-submit-on-solana) with what to do about each.
 
 For developer support, please reach out to our team via the <HelpCenter topic="uniswap-api">Help form</HelpCenter>.

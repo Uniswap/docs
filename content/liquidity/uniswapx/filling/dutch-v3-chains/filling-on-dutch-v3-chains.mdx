@@ -11,12 +11,12 @@ Find reactor, quoter, and Permit2 addresses on the [Deployments](/docs/liquidity
 
 ## When can I fill orders?
 
-On these chains, a winning [quoter](/docs/liquidity/uniswapx/filling/mainnet/become-a-quoter) from an RFQ has priority to fill during an exclusivity window. Permissionless fillers become eligible in two cases:
+On these chains, a winning [quoter](/docs/liquidity/uniswapx/filling/become-a-quoter) from an RFQ has priority to fill during an exclusivity window. Permissionless fillers become eligible in two cases:
 
 - **Soft exclusivity override**: When an order's `exclusivityOverrideBps` is greater than zero, non-exclusive fillers can fill during the exclusivity window by providing extra tokens to the swapper. Each output amount is scaled up by the override threshold. For example, with `exclusivityOverrideBps` of `25`, a non-exclusive filler must deliver 0.25% more output than the exclusive price, so the swapper is never worse off. If you attempt to fill during exclusivity without meeting that increase, the reactor reverts with `NoExclusiveOverride`.
 - **Exclusivity expiration**: After the window ends, the order enters an open Dutch auction for all fillers with no penalty.
 
-On all of these chains, the exclusivity window and the auction decay are measured in **block numbers** rather than timestamps. This takes advantage of faster block times for more granular price updates than the second-level granularity of time-based decay.
+On all of these chains, the exclusivity window and the auction decay are measured in **block numbers** rather than timestamps. See the [Filler FAQ](/docs/liquidity/uniswapx/filling/faq#order-mechanics) for the exclusivity window on each chain. This takes advantage of faster block times for more granular price updates than the second-level granularity of time-based decay.
 
 ## Retrieving signed orders
 
@@ -57,20 +57,35 @@ reactor.execute(order);
 More sophisticated fillers can deploy their own `Executor` contracts implementing the [`IReactorCallback`](https://github.com/Uniswap/UniswapX/blob/v2.0.0-deploy/src/interfaces/IReactorCallback.sol) interface. The contract takes in an order with input tokens and acquires the allotted number of output tokens for the caller. It must approve the output tokens to the reactor, which then transfers them to the order output recipients to settle the order. `Executor` contracts must call `reactor.executeWithCallback` or `reactor.executeBatchWithCallback`, and can specify arbitrary callback data passed into the `reactorCallback` call.
 
 ```solidity
-contract Executor {
-  function execute(Order calldata order, bytes calldata callbackData) {
-    reactor.executeWithCallback(order, callbackData)
-  }
+import {IReactor} from "UniswapX/src/interfaces/IReactor.sol";
+import {IReactorCallback} from "UniswapX/src/interfaces/IReactorCallback.sol";
+import {ResolvedOrder, SignedOrder} from "UniswapX/src/base/ReactorStructs.sol";
 
-  function reactorCallback(ResolvedOrder[] calldata orders, bytes calldata callbackData) {
-    // implement strategy here
-  }
+contract Executor is IReactorCallback {
+    IReactor public immutable reactor;
+    address public immutable owner;
+
+    constructor(IReactor _reactor) {
+        reactor = _reactor;
+        owner = msg.sender;
+    }
+
+    function execute(SignedOrder calldata order, bytes calldata callbackData) external {
+        require(msg.sender == owner, "only owner");
+        reactor.executeWithCallback(order, callbackData);
+    }
+
+    function reactorCallback(ResolvedOrder[] calldata orders, bytes calldata callbackData) external {
+        require(msg.sender == address(reactor), "only reactor");
+        // Implement the strategy here, then approve each output token to the reactor.
+    }
 }
+```
 
-// Execute custom fill strategy
-address executor = /* Address of deployed executor contract */ ;
-bytes fillData = /* Call data to be sent to your executor contract */;
-executor.execute(order, fillData);
+To fill, call your executor with the signed order and your callback data:
+
+```solidity
+executor.execute(signedOrder, fillData);
 ```
 
 For convenience, an [example Executor contract](https://github.com/Uniswap/UniswapX/blob/v2.0.0-deploy/src/sample-executors/SwapRouter02Executor.sol) demonstrates how to fill a UniswapX order against a Uniswap v3 pool. Deploy these contracts on each chain you want to support.
@@ -83,7 +98,7 @@ If you already fill on mainnet, the integration is the same with the following a
 - **Cosignature digest includes the chain ID**: The digest hashes in `chainid` as `orderHash || chainid || cosignerData`. See `cosignerDigest()` in [`V3DutchOrder.ts`](https://github.com/Uniswap/sdks/blob/main/sdks/uniswapx-sdk/src/order/V3DutchOrder.ts).
 - **Base fee adjustment is unused for now**: DutchV3 supports a dynamic base fee adjustment on inputs and outputs. It is not used today, so set `startingBaseFee` and `adjustmentPerGweiBaseFee` to zero on every input and output to keep it a no-op. Orders with non-zero values are not supported.
 - **Same quote response budget**: Quote responses must be returned within 500ms, the same budget as Ethereum.
-- **No timeouts**: Answer every quote request, including the ones you do not want to quote. See [Become a Quoter](/docs/liquidity/uniswapx/filling/mainnet/become-a-quoter#performance-expectations) for the full response expectations.
+- **No timeouts**: Answer every quote request, including the ones you do not want to quote. See [Become a Quoter](/docs/liquidity/uniswapx/filling/become-a-quoter#performance-expectations) for the full response expectations.
 
 Build orders with [`V3DutchOrderBuilder.ts`](https://github.com/Uniswap/sdks/blob/main/sdks/uniswapx-sdk/src/builder/V3DutchOrderBuilder.ts) (compare against `V2DutchOrderBuilder.ts`).
 

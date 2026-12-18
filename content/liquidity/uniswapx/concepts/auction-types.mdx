@@ -1,13 +1,11 @@
 ---
 title: Auction Types
-description: Compare UniswapX auction mechanisms across chains using chain-specific timing models.
+description: Learn how the UniswapX RFQ and exclusive Dutch auction run on each chain, with time-based or block-based timing.
 ---
 
 import bolt from './images/bolt.svg'
 
-UniswapX uses different auction mechanisms across supported chains, each tuned to chain characteristics. Understanding these differences is important when integrating UniswapX on each chain.
-
-The following table summarizes the auction mechanisms on each chain.
+The following table summarizes the auction on each chain.
 
 | Chain | Auction Type | Reactor | Timing Mechanism |
 |-------|-------------|---------|------------------|
@@ -16,7 +14,7 @@ The following table summarizes the auction mechanisms on each chain.
 
 UniswapX uses the same RFQ and exclusive Dutch auction model on every supported chain. The only difference is how timing is measured: Ethereum measures the exclusivity window and decay in time, while the other chains measure them in block numbers.
 
-Regardless of their differences, all auctions do not require users to pay gas. Gas fees are wrapped into the final price and are paid by the filler, and failed swaps do not incur any fees at all.
+On every chain, users do not pay gas. Gas fees are wrapped into the final price and are paid by the filler, and failed swaps do not incur any fees at all.
 
 ## Ethereum: RFQ + Exclusive Dutch Auction
 
@@ -97,7 +95,7 @@ The exclusive filler has a short exclusivity window before decay begins. After i
 | Reactor | Block time | Exclusivity window | Decay |
 |---|---|---|---|
 | Dutch V2 (Ethereum) | ~12 seconds | ~24 seconds (2 blocks) | Time-based, about 1 minute, then expiry |
-| Dutch V3 (Arbitrum, Arc, Avalanche, Base, BNB Smart Chain, Ink, Monad, Robinhood Chain, Tempo, Unichain) | Varies by chain, sub-second to a couple of seconds | ~2 to 4 seconds | Block-based, about 1 minute, then expiry |
+| Dutch V3 (Arbitrum, Arc, Avalanche, Base, BNB Smart Chain, Ink, Monad, Robinhood Chain, Tempo, Unichain) | Varies by chain, sub-second to a couple of seconds | ~5 to 6 seconds ([blocks per chain](/docs/liquidity/uniswapx/filling/faq#order-mechanics)) | Block-based, about 1 minute, then expiry |
 
 The cosigner sets the exclusivity window per order, so these values can change. On the DutchV3 chains the window and decay are counted in blocks, and the wall-clock duration follows each chain's block time.
 

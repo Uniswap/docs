@@ -15,7 +15,7 @@ faqs:
       There are four integration paths, in rising order of complexity. Custom Linking directs users to the Uniswap web app with pre-filled swap parameters through URL query strings. The Uniswap Trading API is a hosted service that handles routing, quoting, and transaction construction. The Uniswap SDK computes routes and quotes locally on the client side. Direct smart contract integration against the Universal Router or PoolManager gives onchain contracts direct control and composability.
   - question: Does the Uniswap Trading API execute swaps for me?
     answer: |-
-      No. The Uniswap Trading API handles routing, quoting, and transaction construction, and returns encoded transaction data. Your application handles wallet signing and onchain submission through your own signer or RPC provider. The flow is check_approval to verify Permit2 or router authorization, quote to get routing and quote data, then swap to get the encoded transaction.
+      On EVM chains, no. The Uniswap Trading API handles routing, quoting, and transaction construction, and returns encoded transaction data. Your application handles wallet signing and onchain submission through your own signer or RPC provider. The flow is check_approval to verify Permit2 or router authorization, quote to get routing and quote data, then swap to get the encoded transaction. On Solana, your application sends the signed transaction to submit, which broadcasts it.
   - question: How do I add Uniswap swaps to my site without building a swap UI?
     answer: |-
       Use Custom Linking. Append URL query parameters to the Uniswap web app swap URL to pre-fill the input and output tokens, the amount, and the UI theme. The Uniswap interface configures the swap automatically for the user, so you do not manage transactions, quoting, or a custom UI.
@@ -49,13 +49,15 @@ To link to a swap of 10 units of a specific token as the input, you would use:
 
 ## The Uniswap API (Easiest)
 
-The Uniswap API provides a straightforward path to integration. It abstracts away the complexity of finding the most efficient route based on current inputs (splitting and hopping between Uniswap v2, v3, v4, and UniswapX) and constructing transaction calldata. Your app still handles signing and onchain submission. [Get started with the API](/docs/trading/swapping-api/getting-started).
+The Uniswap API provides a straightforward path to integration. It abstracts away the complexity of finding the most efficient route based on current inputs (splitting and hopping between Uniswap v2, v3, v4, and UniswapX) and constructing transaction calldata. Your app still handles signing and, on EVM chains, onchain submission. [Get started with the API](/docs/trading/swapping-api/getting-started).
 
 ### How it works
+On Solana, skip steps 1 and 3.
+
 1. **Check Approval**: Use `/check_approval` to see if the user has authorized Permit2 or the router.
 2. **Get quote**: Send a `/quote` request. The API returns routing and quote data.
 3. **Get Transaction**: Send a `/swap` request. The API returns encoded transaction data
-4. **Submit**: The user signs the returned transaction, and your app submits it onchain through your signer or RPC provider.
+4. **Submit**: The user signs the returned transaction, and your app submits it onchain through your signer or RPC provider. On Solana, the transaction comes back with the quote, and you send the signed transaction to `/submit` instead. See [Swapping on Solana](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana).
 
 ### What you handle
 You do not need to compile Solidity or manage pool state. You work with JSON responses, wallet signing, and transaction submission.
@@ -202,9 +204,11 @@ A hook contract declares which lifecycle points it implements via `getHookPermis
 
   <FaqAnswer>
 
-  No. The [Trading API](/docs/trading/swapping-api/getting-started) handles routing, quoting, and transaction construction, and returns encoded transaction data. Your application handles wallet signing and onchain submission through your own signer or RPC provider.
+  On EVM chains, no. The [Trading API](/docs/trading/swapping-api/getting-started) handles routing, quoting, and transaction construction, and returns encoded transaction data. Your application handles wallet signing and onchain submission through your own signer or RPC provider.
 
   The flow is `/check_approval` to verify Permit2 or router authorization, `/quote` to get routing and quote data, then `/swap` to get the encoded transaction.
+
+  On Solana, the swapper signs the transaction that comes back with the quote, and your app sends it to `/submit`, which broadcasts it. See [Swapping on Solana](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana).
 
   </FaqAnswer>
 
