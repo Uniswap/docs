@@ -4,6 +4,8 @@
     "permit2",
     "no-permit2-workflow",
     "swap-routing",
-    "chained-actions"
+    "cross-chain-swaps",
+    "chained-actions",
+    "bridge-swaps"
   ]
 }

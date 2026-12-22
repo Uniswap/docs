@@ -80,7 +80,7 @@ terms:
   - name: Classic
     description: In API routing terminology, a pool-based route through Uniswap protocol liquidity (v2/v3/v4), not UniswapX RFQ routing.
   - name: UniswapX
-    description: The intent-based RFQ swap mechanism. UniswapX has two versions, UniswapX_V2 and UniswapX_V3. In API responses, the routing field will return DUTCH_V2 or DUTCH_V3 for UniswapX quotes. These are also known as DutchQuoteV2 and DutchQuoteV3 in some API payloads and tooling. On Base and Unichain chains, the routing field may return PRIORITY for UniswapX_V2 quotes, also called PriorityQuote.
+    description: The intent-based RFQ swap mechanism. UniswapX has two versions, UniswapX_V2 and UniswapX_V3. In API responses, the routing field will return DUTCH_V2 or DUTCH_V3 for UniswapX quotes. These are also known as DutchQuoteV2 and DutchQuoteV3 in some API payloads and tooling.
   - name: Permit2
     description: A smart contract that simplifies sharing and managing token approvals. All Uniswap workflows utilize Permit2, with Uniswap protocols using AllowanceTransfer and UniswapX using SignatureTransfer. Users sign Permit2 messages that allow the Permit2 contract to spend tokens from the user's wallet. Permit2 messages can include permissions that limit spending to one transaction, a specific time window, or a specific token amount.
 ---
@@ -174,7 +174,7 @@ These terms are used throughout the Uniswap API docs:
 
 - **Classic** in API routing terminology means a pool-based route through Uniswap protocol liquidity (v2/v3/v4), not UniswapX RFQ routing.
 
-- **UniswapX** refers to the intent-based RFQ swap mechanism. UniswapX has two versions: **UniswapX_V2** and **UniswapX_V3**. In API responses, the `routing` field will return **DUTCH_V2** or **DUTCH_V3** (respectively) for UniswapX quotes. These are also known as **DutchQuoteV2** and **DutchQuoteV3** in some API payloads and tooling. Additionally, on Base and Unichain chains, the `routing` field may return **PRIORITY** for UniswapX_V2 quotes, which can also be referred to as **PriorityQuote**.
+- **UniswapX** refers to the intent-based RFQ swap mechanism. UniswapX has two versions: **UniswapX_V2** and **UniswapX_V3**. In API responses, the `routing` field will return **DUTCH_V2** or **DUTCH_V3** (respectively) for UniswapX quotes. These are also known as **DutchQuoteV2** and **DutchQuoteV3** in some API payloads and tooling.
 
 - **Permit2** is a smart contract that simplifies sharing and managing token approvals. [All Uniswap workflows utilize Permit2](/docs/trading/swapping-api/concepts/permit2), with Uniswap protocols using AllowanceTransfer and UniswapX using SignatureTransfer. In short, users sign Permit2 messages that allow the Permit2 contract to spend tokens from the user's wallet. Permit2 messages can include permissions that limit spending to one transaction, a specific time window, or a specific token amount.
 

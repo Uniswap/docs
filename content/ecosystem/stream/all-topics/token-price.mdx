@@ -1,0 +1,68 @@
+---
+title: Token Price
+description: A Stream topic that carries a token's USD price on each swap that moves it, and at least about every 30 seconds.
+---
+
+`price.token.{chainId}.{tokenAddress}` carries a token's USD price each time a swap moves it, and at least about every 30 seconds even when the price hasn't changed. The topic keeps its latest message for a day: subscribe with `"from": "last"` to receive the current price at once, then each new one. The zero address is the chain's native currency: `price.token.1.0x0000000000000000000000000000000000000000` is ETH's USD price on Ethereum.
+
+```json
+{
+  "t": "price.token.1.0xdac17f958d2ee523a2206206994597c13d831ec7",
+  "v": "1797358312198-0",
+  "pv": "1797358274142-0",
+  "pt": 1797358312186000,
+  "d": {
+    "chainId": 1,
+    "base": { "address": "0xdac17f958d2ee523a2206206994597c13d831ec7" },
+    "price": "0.9991348960141885",
+    "priceTime": "2026-12-15T18:11:47.000Z"
+  }
+}
+```
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `chainId` | number | |
+| `base.address` | string | The token, in lower case |
+| `price` | string | The USD price, as a decimal string |
+| `priceTime` | string | When the token was priced, in ISO 8601 |
+
+A message repeats the previous price and `priceTime` when nothing has moved it. Messages aren't ordered by `priceTime`, which can go backwards from one message to the next: to keep the freshest price, skip a message whose `priceTime` is older than the one you hold.
+
+## Chains
+
+Prices are published for tokens on these chains. Stream also accepts a subscribe for other chains Uniswap serves, testnets included (see [Chain ID](/docs/ecosystem/stream/concepts/parameter-types#chain-id)), but no prices are published for them.
+
+| Chain | Chain ID |
+| --- | --- |
+| Ethereum | `1` |
+| OP Mainnet | `10` |
+| BNB Chain | `56` |
+| Unichain | `130` |
+| Polygon | `137` |
+| Monad | `143` |
+| X Layer | `196` |
+| ZKsync | `324` |
+| World Chain | `480` |
+| Soneium | `1868` |
+| Tempo | `4217` |
+| MegaETH | `4326` |
+| Robinhood Chain | `4663` |
+| Arc | `5042` |
+| Base | `8453` |
+| Arbitrum One | `42161` |
+| Celo | `42220` |
+| Avalanche | `43114` |
+| Ink | `57073` |
+| Linea | `59144` |
+| Elysium | `99901` |
+| Zora | `7777777` |
+| Sepolia (testnet) | `11155111` |
+
+## Starting from the latest price
+
+```json
+{ "op": "subscribe", "id": 1, "topics": [{ "t": "price.token.1.0xdac17f958d2ee523a2206206994597c13d831ec7", "from": "last" }] }
+```
+
+The `ack` reports `"n": 1` in `replay` and the latest message follows it, or `"n": 0` when the token hasn't been priced in the last day. The latest message is the one published last, so its `priceTime` isn't always the newest. Only the latest message is kept, so start from `last` after a reconnect too: `after` and `earliest` can't recover the prices you missed, and they don't matter once a newer price exists. For the same reason, a `pv` that differs from the last `v` you saw only means that prices in between were superseded.

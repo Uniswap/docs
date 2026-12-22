@@ -1,0 +1,113 @@
+---
+title: Stream Overview
+sidebarTitle: Overview
+description: WebSocket stream of live Uniswap data, such as token prices, over one connection.
+---
+
+Uniswap Stream pushes live data over a WebSocket. Data is published to topics: open one connection, subscribe to the topics you need, and each new message is pushed to you as it is published. You don't need to poll.
+
+Each kind of data has its own topics, such as a token's price on a chain, and new kinds are added as topics over time. See [All Topics](/docs/ecosystem/stream/all-topics/overview) for what is available and what each topic carries.
+
+<Callout title="Server-side, with your API key" type="info">
+
+Most topics need a credential. Connect with the same API key you use for the Uniswap API, sent in the `x-api-key` header when the connection opens. Keep the key on your server and forward the data to your own clients; don't ship it in a web page or app.
+
+</Callout>
+
+## Endpoint
+
+```
+wss://rpc.uniswap.org/stream
+```
+
+Send your API key in the `x-api-key` header of the WebSocket handshake. A browser's `WebSocket` can't set headers, so connect from a server.
+
+## Connect and subscribe
+
+The steps below use the `heartbeat` topic, which publishes a message every 100 milliseconds and is open to every connection, so you can check your setup end to end.
+
+<Steps>
+
+<Step>
+
+### Open the connection
+
+Stream greets each connection with a `welcome` frame. `auth` says which credential it accepted: `key` for an API key, `anon` for none.
+
+```json
+{ "op": "welcome", "conn": "c0ffee-1", "proto": 1, "auth": "key", "limits": { "topics": 500, "maxLifetimeS": 3600 } }
+```
+
+</Step>
+
+<Step>
+
+### Subscribe
+
+Send `subscribe` with an integer `id` and the topics to join. Send `unsubscribe` in the same shape to leave topics.
+
+```json
+{ "op": "subscribe", "id": 1, "topics": ["heartbeat"] }
+```
+
+Stream answers each message with an `ack` that lists the topics it accepted and the ones it refused, each with a code from [Errors](/docs/ecosystem/stream/concepts/connection-lifecycle#errors):
+
+```json
+{ "op": "ack", "id": 1, "ok": ["heartbeat"], "err": [] }
+```
+
+A subscription starts with the next message by default. A topic that keeps history can also start from earlier messages: see [History and Replay](/docs/ecosystem/stream/concepts/history-and-replay).
+
+</Step>
+
+<Step>
+
+### Read messages
+
+Every message is a data frame. It has no `op`:
+
+```json
+{
+  "t": "heartbeat",
+  "v": "1796774162806-0",
+  "pv": "1796774162707-0",
+  "pt": 1796774162806314,
+  "d": { "seq": 1080710, "sent_at_us": 1796774162806314, "clock_error": { "max_us": 55092, "estimated_us": 9 } }
+}
+```
+
+`t` is the topic, `d` is the payload, and `v` and `pv` place the message in its topic. See [Messages](/docs/ecosystem/stream/concepts/messages).
+
+</Step>
+
+</Steps>
+
+Try it from a terminal with [websocat](https://github.com/vi/websocat):
+
+```bash
+echo '{"op":"subscribe","id":1,"topics":["heartbeat"]}' \
+  | websocat -n -H 'x-api-key: YOUR_API_KEY' wss://rpc.uniswap.org/stream
+```
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Topics per connection | 500 |
+| Messages you send per connection | 600 per minute: about 10 a second, in bursts of up to 60. Put many topics in one `subscribe` rather than one each. |
+| History frames replayed per connection | 10,000 not yet delivered at a time |
+| Connection lifetime | 1 hour ±10% (54 to 66 minutes), announced 30 seconds ahead by a `reconnect` frame |
+| Message you send | 64 KiB at most; a larger one closes the connection with `message_too_big` |
+| Silence from your client | 60 seconds, then the connection closes. Answering Stream's pings counts, and WebSocket libraries do that for you. |
+| Frames queued for a slow reader | 1,024 per connection; past that the oldest are dropped and a `dropped` frame says how many. A socket that can't be written for 5 seconds is closed with `4008`. |
+
+## Next steps
+
+- [Messages](/docs/ecosystem/stream/concepts/messages): the frames you send and the frames Stream sends back.
+- [Topic](/docs/ecosystem/stream/concepts/topic): how topics are named, who may subscribe, and what history they keep.
+- [All Topics](/docs/ecosystem/stream/all-topics/overview): the Stream topics documented for integrators, and an example message of each.
+- [History and Replay](/docs/ecosystem/stream/concepts/history-and-replay): start from earlier messages, resume after a reconnect, and repair a gap.
+- [Connection Lifecycle](/docs/ecosystem/stream/concepts/connection-lifecycle): control frames, reconnects, close codes and error codes.
+- [Streaming a Token Price](/docs/ecosystem/stream/guides/token-price): the smallest client that prints a live price.
+
+For developer support, please reach out to our team via the <HelpCenter topic="uniswap-api">Help form</HelpCenter>.

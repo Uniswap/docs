@@ -41,6 +41,8 @@ Support for Universal Router 2.0 and 2.1.1 ends on October 21, 2026. See [Sunset
 | 84532                | Base Sepolia (Testnet)     | 0x8702463e73f74d0b6765aBceb314Ef07aCb92650 |                  |
 | 11155111             | Ethereum Sepolia (Testnet) | 0x7E4f6c5e954Da5c61B3423D81E2277431Ac043f3 |                  |
 
+Swapping on Solana (chain ID `501000101`) is supported, powered by Jupiter, and [`GET /supported_chains`](/docs/api-reference/get_supported_chains) lists it with `SWAP` as its only action. Solana has no Universal Router and uses its own flow; see [Swapping on Solana](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana).
+
 <Callout title="Testnet Availability" type="info">
 
 Only Ethereum Sepolia and Unichain Sepolia are available as testnets on the [Uniswap web interface](https://app.uniswap.org). All listed testnets above are accessible via the API.
@@ -102,7 +104,7 @@ UniswapX is available on the following chains:
 
 | Protocol | Supported Chains |
 | :--- | :--- |
-| UniswapX V2 | Mainnet (1), Arbitrum (42161), Base (8453) |
+| UniswapX V2 | Mainnet (1) |
 | UniswapX V3 | Arbitrum (42161), Arc (5042), Avalanche (43114), Base (8453), BNB Smart Chain (56), Ink (57073), Monad (143), Robinhood Chain (4663), Tempo (4217), Unichain (130) |
 
 If you submit a quote request with `protocols` set to `UNISWAPX_V2` or `UNISWAPX_V3` on a chain not listed above, the request will fail. 
@@ -119,7 +121,7 @@ Requests that meet neither condition return a 404 with `errorCode: QuoteAmountTo
 
 ## How Do I Swap Native Tokens?
 
-To swap native tokens, use the address `0x0000000000000000000000000000000000000000`.
+To swap native tokens, use the address `0x0000000000000000000000000000000000000000`. On Solana, use the wSOL mint `So11111111111111111111111111111111111111112` instead; the zero address is rejected there.
 
 If the native token is the input token and you want the quote request to consider UniswapX routes, set the optional `x-erc20eth-enabled` header to `true` on the `/quote` request. This enables native ETH input support for UniswapX via ERC20-ETH (EIP-7914) on supported wallets and chains. Use the same header when submitting the resulting UniswapX order to `/order`.
 

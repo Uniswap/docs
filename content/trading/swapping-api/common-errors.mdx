@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting
-description: Troubleshoot common Uniswap API request, quoting, UniswapX order, authentication, and rate limit errors in swapping integrations.
+description: Troubleshoot common Uniswap API request, quoting, UniswapX order, authentication, CORS, and rate limit errors in swapping integrations.
 ---
 
 ## How to read this page
@@ -25,12 +25,12 @@ Every error response has the same shape:
 | 400 | The request or the signed order needs fixing | No |
 | 401 | Missing or invalid API key, or malformed headers | No |
 | 403 | A token or wallet in the request failed a compliance check | No |
-| 404 | `/quote` couldn't return a quote for this request | Only for the causes marked below |
+| 404 | `/quote` couldn't return a quote for this request, or `/submit` isn't available for the chain | Only for the causes marked below |
 | 422 | The request was valid, but a swap couldn't be built for it | No |
 | 429 | Rate limit exceeded | Yes, after pausing |
-| 5xx | A service on Uniswap's side failed or timed out | Yes, with backoff |
+| 5xx | A service on Uniswap's side failed or timed out | Yes, with backoff. On Solana `/submit`, resend the same request rather than signing a new transaction |
 
-[All endpoints](#all-endpoints) covers errors any request can hit. The sections after it cover each endpoint: [POST /quote](#post-quote), [POST /quote and /swap with swapSource](#post-quote-and-swap-with-swapsource) and [POST /order](#post-order).
+[All endpoints](#all-endpoints) covers errors any request can hit. The sections after it cover each endpoint: [POST /quote](#post-quote), [POST /quote and /swap with swapSource](#post-quote-and-swap-with-swapsource), [POST /quote and /submit on Solana](#post-quote-and-submit-on-solana) and [POST /order](#post-order).
 
 ## All endpoints
 
@@ -71,7 +71,11 @@ Most API keys have a default rate limit of 6 requests per second (RPS). If you e
 
 ### 400 Request validation error
 
-Request validation errors are returned when a request does not contain the minimum required set of fields or has other syntactical errors. Some examples are a required field is not populated ([`/quote`](/docs/api-reference/aggregator_quote) requires `type`, `amount`, `tokenInChainId`, `tokenOutChainId`, `tokenIn`, `tokenOut`, and `swapper`), or an address is missing a character (eg. is 39 characters long instead of 40). These errors typically include a specific error message which describes the field which could not be interpreted.
+Request validation errors are returned when a request does not contain the minimum required set of fields or has other syntactical errors. Some examples are a required field is not populated ([`/quote`](/docs/api-reference/aggregator_quote) requires `type`, `amount`, `tokenInChainId`, `tokenOutChainId`, `tokenIn`, `tokenOut`, and `swapper`, which is optional on Solana), or an address is missing a character (eg. is 39 characters long instead of 40). These errors typically include a specific error message which describes the field which could not be interpreted.
+
+### CORS errors in the browser
+
+If a request from a web page fails with `No 'Access-Control-Allow-Origin' header is present on the requested resource`, the browser blocked it before your code could read the response, so you won't see an `errorCode`. The gateway sends CORS headers only to a small allow-list of origins, so browser calls from your own domain fail even with a valid API key. Call the Uniswap API from a backend server, a serverless function, or server-side code in a full-stack framework, and keep your API key there. See [Why am I getting a CORS error?](/docs/trading/swapping-api/faqs#cors-errors) for a proxy example and what to check before you ship it.
 
 ## POST /quote
 
@@ -89,7 +93,7 @@ The most commonly encountered HTTP error is an HTTP 404 from the [`/quote`](/doc
 | `UpstreamTimeoutError` | A routing dependency timed out or failed | **Retry with exponential backoff.** This is the only cause where an unchanged retry can succeed |
 | `ResourceNotFound` | The failure could not be classified (`detail` is "No quotes available") | Retry cautiously |
 
-A request that combines a bridge and a swap (different chains *and* different tokens) is not supported as a single quote and currently surfaces as `ResourceNotFound`. Request a bridge or a swap, not both. For bridgeable pairs, see [Supported Chains](/docs/trading/swapping-api/supported-chains).
+A request that combines a bridge and a swap (different chains *and* different assets, where USDC and USDC.e count as one asset) gets a single quote only as a [bridge swap](/docs/trading/swapping-api/concepts/bridge-swaps) or a [chained quote](/docs/trading/swapping-api/concepts/chained-actions), each behind its own opt-in header (see [header combinations](/docs/trading/swapping-api/concepts/cross-chain-swaps#header-combinations)). Otherwise it surfaces as a 404, usually `ResourceNotFound`, or `NoRouteFoundError` when `bridgeProviders` excludes the provider the trade needs. For bridgeable pairs, see [Supported Chains](/docs/trading/swapping-api/supported-chains). For bridge swap errors, see [Bridge Swaps](/docs/trading/swapping-api/concepts/bridge-swaps#errors).
 
 ### 400 Integrator fee errors
 
@@ -125,6 +129,70 @@ A normal [`/quote`](/docs/api-reference/aggregator_quote) can return a 200 witho
 
 Two simulation failures don't trigger the 422: `TRANSFER_FROM_FAILED` and `SLIPPAGE_TOO_LOW`. Those quotes still come back with calldata. The [integration guide](/docs/trading/swapping-api/start-building/integration-guide#swapping-funds-already-in-the-universal-router) explains why.
 
+## POST /quote and /submit on Solana
+
+Solana swaps follow extra request rules and go through [`/submit`](/docs/api-reference/submit) instead of `/swap`. The flow is in [Swapping on Solana](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana).
+
+### Solana quote errors
+
+A Solana `/quote` that breaks one of the request rules returns a 400. Read `detail` to find the cause. The three `integratorFees` rows come with a fee `errorCode` (`IntegratorFeesTooManyEntriesError` for more than one entry, `InvalidIntegratorFeesError` for the other two); the rest are `RequestValidationError`:
+
+| `detail` | What to do |
+|---|---|
+| `Solana swaps require both tokens on Solana: cross-VM swaps are not supported` | Set both `tokenInChainId` and `tokenOutChainId` to `501000101` |
+| `EXACT_OUTPUT is not supported on Solana requests` | Use `EXACT_INPUT` |
+| `swapSource and enforceExactIn are not supported on Solana requests` | Remove both fields |
+| `slippageTolerance must be at least 0.01 on Solana requests, or omitted for automatic slippage` | Raise `slippageTolerance`, or leave it out |
+| `A custom recipient is not supported on Solana: output is delivered to the swapper` | Remove `recipient`, or set it to the `swapper` address |
+| `Solana requests support a single integratorFees entry` | Send one fee entry |
+| `integratorFees bips must be a whole number on Solana requests` | Send a whole-number `bips` |
+| `integratorFees entries on Solana requests must each carry a base58 recipient address` | Use a base58 Solana address as the fee `recipient` |
+| `Native SOL is not supported on Solana: pass the wSOL mint So11111111111111111111111111111111111111112` | Use the wSOL mint instead of the `0x0` address |
+| `Solana chains require base58 token and swapper addresses` | Check that `tokenIn`, `tokenOut`, and `swapper` are valid base58 Solana addresses |
+| `tokenIn and tokenOut must be different tokens on Solana requests` | Quote two different mints |
+| `Solana swap amount must be a positive integer no larger than 18446744073709551615 (2^64 - 1), with no leading zeros` | Send `amount` in base units, for example `"100000000"` |
+| `Failed to build Solana swap order: swapper balance is below amount` | Fund the wallet or lower `amount`, then quote again |
+| `Failed to build Solana swap order: swapper needs more SOL for network fees` | Add SOL to the wallet, then quote again |
+| `Failed to build Solana swap order: swapper needs more SOL for network fees, or a larger amount` | Add SOL, or raise `amount` above the minimum for a swap without SOL, then quote again |
+| `Failed to build Solana swap order` | No swap could be built, for example because a token can't be traded, such as an address that isn't a token mint |
+
+Every build failure starts with `Failed to build Solana swap order`, so match on that prefix if you only need to know no swap could be built.
+
+A pair with no route returns a 404 with `errorCode` `NoRouteFoundError`, as on EVM. If Solana is ever switched off, a Solana `/quote` returns a 404 with `errorCode` `ResourceNotFound` and `detail` `No quotes available`.
+
+A Solana `/quote` that includes a `swapper` also screens your integrator fee `recipient`. A blocked fee recipient gets the same 403 `AccountBlockedError` as a blocked swapper.
+
+### Solana submit errors
+
+| Status | `errorCode` | `detail` | What to do |
+|---|---|---|---|
+| 400 | `RequestValidationError` | `Invalid signed transaction` | The transaction doesn't match the quote that issued it, is malformed or unsigned, was sent with a different API key than the quote, or carries a `lastValidBlockHeight` other than the quote's. You also get it when the quote is too old or `svmRequestId` isn't one we issued. Re-quote and sign the returned transaction without changing it. Don't retry the same request |
+| 400 | `RequestValidationError` | `"signedTransaction" must be base64` or `"signedTransaction" length must be less than or equal to 2048 characters long` | `signedTransaction` isn't base64 or is too long. Send the signed transaction as base64, without changing it |
+| 400 | `RequestValidationError` | `Transaction block height exceeded` | The transaction expired before it could land. Get a new quote and sign the new transaction |
+| 404 | `ResourceNotFound` | `Submit is not available for this chain` | `chainId` isn't Solana, or Solana is switched off. Don't retry in a loop |
+
+A `/submit` can also come back as a 200 with `status: "FAILED"`. `failureReason` says what happened:
+
+| `failureReason` | What happened | What to do |
+|---|---|---|
+| `FAILED_ONCHAIN` | The transaction landed and failed onchain, for example on slippage. The network fee was paid | Get a new quote. If it failed on slippage, consider a higher `slippageTolerance` |
+| `EXPIRED` | It expired before it landed. Nothing was charged, and `signature` is left out | Get a new quote and sign the new transaction |
+| `NOT_LANDED` | It was refused before sending, so it never reached the chain. Nothing was charged, and `signature` is left out | Get a new quote and sign the new transaction |
+| `UNKNOWN` | The outcome isn't known yet, and the transaction may still land | Resend the same request, or look up `signature`. Get a new quote only once `lastValidBlockHeight` or `expiresAt` has passed, since both could execute |
+
+### Solana rate limits and outages
+
+On top of your API key's usual rate limit, Solana quotes and Solana submits each have their own rate limit per API key. A quote with an integrator fee can count up to 3 times against the quote limit, since it may be retried with a different fee token or without the fee. A 503 means execution on Solana is temporarily unavailable. All of these are safe to retry with backoff:
+
+| Status | Endpoint | `errorCode` | `detail` | What to do |
+|---|---|---|---|---|
+| 429 | `/quote` | `TooManyRequests` | `Solana quote rate limit exceeded; retry with backoff` | Retry with backoff |
+| 429 | `/submit` | `TooManyRequests` | `Solana submit rate limit exceeded; retry with backoff` | Retry with backoff |
+| 503 | `/quote` | `ServiceUnavailable` | `Solana swap service temporarily unavailable` | Retry with backoff |
+| 503 | `/submit` | `ServiceUnavailable` | `Solana swap service temporarily unavailable` or `Solana submit is temporarily unavailable; retry shortly` | Resend the same request with backoff. Don't sign a new transaction while this one can still land, since both could execute. Once it has expired, or a retry returns a 400, get a new quote |
+
+The same applies when `/submit` returns a 504 or a 500, or the request times out: the swap may still land, so resend the same request rather than signing a new transaction.
+
 ## POST /order
 
 ### Order validation errors
@@ -147,7 +215,7 @@ Errors from the simulation start with `Onchain validation failed:`. For most of 
 | `Insufficient allowance` | The swapper's allowance to Permit2 for the input token is below the order's input amount | [Approve Permit2](/docs/trading/swapping-api/concepts/permit2) for the input token, then post again |
 | `No quotes available` | No filler returned a firm quote when the order was posted | Request a new quote and sign a new order |
 | `Order deadline is too close or has already expired ...` | The order's auction window ends after its deadline | Request a new quote and sign it without delay |
-| `Signature in wrong format`, or another validation error on the signature | The signature is not a 65-byte hex string, for example a 64-byte compact (EIP-2098) signature | Send the 65-byte signature. See [Signing UniswapX orders from smart accounts](#signing-uniswapx-orders-from-smart-accounts) |
+| `"signature" must be a 65-byte hex string (0x followed by 130 hex characters: r, s, v). 64-byte compact (EIP-2098) signatures and other lengths are not supported.` | The signature is not a 65-byte hex string, for example a 64-byte compact (EIP-2098) signature | Send the 65-byte signature. See [Signing UniswapX orders from smart accounts](#signing-uniswapx-orders-from-smart-accounts) |
 | `Deadline must be in the future`, `Invalid reactor address`, `Invalid cosigner: ...` | The order failed the order service's field checks before simulation | Request a new quote, and post `encodedOrder` exactly as `/quote` returned it |
 | `Onchain validation failed: Expired` | The order's deadline, or its Permit2 signature deadline, passed before the simulation | Request a new quote and sign it without delay |
 | `Onchain validation failed: NonceUsed` | The order's Permit2 nonce was already used or cancelled | Don't resubmit this order. A new quote carries a new nonce |

@@ -1,6 +1,6 @@
 ---
 title: Deploy a Permissioned Pool
-description: Deploy a permissioned pool on Uniswap v4 by creating an allowlist checker and a Permissions Adapter.
+description: Deploy a permissioned pool on Uniswap v4 by creating an allowlist checker and a Permissions Adapter, and unwind liquidity positions as the adapter owner.
 ---
 
 This guide walks a permissioned asset issuer through onboarding a permissioned token so it can trade in a Uniswap v4 permissioned pool. Rather than building custom infrastructure, you use the shared `PermissionsAdapterFactory` and `PermissionedHooks` that Uniswap deploys and maintains, while keeping direct administrative control over your compliance rules.
@@ -22,7 +22,7 @@ At a high level, onboarding is seven steps:
 6. **Create the pool.** Initialize the pool with the adapter as a currency and the permissioned hook, then enable swapping on the adapter.
 7. **Allowlist your pool for routing.** Register with Uniswap Labs so the pool is eligible for routing in the Uniswap interface and API.
 
-The steps below walk through each in detail.
+The steps below walk through each in detail. After launch, see [Unwind a Position](#unwind-a-position) to force-close a liquidity position.
 
 ![Issuer onboarding flow: implement allowlist checker, create adapter, allowlist and fund it, verify, approve virtual token contracts, create pool, register for app and API](./images/permissioned-pools-onboarding.png)
 
@@ -39,7 +39,7 @@ A permissioned pool does not by itself restrict who can hold the token. The toke
 Developing with Uniswap v4 _requires [foundry](https://book.getfoundry.sh)_. The permissioned pools contracts are not in a published npm release yet — the latest `@uniswap/v4-periphery` on npm predates them — so install them from source with the commit pinned:
 
 ```bash
-forge install Uniswap/v4-periphery@3245c3cb99c48fa1dc2459c3b60abc37d4294aba
+forge install Uniswap/v4-periphery@1e1d8e9a8cc18ff82c88754e02f7740e83f11b73
 forge install OpenZeppelin/openzeppelin-contracts@v5.0.2
 ```
 
@@ -54,7 +54,7 @@ In the `remappings.txt`, add the following:
 
 ## Step 1: Implement an Allowlist Checker
 
-The adapter delegates permission checks to a contract you implement. It must satisfy the [`IAllowlistChecker`](https://github.com/Uniswap/v4-periphery/blob/3245c3cb99c48fa1dc2459c3b60abc37d4294aba/src/hooks/permissionedPools/interfaces/IAllowlistChecker.sol) interface, which is an `IERC165`. The `checkAllowlist` function returns a `PermissionFlag` for a given account and token. A single checker can therefore serve multiple assets.
+The adapter delegates permission checks to a contract you implement. It must satisfy the [`IAllowlistChecker`](https://github.com/Uniswap/v4-periphery/blob/1e1d8e9a8cc18ff82c88754e02f7740e83f11b73/src/hooks/permissionedPools/interfaces/IAllowlistChecker.sol) interface, which is an `IERC165`. The `checkAllowlist` function returns a `PermissionFlag` for a given account and token. A single checker can therefore serve multiple assets.
 
 ```solidity
 import {IAllowlistChecker} from "@uniswap/v4-periphery/src/hooks/permissionedPools/interfaces/IAllowlistChecker.sol";
@@ -218,6 +218,83 @@ The configuration entry looks like this:
 Addresses must be lowercase. When the adapter and the permissioned token share an address, the token already behaves as its own adapter.
 </Callout>
 
+## Unwind a Position
+
+The adapter owner can force-close a liquidity position with `unwindPosition` on the Permissioned Position Manager. In a pool with two permissioned tokens, the owner of either adapter can call it.
+
+```solidity
+function unwindPosition(
+    uint256 tokenId,
+    uint256 liquidity,
+    uint128 amount0Min,
+    uint128 amount1Min,
+    bytes calldata hookData
+) external;
+```
+
+Every call first collects the position's fees, then removes `liquidity`, and delivers each asset to the holder. An asset that cannot be delivered to the holder falls back to that asset's own adapter owner, as tokens or, if that also fails, as an ERC-6909 claim. A currency that has no adapter has no fallback owner, so the holder receives the claim.
+
+| `liquidity` | Result |
+| --- | --- |
+| At or above the position's liquidity, or `type(uint256).max` | Removes all liquidity and burns the position NFT. |
+| Below the position's liquidity | Removes that amount. The holder keeps the NFT. |
+| `0` | Collects fees only. On a position that has no liquidity left, burns the NFT. |
+
+- `liquidity` is in raw liquidity units, the same unit `getPositionLiquidity(tokenId)` returns.
+- `amount0Min` and `amount1Min` are the minimum amount of each currency the removed liquidity must return, not counting fees. The call reverts below them. Pass `0` to skip a check. A call that removes no liquidity reverts on a non-zero bound.
+- `hookData` is forwarded to the pool's hook on both the fee collection and the removal.
+
+Unwind the whole position in one call:
+
+```solidity
+PermissionedPositionManager(permissionedPositionManager).unwindPosition(
+    tokenId,
+    type(uint256).max,
+    0,
+    0,
+    ""
+);
+```
+
+### Unwind a very large position in slices
+
+The `PoolManager` returns each currency of a removal as an `int128`. When the liquidity being removed is worth more than `int128.max` of either currency, not counting fees, the call reverts with `SafeCastOverflow`. `int128.max` is about 1.7e38 in the token's smallest unit, so this only applies when one of the pool's tokens has a very large supply. Unwind that position in slices:
+
+1. Read the position's liquidity with `getPositionLiquidity(tokenId)`.
+2. Split it into equal slices, enough that the liquidity in each slice is worth no more than `int128.max` of either currency, and encode one `unwindPosition` call per slice. Give the last slice `type(uint256).max` so it removes whatever is left and burns the NFT. The example below uses four slices.
+3. Send all the calls in one `multicall`, so the slices run in a single transaction.
+4. Simulate the batch right before you send it. A `multicall` is atomic: if any slice reverts, the whole batch reverts and the position is unchanged.
+5. If the batch reverts with `SafeCastOverflow`, simulate a fee-only call, `unwindPosition(tokenId, 0, 0, 0, "")`. If that also reverts, the position's fees are above the limit and slicing cannot help (see the warning below). Otherwise, use more slices.
+6. If the batch no longer fits in one transaction, send the slices in separate transactions. Each one is a valid partial unwind. Every call makes up to four delivery attempts, and each attempt can use up to `DELIVERY_GAS_LIMIT` gas (2,000,000 on the current deployments), so a token that burns its delivery gas limits how many slices fit.
+
+```solidity
+uint128 total = PermissionedPositionManager(permissionedPositionManager).getPositionLiquidity(tokenId);
+uint256 slices = 4;
+
+bytes[] memory calls = new bytes[](slices);
+for (uint256 i = 0; i < slices; i++) {
+    uint256 amount = i == slices - 1 ? type(uint256).max : total / slices;
+    calls[i] = abi.encodeCall(PermissionedPositionManager.unwindPosition, (tokenId, amount, 0, 0, ""));
+}
+
+PermissionedPositionManager(permissionedPositionManager).multicall(calls);
+```
+
+The amount a given `liquidity` returns depends on the pool price at the time of the call, so a slice count that works in a simulation can stop working after the price moves. A falling price raises the currency0 amount, and a rising price raises the currency1 amount. For a position with a bounded tick range, you can size slices for the worst case: a slice returns the most currency0 when the price is at or below the lower tick, and the most currency1 when it is at or above the upper tick.
+
+<Callout type="warn">
+A position whose uncollected fees alone exceed `int128.max` in either currency cannot be unwound, and its holder cannot modify it either. Its liquidity stays in the pool. Slicing does not help, because every call collects the fees first. Collecting fees early with a `liquidity` of `0` lowers the risk but does not remove it, because fees can pass the limit within a single transaction.
+</Callout>
+
+### Operational notes
+
+- **Remove permission and unwind together.** Remove the holder from the allowlist and unwind in the same transaction, or unwind first. Until you unwind, a holder who has lost permission can still decrease or burn their own position and send the proceeds to an address that is still allowlisted.
+- **Do not approve a liquidity provider's own token as a virtual token contract.** `updateAllowedWrapper` should only approve the contracts listed in Step 5. A token approved this way can swap in the pool from inside its own transfer while an unwind is delivering it, and make the remaining slices revert.
+- **Only allow hooks that tolerate an unwind.** A hook you allow with `updateAllowedHook` must accept a removal of zero liquidity, which is how fees are collected, and must accept the same `hookData` twice in one call.
+- **Unwinding removes the position's [subscriber](/docs/protocols/v4/concepts/subscribers).** This happens on every call, including a partial or fee-only one.
+
+Each currency delivered with a non-zero amount emits one `CurrencyUnwound` event. Its `burned` field is `true` when the call burned the position. `asClaim` is `true` when the token could not be delivered and the recipient was handed an ERC-6909 claim instead. The recipient redeems a claim by calling `withdrawClaim(currency, amount, to)` on the Permissioned Position Manager. Burning a position that has no liquidity and no fees emits no `CurrencyUnwound`, only the ERC-721 `Transfer` to the zero address.
+
 ## Deployment Addresses
 
 The Permissions Adapter Factory, the Permissioned Position Manager, the hook, and the Universal Router are builds specific to permissioned pools, so use these addresses rather than the standard v4 equivalents. The two quoters are the standard Uniswap deployments, unchanged for permissioned pools.
@@ -227,7 +304,7 @@ The Permissions Adapter Factory, the Permissioned Position Manager, the hook, an
 | Contract | Address |
 | --- | --- |
 | `PermissionsAdapterFactory` | 0x7DA911490Ca4663E572eA9C8154f3CdEbCE16452 |
-| `PermissionedPositionManager` | 0xD7BE746B6b29f6185A01013E944313E1704C971F |
+| `PermissionedPositionManager` | 0x3D7697CF188D397EC0FF70c13025dc868821d861 |
 | `PermissionedHooks` | 0x499a724Ab630549f14C995EC41a8E04fA3fd28c0 |
 | Universal Router | 0xab863E752Bf67D8DCDD929EaAe9Be9dc83Fb3BbB |
 | `V4Quoter` | 0x99bd42B2B22e531f283b7F8a86dFf631EB16A9D1 |
@@ -238,7 +315,7 @@ The Permissions Adapter Factory, the Permissioned Position Manager, the hook, an
 | Contract | Address |
 | --- | --- |
 | `PermissionsAdapterFactory` | 0xE6B0d96919334C33d06266d1420F97f6f434fA2B |
-| `PermissionedPositionManager` | 0x864C37908Aa5e10b100CaCEe1c62E3954d76f5E1 |
+| `PermissionedPositionManager` | 0x0082e5d5D5dDAF1eEebc730a840637184d59940e |
 | `PermissionedHooks` | 0x51247E2291d290d17C08813A175AC86465EdE8c0 |
 | Universal Router | 0x5093f1CDED83d99FfEd6602dA6260672ae16787c |
 | `V4Quoter` | 0x68aFa8b853cAa7a2D40B0F6AEE5C4DbC147C8244 |

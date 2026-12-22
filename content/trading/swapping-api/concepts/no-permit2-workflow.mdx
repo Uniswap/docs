@@ -53,40 +53,40 @@ When this header is included, the API switches to the proxy approval model. This
 | /quote | Does not include permitData |
 | /swap | Swap transaction targets the proxy contract instead of Permit2 |
 
-The proxy contract uses a deterministic CREATE2 deployment, so it has the same address on every chain: `0x0000000085E102724e78eCd2F45DC9cA239Affad`.
+The proxy address depends on the network. Instead of hardcoding an address, use the spender in the approval transaction returned by `/check_approval` and the `to` of the transaction returned by `/swap`. The tables below list the address the Uniswap API uses on each network.
 
-<Callout type="info" title="Legacy proxy address">
-A previous version of the proxy was deployed at `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` using a non-deterministic scheme. That contract is immutable and remains on-chain, but it is deprecated. Integrators still pointing at it should migrate to the address above.
+<Callout type="warn" title="Approve the address the API returns">
+A second deployment of the proxy exists at `0x0000000085E102724e78eCd2F45DC9cA239Affad`. Of the networks listed below, the Uniswap API uses it on Ink only. On every other listed network, the Uniswap API uses `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9`. An approval granted to a proxy address other than the one the API returns for that network is not used by the swap. The [Deployments](/deployments) page and its [deployments.json](/deployments.json) feed list both deployments. Where a network has two SwapProxy rows, approve the one tagged Uniswap API.
 </Callout>
 
 The swap proxy contract is currently deployed on the following networks.
 
 | Network | Chain ID | Contract address |
 |---------|----------|------------------|
-| Ethereum | 1 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| Optimism | 10 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| BNB Chain | 56 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| Unichain | 130 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| Polygon | 137 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| Monad | 143 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| X Layer | 196 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| Worldchain | 480 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| Soneium | 1868 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| Base | 8453 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| Arbitrum | 42161 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| Celo | 42220 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| Avalanche | 43114 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
+| Ethereum | 1 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Optimism | 10 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| BNB Chain | 56 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Unichain | 130 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Polygon | 137 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Monad | 143 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| X Layer | 196 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Worldchain | 480 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Soneium | 1868 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Base | 8453 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Arbitrum | 42161 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Celo | 42220 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Avalanche | 43114 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
 | Ink | 57073 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| Linea | 59144 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| Zora | 7777777 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
+| Linea | 59144 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Zora | 7777777 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
 
 ### Testnet
 
 | Network | Chain ID | Contract address |
 |---------|----------|------------------|
-| Unichain Sepolia | 1301 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| Monad Testnet | 10143 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
-| Sepolia | 11155111 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
+| Unichain Sepolia | 1301 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Monad Testnet | 10143 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Sepolia | 11155111 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
 
 ## Approval & Simulation Behavior
 When using the proxy approval flow, the approval and simulation path differs from the standard Permit2 integration.

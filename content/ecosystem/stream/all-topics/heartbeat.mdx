@@ -1,0 +1,24 @@
+---
+title: Heartbeat
+description: A Stream topic that publishes a message every 100 milliseconds, for checking a connection end to end.
+---
+
+`heartbeat` publishes a message every 100 milliseconds. Use it to check a connection end to end, or to measure how long delivery takes. Anonymous connections may subscribe to it, from the next message only.
+
+```json
+{
+  "t": "heartbeat",
+  "v": "1796774162806-0",
+  "pv": "1796774162707-0",
+  "pt": 1796774162806314,
+  "d": { "seq": 1080710, "sent_at_us": 1796774162806314, "clock_error": { "max_us": 55092, "estimated_us": 9 } }
+}
+```
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `seq` | number | A counter. It can skip numbers, and now and then starts again from 1, so don't use it to detect gaps; use `pv` instead. |
+| `sent_at_us` | number | When the message was sent, in Unix microseconds |
+| `clock_error.max_us`, `clock_error.estimated_us` | number | The bounds of the sender's clock error, in microseconds. Absent when unknown. |
+
+Delivery time is your receive time minus `sent_at_us`, give or take both clocks' errors.

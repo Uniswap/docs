@@ -1,0 +1,85 @@
+---
+title: History and Replay
+description: Start a Stream subscription from earlier messages, resume after a reconnect without losing messages, and repair a gap.
+---
+
+Some topics keep their recent messages. A subscription to one of them can start from earlier messages, which Stream replays before any new ones. [All Topics](/docs/ecosystem/stream/all-topics/overview) lists how much history each topic keeps.
+
+## Where a subscription starts
+
+A `subscribe` names each topic either as a string, which starts with the next message, or as an object that says where to start:
+
+```json
+{
+  "op": "subscribe",
+  "id": 2,
+  "topics": [
+    "price.token.8453.0x0000000000000000000000000000000000000000",
+    { "t": "price.token.1.0x0000000000000000000000000000000000000000", "from": "last" },
+    { "t": "heartbeat", "after": "1796774298877-0" }
+  ]
+}
+```
+
+| Start | Replays | Use it to |
+| --- | --- | --- |
+| `"from": "now"`, or a plain topic string | Nothing. The subscription starts with the next message. | Follow what happens from now on |
+| `"from": "last"` | The newest retained message | Show a current value straight away instead of waiting for the next one |
+| `"from": "earliest"` | Every retained message | Load everything the topic still holds |
+| `"after": "<version>"` | Every retained message after that version | Resume after a disconnect, or repair a gap |
+
+`from` and `after` can't be combined. A throttled `@1s` topic starts `now` or from `last` only.
+
+Replaying history needs a credential: on an anonymous connection, a topic that asks for history is refused in the `ack`'s `err` with `history_auth_required` rather than started from now. Subscribe to it without `from` or `after` to start from now instead. A topic that keeps no history accepts only `now`; asking it for history is refused with `no_history`.
+
+## Replayed messages
+
+The `ack` says how many history messages follow it for each topic that asked for history, in `replay`:
+
+```json
+{
+  "op": "ack",
+  "id": 2,
+  "ok": ["price.token.8453.0x0000000000000000000000000000000000000000", "price.token.1.0x0000000000000000000000000000000000000000", "heartbeat"],
+  "err": [],
+  "replay": [
+    { "t": "price.token.1.0x0000000000000000000000000000000000000000", "n": 1 },
+    { "t": "heartbeat", "n": 37 }
+  ]
+}
+```
+
+`n` is `0` when there was nothing to replay. For each topic, the replayed messages come first, in version order, and then its new messages. A message is never sent twice: a new message that the replay already covered is skipped. Replayed messages are ordinary data frames, so the same code handles both.
+
+A connection replays at most 10,000 history messages that it hasn't delivered yet. The `earliest` and `after` reads of one `subscribe` share what is left, and a read that doesn't fit is cut short, leaving a gap that the next message's `pv` reveals. With nothing left, the topic is refused with `history_unavailable`; subscribe again once the replay has drained.
+
+## Resume after a reconnect
+
+To pick up where you left off on a new connection, store the `v` of the last message you processed on each topic, then subscribe `after` it:
+
+```json
+{ "op": "subscribe", "id": 1, "topics": [{ "t": "heartbeat", "after": "1796774298877-0" }] }
+```
+
+You receive every message published since, then new ones, with nothing missed and nothing repeated, as long as the topic still holds that version. History is kept for a limited time, so after a long outage the oldest messages may be gone: the first replayed message's `pv` then differs from your stored `v`.
+
+On a `reconnect` frame, open the new connection and subscribe `after` your last versions before you close the old one. Any message both connections deliver has the same `v`, so skip one whose version isn't above the last one you processed ([Versions](/docs/ecosystem/stream/concepts/messages#versions) says how to compare them).
+
+## Repair a gap
+
+When a message's `pv` isn't the last `v` you saw on that topic ([Detecting gaps](/docs/ecosystem/stream/concepts/messages#detecting-gaps)), subscribe again `after` the last `v` you saw:
+
+```json
+{ "op": "subscribe", "id": 7, "topics": [{ "t": "heartbeat", "after": "1796774298877-0" }] }
+```
+
+A subscribe that asks for history on a topic you're already subscribed to restarts that subscription from the point you give: Stream replays from there, then continues with new messages. If the `ack` refuses the restart, for example with `history_unavailable` or `bad_start`, you are no longer subscribed to the topic. A subscribe without `from` or `after` on a topic you already have changes nothing.
+
+## Errors
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| `bad_start` | `from` isn't `now`, `last` or `earliest`; `after` isn't a version; both were given; or an `@1s` topic asked for more than `last` | Fix the start |
+| `history_auth_required` | An anonymous connection asked for history | Connect with an API key, or start from now |
+| `history_unavailable` | The history couldn't be read just then, or the connection's replay budget is used up | Subscribe again after a short, random delay |
+| `no_history` | The topic keeps no history | Start from now |

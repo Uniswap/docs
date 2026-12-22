@@ -29,6 +29,8 @@ In the Uniswap API, UniswapX routes behave as follows:
 
 A UniswapX quote is produced in two phases. While the user is browsing, the API returns a soft quote, which is an indicative price. When the user signs the Permit2 order, the API requests a hard quote, and that hard quote becomes the posted order.
 
+If `POST /order` rejects the signed order, for example with `No quotes available` or a signature format error, see [POST /order errors](/docs/trading/swapping-api/common-errors#post-order).
+
 ## How the Uniswap API Chooses Between Uniswap AMM and UniswapX
 
 The Uniswap API selects routing based on the request configuration and live route availability.
@@ -56,7 +58,7 @@ The `protocols` field is applied when `routingPreference` is `BEST_PRICE`.
 
 If UniswapX is unavailable for a request, the API falls back to Uniswap AMM routing when allowed by your `protocols` selection.
 
-UniswapX quotes may be unavailable when solvers cannot or choose not to fill a swap. The API includes UniswapX in routing when the order is worth more than 300 USDC equivalent, or when the UniswapX quote improves on the AMM route by at least 0.2%. For orders at or below 300 USDC equivalent, UniswapX is included only when it meets that 0.2% improvement.
+UniswapX quotes may be unavailable when solvers cannot or choose not to fill a swap. UniswapX quotes have a minimum swap value of 300 USD equivalent on every UniswapX chain except Tempo, which has no minimum. Below the minimum, UniswapX is included only when its quote improves on the AMM route by at least 0.2%.
 
 ### Chain coverage
 
@@ -121,7 +123,7 @@ A Guidestar request never falls back to standard routing. If the request is outs
 | Request | Response |
 | --- | --- |
 | `x-api-experimental` without `x-universal-router-swapsteps` | HTTP 400, `errorCode` `InputValidationError`, `detail` "x-api-experimental requires the x-universal-router-swapsteps header" |
-| `EXACT_OUTPUT`, an unsupported chain, a cross-chain swap, an ETH/WETH wrap or unwrap, `routingPreference` `FASTEST`, or `protocols` with only UniswapX | HTTP 400, `errorCode` `InputValidationError`, `detail` "x-api-experimental is only supported for EXACT_INPUT quotes on Ethereum mainnet, Base, and Robinhood" |
+| `EXACT_OUTPUT`, an unsupported chain, a [cross-chain swap](/docs/trading/swapping-api/concepts/cross-chain-swaps), an ETH/WETH wrap or unwrap, `routingPreference` `FASTEST`, or `protocols` with only UniswapX | HTTP 400, `errorCode` `InputValidationError`, `detail` "x-api-experimental is only supported for EXACT_INPUT quotes on Ethereum mainnet, Base, and Robinhood" |
 | Supported request where Guidestar finds no route, for example an unknown token or an amount too small to route | HTTP 404, `errorCode` `NotFound`, `detail` "No quotes available" |
 
 <Callout title="Request a standard quote in parallel" type="info">

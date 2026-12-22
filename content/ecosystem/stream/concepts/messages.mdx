@@ -1,0 +1,87 @@
+---
+title: Messages
+description: The frames a Stream client sends and the frames Stream sends back, and how versions order messages and reveal gaps.
+---
+
+A connection carries JSON text frames in both directions. You send `subscribe` and `unsubscribe`. Stream sends a `welcome` when the connection opens, an `ack` for each message you send, a data frame for each message on your topics, and control frames about the connection.
+
+## Frames you send
+
+You send two kinds of frame, each with an `op`, an integer `id` that Stream echoes in its `ack`, and a list of `topics`:
+
+```json
+{
+  "op": "subscribe",
+  "id": 1,
+  "topics": [
+    "price.token.8453.0x0000000000000000000000000000000000000000",
+    { "t": "price.token.1.0x0000000000000000000000000000000000000000", "from": "last" },
+    { "t": "heartbeat", "after": "1796774298877-0" }
+  ]
+}
+```
+
+| `op` | `topics` | Effect |
+| --- | --- | --- |
+| `subscribe` | Topic names, or objects `{ "t", "from" }` or `{ "t", "after" }` that say where to start | Joins the topics. A plain name starts with the next message; `from` and `after` replay history first ([History and Replay](/docs/ecosystem/stream/concepts/history-and-replay)). |
+| `unsubscribe` | Topic names | Leaves the topics |
+
+Keep within the [message limit](/docs/ecosystem/stream/overview#limits). A frame that isn't JSON, has another `op`, or is binary closes the connection with an `error` frame ([Connection Lifecycle](/docs/ecosystem/stream/concepts/connection-lifecycle#errors)).
+
+## Frames Stream sends
+
+| Frame | When | Details |
+| --- | --- | --- |
+| `welcome` | First, when the connection opens. `auth` is the credential it accepted: `key` for an API key, `anon` for none. `limits` holds the topics per connection and the connection lifetime in seconds. | [Overview](/docs/ecosystem/stream/overview#connect-and-subscribe) |
+| `ack` | Once for each frame you send, with its `id`. `ok` lists the topics it accepted, `err` the ones it refused as `{ "t", "code", "msg" }`, and `replay`, for the topics that asked for history, how many history messages follow. | [Errors](/docs/ecosystem/stream/concepts/connection-lifecycle#errors), [Replayed messages](/docs/ecosystem/stream/concepts/history-and-replay#replayed-messages) |
+| Data frame (no `op`) | For each message on a topic you hold | [Data frames](#data-frames), below |
+| `hb`, `reconnect`, `dropped`, `revoked`, `error` | About the connection itself | [Control frames](/docs/ecosystem/stream/concepts/connection-lifecycle#control-frames) |
+
+```json
+{ "op": "welcome", "conn": "c0ffee-1", "proto": 1, "auth": "key", "limits": { "topics": 500, "maxLifetimeS": 3600 } }
+{
+  "op": "ack",
+  "id": 1,
+  "ok": ["price.token.8453.0x0000000000000000000000000000000000000000", "price.token.1.0x0000000000000000000000000000000000000000", "heartbeat"],
+  "err": [],
+  "replay": [{ "t": "price.token.1.0x0000000000000000000000000000000000000000", "n": 1 }, { "t": "heartbeat", "n": 37 }]
+}
+```
+
+On one connection, a topic's messages arrive in version order and never twice: replayed history first, then new messages.
+
+## Data frames
+
+Every message on a topic reaches you as a data frame. A data frame has no `op`, which is how you tell it apart from Stream's other frames.
+
+```json
+{
+  "t": "heartbeat",
+  "v": "1796774162806-0",
+  "pv": "1796774162707-0",
+  "pt": 1796774162806314,
+  "d": { "seq": 1080710, "sent_at_us": 1796774162806314, "clock_error": { "max_us": 55092, "estimated_us": 9 } }
+}
+```
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `t` | string | The topic, exactly as you subscribed to it, including any `@1s` |
+| `v` | string | The message's version: its position in its topic |
+| `pv` | string | The version of the topic's previous message. Empty on a topic that keeps no history, and on the first message after a topic's history expired. |
+| `pt` | number | When the message was published, in Unix microseconds |
+| `d` | object | The payload. Each topic's payload is described in [All Topics](/docs/ecosystem/stream/all-topics/overview). |
+
+## Versions
+
+A version such as `1796774162806-0` is the time the message was stored, in Unix milliseconds, and a sequence number within that millisecond. Within a topic, versions only increase, and Stream delivers a topic's messages in version order. Store a version as the string you received and pass the last one you processed as `after` to resume. To compare two versions of a topic, for example to skip a message that two connections both deliver, compare the milliseconds first and then the sequence number, each as an integer (see [History and Replay](/docs/ecosystem/stream/concepts/history-and-replay#resume-after-a-reconnect)).
+
+A payload can carry its own time as well. A token price's `d.priceTime` is when the token was priced, and it can go backwards from one message to the next, so a client that wants the freshest price compares it rather than relying on arrival order.
+
+## Detecting gaps
+
+On a topic that keeps history, every message names the one before it in `pv`. If a message's `pv` isn't the `v` of the last message you saw on that topic, you missed messages in between: for example after a reconnect, after a `dropped` frame, or when a replay was cut short. [Repair a gap](/docs/ecosystem/stream/concepts/history-and-replay#repair-a-gap) by subscribing again after your last `v`.
+
+The first message you receive on a subscription has a `pv` you haven't seen, which is expected. A topic that keeps no history sends an empty `pv` and can't be repaired: the newest message is all there is. Treat an empty `pv` as unknown, not as a gap; it also comes on the first message after a topic's history expired.
+
+Don't check for gaps on an `@1s` topic. Its `pv` is the `pv` of the underlying message it sends, so it skips the messages held back in each second.

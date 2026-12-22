@@ -1,20 +1,20 @@
 ---
 title: Chained Actions Integration Guide
 sidebarTitle: Chained Actions Swap Guide
-description: Build cross-chain and multi-step swaps with the Uniswap Trading API plan endpoints, with cURL examples and the full execution loop.
+description: Build cross-chain swaps with the Uniswap API plan endpoints, with cURL examples and the full execution loop.
 ---
 
-This guide is the operational counterpart to [Swapping with Chained Actions](/docs/trading/swapping-api/concepts/chained-actions). When `/quote` returns `"routing": "CHAINED"`, you drive the trade through the `/plan` endpoints as an ordered sequence of steps under one `planId`.
+This guide is the operational counterpart to [Swapping with Chained Actions](/docs/trading/swapping-api/concepts/chained-actions). When [`/quote`](/docs/api-reference/aggregator_quote) returns `"routing": "CHAINED"`, you drive the trade through the `/plan` endpoints as an ordered sequence of steps under one `planId`.
 
-For conceptual background (plans, steps, the state machine, and routing patterns), read the [concepts page](/docs/trading/swapping-api/concepts/chained-actions). For full request and response schemas, see the [API Reference](/docs/api-reference). AI builders can consume the full OpenAPI Specification at [https://trade-api.gateway.uniswap.org/v1/api.json](https://trade-api.gateway.uniswap.org/v1/api.json).
+For conceptual background (plans, steps, the state machine, and routing patterns), read the [concepts page](/docs/trading/swapping-api/concepts/chained-actions). To compare Chained Actions with single-deposit [bridge swaps](/docs/trading/swapping-api/concepts/bridge-swaps), see [Cross-Chain Swaps](/docs/trading/swapping-api/concepts/cross-chain-swaps). For full request and response schemas, see the [API Reference](/docs/api-reference). AI builders can consume the full OpenAPI Specification at [https://trade-api.gateway.uniswap.org/v1/api.json](https://trade-api.gateway.uniswap.org/v1/api.json).
 
 ## Endpoints
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /plan` | Create a plan from a `CHAINED` quote. Returns a `planId` and the ordered steps. |
-| `PATCH /plan/:planId` | Submit proof of a completed step to advance the plan. |
-| `GET /plan/:planId` | Retrieve the current state of the plan and its steps. Pass `?forceRefresh=true` to re-check step statuses and re-quote the remaining steps. |
+| [`POST /plan`](/docs/api-reference/create_plan) | Create a plan from a `CHAINED` quote. Returns a `planId` and the ordered steps. |
+| [`PATCH /plan/:planId`](/docs/api-reference/update_plan) | Submit proof of a completed step to advance the plan. |
+| [`GET /plan/:planId`](/docs/api-reference/get_plan) | Retrieve the current state of the plan and its steps. Pass `?forceRefresh=true` to re-check step statuses and re-quote the remaining steps. |
 
 All requests use the base URL `https://trade-api.gateway.uniswap.org/v1` and require an API key. See the [API Reference](/docs/api-reference) for the complete schema of each endpoint.
 
@@ -26,12 +26,13 @@ The plan is a state machine. Execute the active step, submit proof to advance it
 
 ### 1. Get a chained quote
 
-A trade that crosses chains or needs more than one step returns `"routing": "CHAINED"`. The `/quote` request format is unchanged. Chained Actions support `EXACT_INPUT` only.
+Send `x-chained-actions-enabled: true` on `/quote`, and not `x-bridge-swap-enabled`, which suppresses `CHAINED` (see [header combinations](/docs/trading/swapping-api/concepts/cross-chain-swaps#header-combinations)). The request body is unchanged. Chained Actions operate as exact input. An `EXACT_OUTPUT` request is not rejected: the API spends its `amount` as the input amount, so send `EXACT_INPUT`.
 
 ```bash
 curl -X POST https://trade-api.gateway.uniswap.org/v1/quote \
   -H "x-api-key: YOUR_API_KEY" \
   -H "Content-Type: application/json" \
+  -H "x-chained-actions-enabled: true" \
   -d '{
     "tokenIn": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
     "tokenOut": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
@@ -194,7 +195,7 @@ Scan the steps array for `STEP_ERROR` rather than assuming which index failed. T
 
 ## Slippage
 
-`slippageTolerance` is the value set on the `/quote` request, or the API default if you omit it. It governs the AMM swap steps in a plan. It is fixed at quote time and applied to each swap step independently, not as a single end-to-end guarantee. For an S→B→S plan at 0.5%, each swap applies 0.5% on its own, so the combined deviation across both swaps can exceed 0.5%. Slippage cannot be changed after a plan is created. If no valid swap route exists within tolerance, the step fails with no automatic recovery.
+`slippageTolerance` is the value set on the `/quote` request, or the API default if you omit it. It governs the AMM swap steps in a plan. It is fixed at quote time and applied to each swap step independently, not as a single end-to-end guarantee. For an S→B→S plan at 0.5%, each swap applies 0.5% on its own, so the combined deviation across both swaps can exceed 0.5%. `quote.output.minimumAmount` compounds the step slippages, and a plan whose re-quoted output falls below it returns a 422 that requires a new quote. Slippage cannot be changed after a plan is created. If no valid swap route exists within tolerance, the step fails with no automatic recovery.
 
 The bridge step is not an AMM swap. It is quoted through a bridge provider (Across, or Relay when you list it in [`bridgeProviders`](/docs/trading/swapping-api/start-building/integration-guide#bridge-providers)) when the plan is built, so `slippageTolerance` does not apply to it. The bridge runs as a `SEND_TX` step alongside approvals and swaps (see the [execution flow](/docs/trading/swapping-api/concepts/chained-actions#execution-flow)), but only the swap steps have a slippage tolerance band.
 
@@ -204,7 +205,7 @@ Gas applies only to `SEND_TX` steps (approvals, swaps, and bridges). `SIGN_MSG` 
 
 ## Constraints
 
-- **Exact-input behavior**: Chained Actions operate as exact-input. An `EXACT_OUTPUT` request is treated as per-leg exact-input rather than rejected, so do not rely on exact-output behavior.
+- **Exact-input behavior**: Chained Actions operate as exact-input. An `EXACT_OUTPUT` request is not rejected, but its `amount` is used as the input amount. Do not rely on exact-output behavior.
 - **Solana chain is not supported**.
 - **Longest plan shape**: three quote-generating steps (as in an S→B→S route), plus any approval steps. This is the longest shape the router produces, not an enforced cap.
 - **`permitData` is always `null`** on a chained quote. Any required approval appears as an explicit step inside the plan.

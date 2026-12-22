@@ -24,7 +24,7 @@ You must hold the `LIQUIDITY_ALLOWED` permission for the token. This is separate
 - Minting and increasing check `LIQUIDITY_ALLOWED` twice: the position manager checks the recipient, and the hook's `beforeAddLiquidity` checks the caller.
 - Position NFTs are non-transferable. `transferFrom` and `safeTransferFrom` revert with `TransferDisabled`.
 - Decreasing and burning are never gated, so you can always exit, even after losing permission.
-- The adapter admin can force-close your position with `unwindPosition`.
+- The adapter admin can force-close your position, in full or in part, with `unwindPosition`.
 
 ## Step 1: Approve the Position Manager
 
@@ -97,7 +97,7 @@ Position NFTs cannot be moved. `transferFrom` and both `safeTransferFrom` overlo
 
 ## Issuer Recall
 
-The owner of either Permissions Adapter in the pool can call `unwindPosition(tokenId)` to force-close a position. It burns the NFT, removes the liquidity, and routes each asset back to the holder. Any asset the holder can no longer receive falls back to that asset's own adapter owner (as tokens, or as an ERC-6909 claim if delivery fails), regardless of which issuer called. You can always exit a position yourself through a decrease or burn, so recall does not trap your funds.
+The owner of either Permissions Adapter in the pool can call `unwindPosition` to force-close a position, in full or in part. Each call collects the position's fees, removes the liquidity amount the caller chose, and routes each asset back to the holder. A call that removes all of the liquidity burns the NFT. A partial call leaves the NFT, and any approval you set on it, in place. Each call also removes the position's subscriber, if it has one. Any asset the holder can no longer receive falls back to that asset's own adapter owner (as tokens, or as an ERC-6909 claim if delivery fails), regardless of which issuer called. Recall does not gate your own exit: you can still decrease or burn the position yourself. The one exception is a position whose uncollected fees alone exceed `int128.max` in either currency, which neither you nor the issuer can modify. See [Unwind a Position](/docs/protocols/uniswap-labs-hooks/permissioned-pools/deploy-a-permissioned-pool#unwind-a-position) for the issuer's side.
 
 ![An allowlisted holder mints a non-transferable position NFT; an issuer admin can unwind it, removing the liquidity and returning assets to the holder](./images/permissioned-pools-liquidity.png)
 
