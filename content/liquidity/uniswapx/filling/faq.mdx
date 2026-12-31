@@ -55,7 +55,7 @@ faqs:
   - question: Why do I receive inverse requests for every quote (e.g. USDC<>ETH and ETH<>USDC)?
     answer: Two quote requests are performed per actual quote to obfuscate the swapper's actual request and reduce the chances of front-running. The two requests are a pair. If either one times out or fails with an error, the whole pair is dropped, including a valid quote on the other side. A 204 on one side does not drop the pair.
   - question: How long is the exclusivity period after a winning quote? Is it fixed or dynamic?
-    answer: The exclusivity period on mainnet is currently 24 seconds (2 blocks) and is set by the cosigner when it cosigns the order. It is not a fixed protocol constant and could change in the future. On chains that use the DutchV3 reactor, the exclusivity window is measured in block numbers. The cosigner sets decayStartBlock to the current block plus ceil(5 seconds / average block time), which is currently 20 blocks on Arbitrum, 11 on Arc, 5 on Avalanche, 3 on Base, 12 on BNB Smart Chain, 5 on Ink, 13 on Monad, 50 on Robinhood Chain, 10 on Tempo, and 5 on Unichain. That is about 5 to 6 seconds on every DutchV3 chain at its average block time.
+    answer: The exclusivity period on mainnet is currently 24 seconds (2 blocks) and is set by the cosigner when it cosigns the order. It is not a fixed protocol constant and could change in the future. On chains that use the DutchV3 reactor, the exclusivity window is measured in block numbers. The cosigner sets decayStartBlock to the current block plus ceil(5 seconds / average block time), which is currently 20 blocks on Arbitrum, 11 on Arc, 5 on Avalanche, 25 on Base, 12 on BNB Smart Chain, 5 on Ink, 13 on Monad, 50 on Robinhood Chain, 10 on Tempo, and 5 on Unichain. That is about 5 to 6 seconds on every DutchV3 chain at its average block time.
   - question: Why do some orders not have exclusive fillers?
     answer: When the order is posted, a final quote round runs. Exclusivity is assigned to the winning quote only when it improves the outcome for the swapper. When no quote qualifies, the order is posted with no exclusive filler and goes straight to decay. We call this missing exclusivity. If no quoter answers the final round at all, the order is never created, so there is nothing to fill; the user is asked to request a new quote.
   - question: What counts as a fade?
@@ -340,7 +340,7 @@ faqs:
   | Arbitrum | 20 | 5 |
   | Arc | 11 | 5.3 |
   | Avalanche | 5 | 5 |
-  | Base | 3 | 6 |
+  | Base | 25 | 5 |
   | BNB Smart Chain | 12 | 5.4 |
   | Ink | 5 | 5 |
   | Monad | 13 | 5.2 |
@@ -348,7 +348,7 @@ faqs:
   | Tempo | 10 | 5 |
   | Unichain | 5 | 5 |
 
-  Seconds assume each chain's average block time; actual block times vary.
+  Seconds assume each chain's average block time; actual block times vary. [Base](https://www.base.org) uses [200 ms canonical blocks](https://www.base.org/guides/base-vs-ethereum-and-arbitrum).
 
   </div>
 
