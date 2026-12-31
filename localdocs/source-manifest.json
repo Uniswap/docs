@@ -1,0 +1,2156 @@
+{
+  "source_repository": "https://github.com/localdocs-org/uniswap.git",
+  "source_commit": "87ffacf3b01ae5e6031afff049d4678b5785c451",
+  "source_directory": "content",
+  "captured_at_utc": "2026-12-31T05:56:56.468200+00:00",
+  "files": {
+    "changelog/active-notifications/guidestar-routing-beta.mdx": {
+      "sha256": "752c55329611b2a4d4dbe46e24c5dc2e70b4a05b62233dd38b15b59ed7359bcb",
+      "kind": "page"
+    },
+    "changelog/active-notifications/lowercase-urgency-values-removed.mdx": {
+      "sha256": "dd2ef7f2d62fc1e96fca924392edd15ec57fe29c72bd447b1d49feea351557e8",
+      "kind": "page"
+    },
+    "changelog/active-notifications/meta.json": {
+      "sha256": "0f5a537dd667023388fd701db303efe898566447eaab6362ccf3649c5855ce7d",
+      "kind": "navigation"
+    },
+    "changelog/active-notifications/solana-swaps-on-the-trading-api.mdx": {
+      "sha256": "4147ed4de0b548be448851062388de2e956f1c9e1b265a121a386e682b144e16",
+      "kind": "page"
+    },
+    "changelog/completed-notifications/critical-upgrade-for-unichain-sepolia-nodes.mdx": {
+      "sha256": "c415b08437a80022e155b759d096f3071a4cca0eb33571ed3f171f74908edbba",
+      "kind": "page"
+    },
+    "changelog/completed-notifications/enforcement-of-slippage-validation.mdx": {
+      "sha256": "806d00a1c2cfefe96f10df4c35fcd1d4f283557f8d4c151f06cf3f24accd8a18",
+      "kind": "page"
+    },
+    "changelog/completed-notifications/live-on-unichain-fair-transaction-ordering-and-mev-protection.mdx": {
+      "sha256": "f9f33834234411099d247766eeaa60d78017321f2066034b32d2aba8ae8e75ee",
+      "kind": "page"
+    },
+    "changelog/completed-notifications/live-on-unichain-flashblocks-200ms-sub-blocks.mdx": {
+      "sha256": "b9c62945af503ed7ccd58c4e08ffbd4227ef974096c57c3db92a050d73e47968",
+      "kind": "page"
+    },
+    "changelog/completed-notifications/meta.json": {
+      "sha256": "e7eaa89afc13bf52100dde6b6a09145dd0f830bf2bdb7f3176ccb29879e7ca62",
+      "kind": "navigation"
+    },
+    "changelog/completed-notifications/numeric-chain-ids-required.mdx": {
+      "sha256": "3a606b68b0b30ae72733a6abe106aef5df2d9ee6e952874515d1c148a3d637ba",
+      "kind": "page"
+    },
+    "changelog/completed-notifications/permissionless-fault-proofs-enabled.mdx": {
+      "sha256": "0f02b3747dae6518cffa9653ac1f47865d391427817fdd23d88875a715ff7287",
+      "kind": "page"
+    },
+    "changelog/completed-notifications/permissionless-fault-proofs-update.mdx": {
+      "sha256": "e879b11aa97e398587a62d251593190e6464e663074dcda1cea4b86ff61f800f",
+      "kind": "page"
+    },
+    "changelog/completed-notifications/sunset-of-blast-swapping-support.mdx": {
+      "sha256": "1b315bcd41121f5a4760033a8440b66f8d0328d6464ee563e7a973ef52a51b77",
+      "kind": "page"
+    },
+    "changelog/completed-notifications/sunset-of-universal-router-2-0-and-2-1-1.mdx": {
+      "sha256": "9625b0b00809f78207cdac5a52a54b2477053b770cb7e3f166d1d1946a18a4cb",
+      "kind": "page"
+    },
+    "changelog/completed-notifications/upgrade-13-opcm-and-incident-response-improvements.mdx": {
+      "sha256": "5a769dbea14ed14d1c3bbda312ddf7e0125e2c43c525c3485f733fcc1b0e6e10",
+      "kind": "page"
+    },
+    "changelog/completed-notifications/uppercase-urgency-values.mdx": {
+      "sha256": "50fff45edcbe84c8102db532570bbcf5941a0b3738147afeb5c996cc37116479",
+      "kind": "page"
+    },
+    "changelog/index.mdx": {
+      "sha256": "0011180ca2d06b93f4d82238e077bb4d57514a083146ff8320c534390a9b427f",
+      "kind": "page"
+    },
+    "changelog/meta.json": {
+      "sha256": "985a6ad066889a1c4a87ed572ac82e9b46231085e87de51bf390efabb2bdbe11",
+      "kind": "navigation"
+    },
+    "community/learning/courses-and-books.mdx": {
+      "sha256": "b8478c39abf7f877000fa52a9144608d2c4dbd6115400d5c1065edec253d2b72",
+      "kind": "page"
+    },
+    "community/learning/hook-discovery.mdx": {
+      "sha256": "5017e7b52459798c267bae907f1212aee4fedac7acc5484e28d7a5b1feafec3a",
+      "kind": "page"
+    },
+    "community/learning/meta.json": {
+      "sha256": "816f9c5326e1e57e6190ccbd2024244d5167ea0ec434be6a5bbae41e0dadd914",
+      "kind": "navigation"
+    },
+    "community/meta.json": {
+      "sha256": "b4de39c968115be43a41ebac2bd6e7a80f9189a21066fdcc3c25e680e24a0ad0",
+      "kind": "navigation"
+    },
+    "community/tooling/community-sdk.mdx": {
+      "sha256": "38968aea6c972aaf9fd3f2dbb84da5c8b9a04b9c8e2fcff0b31260903cea3b7d",
+      "kind": "page"
+    },
+    "community/tooling/meta.json": {
+      "sha256": "eee077e82415e8bdee7716e1a81ae5fce1c66f7ea739f11c42278b4e5a62a13f",
+      "kind": "navigation"
+    },
+    "community/tooling/openzeppelin.mdx": {
+      "sha256": "dce070e7bc72e0a6b50c878fa4e297db7a2807add71e996fd1e8d8a3451b8ca4",
+      "kind": "page"
+    },
+    "community/tooling/overview.mdx": {
+      "sha256": "50d4b63dca8c383236a94e02520c3a289d20c227000bc0461614cec4a260c99d",
+      "kind": "page"
+    },
+    "community/tooling/v4-community-indexer.mdx": {
+      "sha256": "cdf04c4b8508006655492b61e218fdbde931212617c97abced875db53dbb372c",
+      "kind": "page"
+    },
+    "community/tooling/v4-template.mdx": {
+      "sha256": "858a81204e90825ddc6b6dabb10d10cae454429efdcdfb40f740b430307bcb03",
+      "kind": "page"
+    },
+    "ecosystem/builder-support/build-with-us.mdx": {
+      "sha256": "3a132f956306d9494457b2fc816bf4b745051eda578f73c424992443c7433d2a",
+      "kind": "page"
+    },
+    "ecosystem/builder-support/get-funded.mdx": {
+      "sha256": "f9d9dd2121285b175cad0c8215cea14f2e3000fbeef61bee45adcd12039717d7",
+      "kind": "page"
+    },
+    "ecosystem/builder-support/meta.json": {
+      "sha256": "6151bfa39430dfa9ca70c44946878026552f1df21d340218ba43a4c34d7d7708",
+      "kind": "navigation"
+    },
+    "ecosystem/builder-support/security-resources.mdx": {
+      "sha256": "de2669a165000f2c8292c77e1ca4187473da0ef2b829064968fc44db863db620",
+      "kind": "page"
+    },
+    "ecosystem/governance/faqs.mdx": {
+      "sha256": "d1a443a3c373cc9193f5a9ed7508a1647a1f4842ec40c328cf3e64ecf952dcd7",
+      "kind": "page"
+    },
+    "ecosystem/governance/glossary.mdx": {
+      "sha256": "1c1257adaca0d886d33d648d8768cf84ab24d09f1251248c224e93b40448f259",
+      "kind": "page"
+    },
+    "ecosystem/governance/governance-process.mdx": {
+      "sha256": "a92bc17ac494e175058c0dcd57fe4e1c40a85d3f1a875da5daf67be3acb17c2d",
+      "kind": "page"
+    },
+    "ecosystem/governance/guide-to-voting.mdx": {
+      "sha256": "8dc1d6dba47bab9a865a0c40f4e9ea24f858a8783c1290b4075938793cd5dcde",
+      "kind": "page"
+    },
+    "ecosystem/governance/images/Delegate_Button.png": {
+      "sha256": "2eebae6e10a9b8b7ce0bb67a171bde930ff8e27a11309f4fb6d9d9f182a071e4",
+      "kind": "asset"
+    },
+    "ecosystem/governance/images/Delegate_Selection.png": {
+      "sha256": "bdf012926aa48ad603e19ec7f78f62fe694e97bab0d994a5cc8991df84d3144f",
+      "kind": "asset"
+    },
+    "ecosystem/governance/images/Delegate_To_Address.png": {
+      "sha256": "e18f20d0e4e95aaab9579ccc16eee50f9c57172245e03ceda28fa6cd684d60f8",
+      "kind": "asset"
+    },
+    "ecosystem/governance/images/Delegate_To_Self.png": {
+      "sha256": "8d239887f2a5e11336447ebc95f6f0e3162904e0a4d07dd59c8e5bb10f4ac5c0",
+      "kind": "asset"
+    },
+    "ecosystem/governance/images/Proposal_Active.png": {
+      "sha256": "2d1aae2559cf9622cc6252e866ba5f61f67138052ddf2f09d4120f3bbc2df813",
+      "kind": "asset"
+    },
+    "ecosystem/governance/images/Proposal_Executed.png": {
+      "sha256": "31f4a6cf4a8f41110335dc4975bf6810e32a9a1eb96142f2114b390090edfae7",
+      "kind": "asset"
+    },
+    "ecosystem/governance/images/Proposal_Flow.png": {
+      "sha256": "eaf679d6ee5cbfa4789fe208c3dbf08e3c5142949bd91422a78b2e27faca4788",
+      "kind": "asset"
+    },
+    "ecosystem/governance/images/Proposals_Overview.png": {
+      "sha256": "484dbc507775960eeb06cbd996df2d5a746b8a5a4d18b73fa5c75b7ef3059e18",
+      "kind": "asset"
+    },
+    "ecosystem/governance/images/Submitting_Vote.png": {
+      "sha256": "7203be4a24267bf428561491af8523de4262f4007c92b5b676592ef3df21a1c1",
+      "kind": "asset"
+    },
+    "ecosystem/governance/images/Unlock_Voting.png": {
+      "sha256": "99e3072b1d31e8d29faf9aed03c747e27cc10be5b1964aff7abda4f97d371440",
+      "kind": "asset"
+    },
+    "ecosystem/governance/images/Unlocking_Votes.png": {
+      "sha256": "0dd316999222f7385e0db5c0098b02eaaddcd9b5ed3380878ee92a351c6eb681",
+      "kind": "asset"
+    },
+    "ecosystem/governance/images/Vote_Confirmation.png": {
+      "sha256": "a0ae4cfbce1f93f6dd38ac397f491309814d82acb2a3763068da19c0ff6e2e78",
+      "kind": "asset"
+    },
+    "ecosystem/governance/images/Voting.png": {
+      "sha256": "732fc7bd98b068e1b0e7c4fd61f4b1802202756b49897693183e89b117626059",
+      "kind": "asset"
+    },
+    "ecosystem/governance/images/gov_diagram-1.png": {
+      "sha256": "0ba9bdcf95631a4d258a60c00679e799bf62183bfe4c1475911b2eece7366517",
+      "kind": "asset"
+    },
+    "ecosystem/governance/meta.json": {
+      "sha256": "0d5d7fc2e31063b0ee1ff83e3fc66bfd426a7ace33d4557010867fe0a027c41b",
+      "kind": "navigation"
+    },
+    "ecosystem/governance/overview.mdx": {
+      "sha256": "3c0c319819cac4daf0af2522a3f8e1339abb9a800012b2419ed79abeb0225c97",
+      "kind": "page"
+    },
+    "ecosystem/governance/technical-reference.mdx": {
+      "sha256": "faa117117a7195fc59f27409678c7444272b16c4102f21e7e19fcca2b110b12c",
+      "kind": "page"
+    },
+    "ecosystem/governance/uni.mdx": {
+      "sha256": "027ad5cb498fa809ae16a731a75b39fd69385fa953e6ef45fee96394c676e785",
+      "kind": "page"
+    },
+    "ecosystem/meta.json": {
+      "sha256": "94715dbda23cefae4363573c273d0a6d2efd1967bdfa6e1e238bce23aba91c0e",
+      "kind": "navigation"
+    },
+    "ecosystem/research.mdx": {
+      "sha256": "f161f30176e3c062f4cdea8871778a86b218297277fafbbed1f3df2254921f45",
+      "kind": "page"
+    },
+    "ecosystem/searchers/guides/meta.json": {
+      "sha256": "71fd8f55308da725dc300d79f137be7d1259ba2f15f0ef6fe5c6ae46804ea8d3",
+      "kind": "navigation"
+    },
+    "ecosystem/searchers/index.mdx": {
+      "sha256": "24d3299b0e908f8e2f0fb220b614d65952392d6305a68f1f027af54becf9eec1",
+      "kind": "page"
+    },
+    "ecosystem/searchers/meta.json": {
+      "sha256": "3c2dad4a19106fa8f34cf77f19c1a351fb4088528f73fc43993b5e0801b6f602",
+      "kind": "navigation"
+    },
+    "ecosystem/searchers/uniswapx-permissionless-filling.mdx": {
+      "sha256": "6ff85129a84fa63f1d023da033b46a27df20e9a85efb56b216a5ac01a14a9f06",
+      "kind": "page"
+    },
+    "ecosystem/stream/all-topics/heartbeat.mdx": {
+      "sha256": "21d5c50ae8d6c071073e85873ac9ba1381d4fe8c804e1fc17ece4e4d41b439fc",
+      "kind": "page"
+    },
+    "ecosystem/stream/all-topics/meta.json": {
+      "sha256": "7334f26687496a547814bf4b57aff602e2c4a4661c1236758af74ce36723a3f7",
+      "kind": "navigation"
+    },
+    "ecosystem/stream/all-topics/overview.mdx": {
+      "sha256": "cd878fff8763e597f81f8f139f4be62772d627d902d88ac3dbafbe1ee244f38c",
+      "kind": "page"
+    },
+    "ecosystem/stream/all-topics/token-price.mdx": {
+      "sha256": "f60027db4be5d88a2c0aa393dd3fd51f80b513735bb5196874d04637a3729956",
+      "kind": "page"
+    },
+    "ecosystem/stream/concepts/connection-lifecycle.mdx": {
+      "sha256": "e6df86be7255dd8b81140d0c6120b3bfb79aa7faba19c50383932d0ac630f55a",
+      "kind": "page"
+    },
+    "ecosystem/stream/concepts/history-and-replay.mdx": {
+      "sha256": "3ef94b9465d98c7d195eaec9a0bad3efde6d76d0d444c9533e77f28b517f3a1b",
+      "kind": "page"
+    },
+    "ecosystem/stream/concepts/messages.mdx": {
+      "sha256": "caefeccc3bb20d36f7980dc570c343d07cc762d891e6fe969e6dcb66466e3cbd",
+      "kind": "page"
+    },
+    "ecosystem/stream/concepts/meta.json": {
+      "sha256": "493c43b2d7f462040d643feeb6ad14552fec4e2f295cda6076eb68e4823b0101",
+      "kind": "navigation"
+    },
+    "ecosystem/stream/concepts/parameter-types.mdx": {
+      "sha256": "151b564a55dc1069474ced80ac63329b637ab54879ee31534503b08652155563",
+      "kind": "page"
+    },
+    "ecosystem/stream/concepts/topic.mdx": {
+      "sha256": "468c632ecaff77ca718fb3ff22b9dcd6f84e6c5fc4681626c6e458bc3c9b0441",
+      "kind": "page"
+    },
+    "ecosystem/stream/guides/meta.json": {
+      "sha256": "58c31ecce515e66d4211a3e73ec4d35f83ea7978be3f86b4e85f4e277a0f6d96",
+      "kind": "navigation"
+    },
+    "ecosystem/stream/guides/token-price.mdx": {
+      "sha256": "3d96e2f0be15f8fcc27c1ddc587fe9bb48b67c232488f40e6941ee46df008c17",
+      "kind": "page"
+    },
+    "ecosystem/stream/meta.json": {
+      "sha256": "2a676b8965dd5df5639d707d8ff8da6136a1b94bd51e0556c1e476f61fa01fde",
+      "kind": "navigation"
+    },
+    "ecosystem/stream/overview.mdx": {
+      "sha256": "a1702289d2fd13b613dd0ad577db10401a390032de50dbfb68cabe00fba793a5",
+      "kind": "page"
+    },
+    "ecosystem/subgraphs/concepts/meta.json": {
+      "sha256": "e3f0b4bd8c84aa9f5980b6bc44f0813ed35d352ffb257e8a7bc042ffc6d392de",
+      "kind": "navigation"
+    },
+    "ecosystem/subgraphs/concepts/v2/entities.mdx": {
+      "sha256": "0f4990434f92752488d344ae137bccbcca4febfb39f5d82d99d29aa46a48dd5c",
+      "kind": "page"
+    },
+    "ecosystem/subgraphs/concepts/v2/meta.json": {
+      "sha256": "cfc688df4438d21d1f1f7923ff4c8b091f2ae8e4b53f170a1dade355dcd728e1",
+      "kind": "navigation"
+    },
+    "ecosystem/subgraphs/concepts/v2/queries.mdx": {
+      "sha256": "659e4bf0eb11a6d14105d4f7989a2a18b59ec36febf29d775eb8ce564dffc9a0",
+      "kind": "page"
+    },
+    "ecosystem/subgraphs/concepts/v3/entities.mdx": {
+      "sha256": "e506a86d1a960658ef08c13f5d3867f5e285127ce89e0a235462a78227089106",
+      "kind": "page"
+    },
+    "ecosystem/subgraphs/concepts/v3/meta.json": {
+      "sha256": "a6943b4dd2ff7d12ceea9928942e661216f562a552975e9b750306f799f9ba8c",
+      "kind": "navigation"
+    },
+    "ecosystem/subgraphs/concepts/v3/queries.mdx": {
+      "sha256": "537e4271689fe717e2f8e3e0e6cbc2e37add48a3148a7d0c81fcb289c3b4eb0e",
+      "kind": "page"
+    },
+    "ecosystem/subgraphs/concepts/v4/entities.mdx": {
+      "sha256": "b1a81253758f171d311a259b438a06a54a6c69a9d96fc6f5aa63e3c6324701ef",
+      "kind": "page"
+    },
+    "ecosystem/subgraphs/concepts/v4/meta.json": {
+      "sha256": "981e24899a4e6fb56dfd1a7cbecab4f72c9fc1dff3365901b6de57f17a11b9e9",
+      "kind": "navigation"
+    },
+    "ecosystem/subgraphs/concepts/v4/queries.mdx": {
+      "sha256": "1f9653df92bd34a243cd6ea7125ab26d20210252c0d15674de3234b9ed9e46c7",
+      "kind": "page"
+    },
+    "ecosystem/subgraphs/guides/meta.json": {
+      "sha256": "7c20128065adbd75458549d7e4ba8aedc2a761a7490938a2b8940bd77988c81c",
+      "kind": "navigation"
+    },
+    "ecosystem/subgraphs/guides/using-subgraphs.mdx": {
+      "sha256": "20ce10505ffbd520f2600ac38324b35ba491969d952df550e33407988f02027b",
+      "kind": "page"
+    },
+    "ecosystem/subgraphs/guides/v2-query-examples.mdx": {
+      "sha256": "8251cb6d94fa3cbd25254f22aee8c9cf5239b2a4f4e4aaf85f625c684424d481",
+      "kind": "page"
+    },
+    "ecosystem/subgraphs/guides/v3-query-examples.mdx": {
+      "sha256": "1f35a6c1c5998d8453212cf15434def537121d9fd67f3099b9abe9f4b0f7c0aa",
+      "kind": "page"
+    },
+    "ecosystem/subgraphs/guides/v4-query-examples.mdx": {
+      "sha256": "c3d3b77d8ed9ce654efeda76d3cc73e4660922812158c7fd92088100f71ce875",
+      "kind": "page"
+    },
+    "ecosystem/subgraphs/meta.json": {
+      "sha256": "31ba4479425726d397bf4355386a83858f572ea12079acdf775fe208304863ea",
+      "kind": "navigation"
+    },
+    "ecosystem/subgraphs/overview.mdx": {
+      "sha256": "11c7251961c2427bc37f3d5f86c33b4e41654c006fa95ac4890b297c65f7df9a",
+      "kind": "page"
+    },
+    "examples/sdk/AddAndRemoveLiquidity.tsx": {
+      "sha256": "05b2364f8576956457570c77ab0561de5e94d1b111c731df15f01f0d80a4da39",
+      "kind": "asset"
+    },
+    "examples/smart-contracts/LiquidityExamples.sol": {
+      "sha256": "f6377b30fd3641df7927d06d8370775ae65dac1abe21b321cae866917d93c7d4",
+      "kind": "asset"
+    },
+    "examples/smart-contracts/SwapExamples.sol": {
+      "sha256": "f0f475533cd013d0961db4f18c5199c60a150c71f8770110c890974da8960cb0",
+      "kind": "asset"
+    },
+    "get-started/concepts/ecosystem-participants.mdx": {
+      "sha256": "a93490cb579518cbada28ddb9a1b26c0419a54cfb2f9fc0ec44065df69621ac2",
+      "kind": "page"
+    },
+    "get-started/concepts/fees.mdx": {
+      "sha256": "335d908be7b6ae3a499fe5afb2771f8d31ee29009f3004ea1167845680ed88f7",
+      "kind": "page"
+    },
+    "get-started/concepts/glossary.mdx": {
+      "sha256": "2baa4f89eaa29329b8627eb6c96fb3e9ecf5a6238f85114f8925dd5d59506e3f",
+      "kind": "page"
+    },
+    "get-started/concepts/hooks.mdx": {
+      "sha256": "388c65b5ebd10f7d3b812c531ee7eff5f487edd53d5ce89be5be7a5628a2c59b",
+      "kind": "page"
+    },
+    "get-started/concepts/how-uniswap-works.mdx": {
+      "sha256": "f81edc722026278ba9a20a3df64facc43ae6b75bfb854b7e6ffbb714da4db114",
+      "kind": "page"
+    },
+    "get-started/concepts/images/anatomy.jpg": {
+      "sha256": "f2cf168b62a25d5e58baa71b2ee0214810ffadf42b9ebb47351d31884a686ae6",
+      "kind": "asset"
+    },
+    "get-started/concepts/images/how-works.jpg": {
+      "sha256": "4625abd98982e6b265c46688c1032cff2acdecbd36c69db602643a7210210543",
+      "kind": "asset"
+    },
+    "get-started/concepts/images/lp.jpg": {
+      "sha256": "357dfe0300e961ff6763e76bca56276bd5e07df9969f048f422d93b47182e43f",
+      "kind": "asset"
+    },
+    "get-started/concepts/images/participants.jpg": {
+      "sha256": "827a1f06261c08bcfc67a583903eed85dabbf97ce316a3e81528b1ab550ba083",
+      "kind": "asset"
+    },
+    "get-started/concepts/images/trade.jpg": {
+      "sha256": "676a12dcfe3c9f8bba983bfaff80549043200bc94af21aa4658f74333b90148c",
+      "kind": "asset"
+    },
+    "get-started/concepts/liquidity-providers/concentrated-liquidity.mdx": {
+      "sha256": "4691f9025472e5890309427fb878fd0b77c14d83bcef1b0b7e161765ee024354",
+      "kind": "page"
+    },
+    "get-started/concepts/liquidity-providers/images/AddLiquidity.gif": {
+      "sha256": "d99fea0e3992f1a6a6904d899de5da1d3b31e0df10a2a25bc265f0c6c5f6566f",
+      "kind": "asset"
+    },
+    "get-started/concepts/liquidity-providers/images/AllowandApprove.gif": {
+      "sha256": "5ed580e10e67b359d05183cb803e033d9efc34ae5a1403eb9836b62d04f4944a",
+      "kind": "asset"
+    },
+    "get-started/concepts/liquidity-providers/images/Approve.gif": {
+      "sha256": "f4a529ed9316a17c5c5788111e200e4b16a35589d1786f8af1f69962123e54cb",
+      "kind": "asset"
+    },
+    "get-started/concepts/liquidity-providers/images/DepositAmounts.gif": {
+      "sha256": "c873b88ad2dabea67c8ed9b5eb5766d20ca17457cb1b3720212cf1993199a739",
+      "kind": "asset"
+    },
+    "get-started/concepts/liquidity-providers/images/Migrate.gif": {
+      "sha256": "b2cd6509e21357bd446d48eef2505b8b32f29505539190979b7cb5f9c5ed0512",
+      "kind": "asset"
+    },
+    "get-started/concepts/liquidity-providers/images/RangeOrder1.png": {
+      "sha256": "53ea5c9fc51d11130e9441ffc22cfc5cc3afa6d6fa5ef143cb8c344054048f34",
+      "kind": "asset"
+    },
+    "get-started/concepts/liquidity-providers/images/RangeOrder2.png": {
+      "sha256": "0c8d0e4581a90bf65f3a1ab45e0fe07e263918f3449dd4f6d8e4c9c0fd7b5b76",
+      "kind": "asset"
+    },
+    "get-started/concepts/liquidity-providers/images/SelectFeeTier.gif": {
+      "sha256": "98ba9c9585261d10d290242c36da64c2c355d1d46ec96ddd5f3c8b78bce14bcc",
+      "kind": "asset"
+    },
+    "get-started/concepts/liquidity-providers/images/SelectFeeTierMigrate.gif": {
+      "sha256": "487a1ecfab821d2f964cb8e7f673a77bceea2023b363cfaa51875327dc140398",
+      "kind": "asset"
+    },
+    "get-started/concepts/liquidity-providers/images/SelectaPair.gif": {
+      "sha256": "2e2f2ea2c1a82339f196d535466c80af32a9eaee0412bbbe5eb2ca05a3e9dda8",
+      "kind": "asset"
+    },
+    "get-started/concepts/liquidity-providers/images/SetPriceRange.gif": {
+      "sha256": "62ea3c8ecfcf89ac6aaaa433cec5f5d98f921d2eea0e9637cb484ec4e6493ca4",
+      "kind": "asset"
+    },
+    "get-started/concepts/liquidity-providers/images/SetRange.gif": {
+      "sha256": "bb23eab53086a47a23340e73176f2a69e89870dff9085df0a35b1af9a59a9335",
+      "kind": "asset"
+    },
+    "get-started/concepts/liquidity-providers/lp-calculations.mdx": {
+      "sha256": "b2dc364d94e1e37c78f00c0865b3160c9444106e29f6cb6d44d86d79eeac2d9a",
+      "kind": "page"
+    },
+    "get-started/concepts/liquidity-providers/meta.json": {
+      "sha256": "777b6970243b8276feaae26b984dc35a3ab082e7ae6acf5e115c127e0e26f698",
+      "kind": "navigation"
+    },
+    "get-started/concepts/liquidity-providers/range-orders.mdx": {
+      "sha256": "60ee5e30287b1cea122e8929036e6e954282d64a1e5c4ecde592321204be3aec",
+      "kind": "page"
+    },
+    "get-started/concepts/meta.json": {
+      "sha256": "de657228d3ea7e4d50553f9177277ac0771f84f0a7dbb24b6809e50709f0ad6d",
+      "kind": "navigation"
+    },
+    "get-started/concepts/traders/meta.json": {
+      "sha256": "de411e3a4ac9841a7612e596088b62ac4fd21caad580d18c8a41737e5d3e6a27",
+      "kind": "navigation"
+    },
+    "get-started/concepts/traders/swaps.mdx": {
+      "sha256": "1fd79e4f5d2708cb70062e4fcdfa7a24207271d530aea97cf5473569f0d51c75",
+      "kind": "page"
+    },
+    "get-started/meta.json": {
+      "sha256": "024446c00089f452bc104555ef76b367f431069f4a4f0aa34ba75c34752d12c7",
+      "kind": "navigation"
+    },
+    "get-started/quickstart.mdx": {
+      "sha256": "b2ab27d5d809f538fde3a6dbfd66b7a99a4930195b8eb23d7be6a1a2daee5b4c",
+      "kind": "page"
+    },
+    "liquidity/images/lp-message-flow.png": {
+      "sha256": "94ad1363165e8364a549e8ffb6bbc6e180d2404221346e6a2102e1f652d89472",
+      "kind": "asset"
+    },
+    "liquidity/images/managing-liquidity-via-api.svg": {
+      "sha256": "e6ac2dcc551dad2da4fa66530c7a6254c64b51cef1c6b370894872ee82d2c196",
+      "kind": "asset"
+    },
+    "liquidity/liquidity-launchpad/concepts/cca.mdx": {
+      "sha256": "737574b8eeab66ffa556ed12fa7cfeca783fddb71d54d844065af09cb3347fe5",
+      "kind": "page"
+    },
+    "liquidity/liquidity-launchpad/concepts/instant-launch.mdx": {
+      "sha256": "732ee6066b1c0d8d4a0eb1da0c88f212e9c92ab885782092a80c6355bba5785f",
+      "kind": "page"
+    },
+    "liquidity/liquidity-launchpad/concepts/liquidity-strategies.mdx": {
+      "sha256": "913743643d187b198b0392dccff6e19a8664c7406d5faf3324958e6d64768512",
+      "kind": "page"
+    },
+    "liquidity/liquidity-launchpad/concepts/meta.json": {
+      "sha256": "1c45718a12eec324376e63f5f706b784ff3f8e54a564052266100e00de9cf096",
+      "kind": "navigation"
+    },
+    "liquidity/liquidity-launchpad/concepts/token-factory.mdx": {
+      "sha256": "d2fb5ea6a906bed7509ccc64b05c9f7b2eb2db8407598f7d672532893a2f194e",
+      "kind": "page"
+    },
+    "liquidity/liquidity-launchpad/deployments.mdx": {
+      "sha256": "7f3682276c2bbca9ce55a6c5d64cdeb1032aeecde8457d3b35562ce9a227ebce",
+      "kind": "page"
+    },
+    "liquidity/liquidity-launchpad/guides/buyback-and-burn.mdx": {
+      "sha256": "472db4ea4bbeac17bf3ef53e2d6ead8b29474dd6ed3d3d43b60a171a0edcc0c4",
+      "kind": "page"
+    },
+    "liquidity/liquidity-launchpad/guides/collect-and-compound-fees.mdx": {
+      "sha256": "ef12f813459e93df7771a5d628f80eca6eb305d7c137f424619c77ab56e0041e",
+      "kind": "page"
+    },
+    "liquidity/liquidity-launchpad/guides/example-configuration.mdx": {
+      "sha256": "6f0e2523d61d3661832fa037f735f10f95f54fcb1e94b5a591a07f8721c049dd",
+      "kind": "page"
+    },
+    "liquidity/liquidity-launchpad/guides/exit-bid.mdx": {
+      "sha256": "672268deee9cdfa81a7ca2fe104d87bd8395bcedc7dc021c780af822cee76c83",
+      "kind": "page"
+    },
+    "liquidity/liquidity-launchpad/guides/local-deployment.mdx": {
+      "sha256": "044d33f6ba4a774f6449c7569c5247dfde6907a76033bc6c18661e8c6e946d7c",
+      "kind": "page"
+    },
+    "liquidity/liquidity-launchpad/guides/meta.json": {
+      "sha256": "222fdfc6810ffd3b4f3280e9c92b36c7f2816b0b2e2fba7a9ea60fd463efb7d6",
+      "kind": "navigation"
+    },
+    "liquidity/liquidity-launchpad/guides/price-discovery.mdx": {
+      "sha256": "cfecab6289da92f04f2b685eabd84a6f69d385f73306d3c1fd19558c2d4a26a9",
+      "kind": "page"
+    },
+    "liquidity/liquidity-launchpad/guides/setup.mdx": {
+      "sha256": "0617fae98b875f76c52f2d4cda523a136646c75df50734b50251a3e1711b993f",
+      "kind": "page"
+    },
+    "liquidity/liquidity-launchpad/guides/submit-bid.mdx": {
+      "sha256": "c57593da1587593ee6f07c11276b5b071299cfe4577674a614086b0f7aa35c7a",
+      "kind": "page"
+    },
+    "liquidity/liquidity-launchpad/images/TokenLauncherOverview.png": {
+      "sha256": "f3eb4f8653ba7718f45dd130258e698c2f5dfcf236f3e8af83ed1b1072d3ac8c",
+      "kind": "asset"
+    },
+    "liquidity/liquidity-launchpad/images/exitBidDiagram.png": {
+      "sha256": "8b4cbf0a5ae25e6d2c580cff3f887a8031b3110953918d126eeaea694e9e7907",
+      "kind": "asset"
+    },
+    "liquidity/liquidity-launchpad/images/liquidity-launchpad.svg": {
+      "sha256": "531cf465da42c5ac0f5b4fd24dd8ad01b2fd0cdb3b9c3b773081c2b3c9dbe382",
+      "kind": "asset"
+    },
+    "liquidity/liquidity-launchpad/meta.json": {
+      "sha256": "4d7ed337d5b235e514f9d7c626af13b694946c392b9923942de4b25bb1677058",
+      "kind": "navigation"
+    },
+    "liquidity/liquidity-launchpad/overview.mdx": {
+      "sha256": "f5851bf4f25e277f25cc2f59e4ca5ff2433dda6ed7e65f6653a1166878f6df8a",
+      "kind": "page"
+    },
+    "liquidity/liquidity-provisioning-api/getting-started.mdx": {
+      "sha256": "ddec2c1c848fd8adc2d58bedc0e472005d1ff38ae7a34f88c68d39b03fc70c71",
+      "kind": "page"
+    },
+    "liquidity/liquidity-provisioning-api/integration-guide.mdx": {
+      "sha256": "b9e9bc66165071ad7a729089af4eb5be92f949e6527a5f3c460604cf44f2a9df",
+      "kind": "page"
+    },
+    "liquidity/liquidity-provisioning-api/meta.json": {
+      "sha256": "c7dbc917b2d2c27e5c9f8a8ce224801b5201c312c476003688fa76bd8d52a14d",
+      "kind": "navigation"
+    },
+    "liquidity/meta.json": {
+      "sha256": "fde28e4430409ddcb854ae8bedacce7ce1abffcba2e87eb7a37a5cb9401b6ded",
+      "kind": "navigation"
+    },
+    "liquidity/overview.mdx": {
+      "sha256": "a196baf8595d1e68b0fca9ec7c21a92135006fc637859e9ad80e4e3809c9208c",
+      "kind": "page"
+    },
+    "liquidity/uniswapx/concepts/architecture.mdx": {
+      "sha256": "8ed6785bef814902a87b1d07f4fb503760911d934d6872dd58ce499b7e1c2116",
+      "kind": "page"
+    },
+    "liquidity/uniswapx/concepts/auction-types.mdx": {
+      "sha256": "7df432b5323d1988e0be51b45fbf07345b38395f5e288d0bf922be9f5e6a5056",
+      "kind": "page"
+    },
+    "liquidity/uniswapx/concepts/images/UniswapX.png": {
+      "sha256": "42e7ddb028c2df84f6fa175b883d70eb0179c5d3ff6075e12d51da966d6afb78",
+      "kind": "asset"
+    },
+    "liquidity/uniswapx/concepts/images/Uniswapx_graph.png": {
+      "sha256": "97d42833919a00b90a85aa1b00177444373e39642a2ca532611897bbaa6babb2",
+      "kind": "asset"
+    },
+    "liquidity/uniswapx/concepts/images/bolt.svg": {
+      "sha256": "2762b89f8a1457295b7555d4e74b2db31796955477aaafd28c78511949114e15",
+      "kind": "asset"
+    },
+    "liquidity/uniswapx/concepts/images/cosigner.png": {
+      "sha256": "8beba6fd2ea12e91c3788e14066f698424f0384f0d6d8c4f230801b8500ae582",
+      "kind": "asset"
+    },
+    "liquidity/uniswapx/concepts/images/mainnet_flowchart.png": {
+      "sha256": "347cac0a22d601320c9b0f2e247665808bb9c3d709d906354cde026fae5fbd39",
+      "kind": "asset"
+    },
+    "liquidity/uniswapx/concepts/images/v1-flow.png": {
+      "sha256": "8b562d6f98aeb87331e414175677b9f5ff359e9abd641a5926e443788b788e86",
+      "kind": "asset"
+    },
+    "liquidity/uniswapx/concepts/images/v2-flow.png": {
+      "sha256": "41b7634aa22e4c7a7ac218783227aa4d95990a0fa4476dc2e397a9d2c753fdb1",
+      "kind": "asset"
+    },
+    "liquidity/uniswapx/concepts/meta.json": {
+      "sha256": "5a84e58ded030d85542074a2200cd1ff3b93ce6b00582bb11274c01d81f04916",
+      "kind": "navigation"
+    },
+    "liquidity/uniswapx/concepts/uniswaprfq.mdx": {
+      "sha256": "5e1b0656b3eacea5e9ecd12cafa2d4dd4c0e2f54d0ef60e299bdd06473e64cbb",
+      "kind": "page"
+    },
+    "liquidity/uniswapx/deployments.mdx": {
+      "sha256": "4395cf49647fb653b3abfeda760bd0a2195185c2d00c5f7883657ad4aebd77cf",
+      "kind": "page"
+    },
+    "liquidity/uniswapx/filling/become-a-quoter.mdx": {
+      "sha256": "de45b8126816920a905827620c9f589acfe47a5e2c5a03fe86ce057989bf837d",
+      "kind": "page"
+    },
+    "liquidity/uniswapx/filling/dutch-v3-chains/filling-on-dutch-v3-chains.mdx": {
+      "sha256": "aacdecdbfe4a6e1a45a965dae943cbaae79e75f741d69d4d0f799547345da478",
+      "kind": "page"
+    },
+    "liquidity/uniswapx/filling/dutch-v3-chains/meta.json": {
+      "sha256": "021942ada4cb651b14c8c4c199abbd767d06bddd3a1b4ad531870b09b5fe4c82",
+      "kind": "navigation"
+    },
+    "liquidity/uniswapx/filling/faq.mdx": {
+      "sha256": "ebab0525c2ed895e537e91776f45e17f88e3769907c2d0aa4c9e9edd17bcb0e9",
+      "kind": "page"
+    },
+    "liquidity/uniswapx/filling/mainnet/filling-on-mainnet.mdx": {
+      "sha256": "4fe575a3d4bd998edabcedeefc62e5362cc2f3d02857a2d0cf7bd9e00e8837f7",
+      "kind": "page"
+    },
+    "liquidity/uniswapx/filling/mainnet/meta.json": {
+      "sha256": "1a29f20659a5cc9e0e67288b17ff179deb472621559517392b57892dd4dd3f6a",
+      "kind": "navigation"
+    },
+    "liquidity/uniswapx/filling/meta.json": {
+      "sha256": "4a15c46984661ea62f9d17a35ad862e1f12dc62a128bb228c032a72812c20d17",
+      "kind": "navigation"
+    },
+    "liquidity/uniswapx/filling/overview.mdx": {
+      "sha256": "d579f533fea21d3c24e3ceb6634091e08ce30b1e084d0952e0bedc0cdaf38de4",
+      "kind": "page"
+    },
+    "liquidity/uniswapx/images/UniswapX.png": {
+      "sha256": "42e7ddb028c2df84f6fa175b883d70eb0179c5d3ff6075e12d51da966d6afb78",
+      "kind": "asset"
+    },
+    "liquidity/uniswapx/images/Uniswapx_graph.png": {
+      "sha256": "97d42833919a00b90a85aa1b00177444373e39642a2ca532611897bbaa6babb2",
+      "kind": "asset"
+    },
+    "liquidity/uniswapx/images/cosigner.png": {
+      "sha256": "8beba6fd2ea12e91c3788e14066f698424f0384f0d6d8c4f230801b8500ae582",
+      "kind": "asset"
+    },
+    "liquidity/uniswapx/images/mainnet_flowchart.png": {
+      "sha256": "347cac0a22d601320c9b0f2e247665808bb9c3d709d906354cde026fae5fbd39",
+      "kind": "asset"
+    },
+    "liquidity/uniswapx/images/v1-flow.png": {
+      "sha256": "8b562d6f98aeb87331e414175677b9f5ff359e9abd641a5926e443788b788e86",
+      "kind": "asset"
+    },
+    "liquidity/uniswapx/images/v2-flow.png": {
+      "sha256": "41b7634aa22e4c7a7ac218783227aa4d95990a0fa4476dc2e397a9d2c753fdb1",
+      "kind": "asset"
+    },
+    "liquidity/uniswapx/meta.json": {
+      "sha256": "3dd8e0705bdb701533b7d24f5e0034916c670b911f6b43ce5334445b47087820",
+      "kind": "navigation"
+    },
+    "liquidity/uniswapx/overview.mdx": {
+      "sha256": "26a6dda40ac65c692be18cd2dedeb2e96d3299798791475757faa2320ce83cd9",
+      "kind": "page"
+    },
+    "meta.json": {
+      "sha256": "e74b551b491aaea9c6d37178acdbe7e29a05b7b4163db1654e17d4a1de02dde8",
+      "kind": "navigation"
+    },
+    "protocols/meta.json": {
+      "sha256": "a82f31033cd0370ac71ff469322e512461af2cf43ebb602246e772f4e16395b9",
+      "kind": "navigation"
+    },
+    "protocols/overview.mdx": {
+      "sha256": "2964444e388955ecf80c7475f7c3da54264cd6ef0a506578a1ca11a705232d77",
+      "kind": "page"
+    },
+    "protocols/permit2/concepts/allowance-transfer.mdx": {
+      "sha256": "b0a122ea9858a7d64f9256d0dafebc6d347908bd334bcdff4978243fef583f2d",
+      "kind": "page"
+    },
+    "protocols/permit2/concepts/meta.json": {
+      "sha256": "7dded5136f4d4967436ca9caa8ca4b31f800355d1e8f687738111b3c5cfc9aff",
+      "kind": "navigation"
+    },
+    "protocols/permit2/concepts/signature-transfer.mdx": {
+      "sha256": "a5bfe2451ce4cde758b9bab2545524aee0c97721de4014675a7936bd84d14bf0",
+      "kind": "page"
+    },
+    "protocols/permit2/meta.json": {
+      "sha256": "3d095cba8a5d68e7a9b099514dde02c0179509b1d967d3393824cf08aa8cdaa7",
+      "kind": "navigation"
+    },
+    "protocols/permit2/overview.mdx": {
+      "sha256": "c55dedbe4ead72c2afc3191964d47ea0a350e22499136db31491ac13fdd96693",
+      "kind": "page"
+    },
+    "protocols/protocol-fee/concepts/fees.mdx": {
+      "sha256": "4f4d341f5cf30f91e7f9cfdb29b0bdbf298e062afcc43df8b9d455cbe9d54fc2",
+      "kind": "page"
+    },
+    "protocols/protocol-fee/concepts/meta.json": {
+      "sha256": "0dc5a906e70d6cf1ee2a7ebe1c7ea05affadca1130d4ee6dde203d35e3085e94",
+      "kind": "navigation"
+    },
+    "protocols/protocol-fee/deployments.mdx": {
+      "sha256": "dbc336375a2ec5b052dbb7dd2ae3fa3272fa01bfcf1089577faa473d4ff1bca3",
+      "kind": "page"
+    },
+    "protocols/protocol-fee/guides/getting-started.mdx": {
+      "sha256": "4c15fab777989845b761e49f5b69cfb5c531319110d8a620dab468cb38c0e2b6",
+      "kind": "page"
+    },
+    "protocols/protocol-fee/guides/meta.json": {
+      "sha256": "47aefeb850f91ce5e7de31e70cd425801cf232423363fafd2aadf78fd8f35185",
+      "kind": "navigation"
+    },
+    "protocols/protocol-fee/guides/read-asset-balances.mdx": {
+      "sha256": "cbe01b8105f197046f7ec7327010f934cb18734a1bfac6bbf027d83a5b252b7d",
+      "kind": "page"
+    },
+    "protocols/protocol-fee/guides/x-layer-decaying-threshold.mdx": {
+      "sha256": "8d334c851ca622d08903dbffda3523ecc5d836c868e8e6e96d1d478fc9056607",
+      "kind": "page"
+    },
+    "protocols/protocol-fee/meta.json": {
+      "sha256": "c6c6b2afaf8d2825ff0a4a5e982a18fc7feda61fdc83f1d9520dc47ea278a47b",
+      "kind": "navigation"
+    },
+    "protocols/protocol-fee/overview.mdx": {
+      "sha256": "e229e4aa6411ecdade901c9bf36779297cf6e4a0fbd20839f0c07e77902360b8",
+      "kind": "page"
+    },
+    "protocols/smart-wallet/concepts/alternative-signers.mdx": {
+      "sha256": "919199f05ebc3dd33b98dca4647d36a2c9083ff6ce0975e8e6b74eea9f61943e",
+      "kind": "page"
+    },
+    "protocols/smart-wallet/concepts/batched-transactions.mdx": {
+      "sha256": "285fbff9876567baa900199f29dcc7e859f2e41b3ae4a19fe8a963527d4c3326",
+      "kind": "page"
+    },
+    "protocols/smart-wallet/concepts/delegation.mdx": {
+      "sha256": "835c1f5ebf8d84bf75fe105c6dcb0ae57c99bcc98505a113b3db0e4756cee2c4",
+      "kind": "page"
+    },
+    "protocols/smart-wallet/concepts/erc-7739.mdx": {
+      "sha256": "866d659d34d8c5833ebcaefbf33a92e61bce143a46e3aa21516fc0348442f11a",
+      "kind": "page"
+    },
+    "protocols/smart-wallet/concepts/erc-7914.mdx": {
+      "sha256": "cac1f5e9d5e68ab96dee34ee683669cfbbf9b1709982114ff7e19831c0a7ba0d",
+      "kind": "page"
+    },
+    "protocols/smart-wallet/concepts/gas-abstraction.mdx": {
+      "sha256": "292f6dca4e4f3a80c513a561da2f31f662d04c1ed46f48ae83b0bebe18e0f2e0",
+      "kind": "page"
+    },
+    "protocols/smart-wallet/concepts/hooks.mdx": {
+      "sha256": "e88272d7d352fb1504af7989777ec5b28de960303d2d467b00797c156af70c56",
+      "kind": "page"
+    },
+    "protocols/smart-wallet/concepts/meta.json": {
+      "sha256": "3b5536594a948032259462429aa13b1a5b79d74ef781f22446899ed76cbfcbf2",
+      "kind": "navigation"
+    },
+    "protocols/smart-wallet/deployments.mdx": {
+      "sha256": "a7da0d3c3d0e7a7684220352c5f2537f47fa6700a4023e597a1d7c6dbaba6d87",
+      "kind": "page"
+    },
+    "protocols/smart-wallet/guides/best-practices.mdx": {
+      "sha256": "28fa246fd42a6a332845c7245cef28f42aecb3d6db31b6ad5dbace30787f977d",
+      "kind": "page"
+    },
+    "protocols/smart-wallet/guides/meta.json": {
+      "sha256": "8391275e0456f9eb33604ed8554441b0be8bb67ff4077dd6048317f728a00455",
+      "kind": "navigation"
+    },
+    "protocols/smart-wallet/meta.json": {
+      "sha256": "6676e575a40d837106ab97dcba2e8e04e7f8e5d651e0d46e66ad3a8dea45eb14",
+      "kind": "navigation"
+    },
+    "protocols/smart-wallet/overview.mdx": {
+      "sha256": "3fc2d16e19791304054ab0920501723ca6d848508dd77d710c044f3a83b1faa8",
+      "kind": "page"
+    },
+    "protocols/the-compact/concepts/allocators.mdx": {
+      "sha256": "dd4a2df6cf32b9409741125551660a274c786a0e028c87fa7a6aff79df85ba18",
+      "kind": "page"
+    },
+    "protocols/the-compact/concepts/arbiters.mdx": {
+      "sha256": "dd52cc9f5d9ed75d8728e17e259cba8ef9713a4aee5ecde7cc448eef5ee9bb39",
+      "kind": "page"
+    },
+    "protocols/the-compact/concepts/compacts.mdx": {
+      "sha256": "de52ee0c7ad5e5b8d1470b4aa21105762f793513d871433ad5512e00a2da837b",
+      "kind": "page"
+    },
+    "protocols/the-compact/concepts/core-interfaces.mdx": {
+      "sha256": "b2aafbdc4b624588b3eabe4fc182ef282508cde9cf969db31962903a1c08e54c",
+      "kind": "page"
+    },
+    "protocols/the-compact/concepts/meta.json": {
+      "sha256": "0f9cc7980d4d109c6c550131a1e8207f14d773b7e57677068e1c9efeda491ffd",
+      "kind": "navigation"
+    },
+    "protocols/the-compact/concepts/periphery-contracts.mdx": {
+      "sha256": "38d8b901df9d33e3ce8c6b1c6f1ed8d264d73ddd34db9f93219f7b765c4779ed",
+      "kind": "page"
+    },
+    "protocols/the-compact/concepts/resource-locks.mdx": {
+      "sha256": "f25d18aa275fae2d2a7760656284df29c6855d824741599dcfbffbd4f025000a",
+      "kind": "page"
+    },
+    "protocols/the-compact/meta.json": {
+      "sha256": "f127ba7f09f49f6800f2df87346b70547d117bbb22e369d1eaf2de38ab963634",
+      "kind": "navigation"
+    },
+    "protocols/the-compact/overview.mdx": {
+      "sha256": "c70ce3632b6f13faefaa834264e1d38466dbf80303d237c2311eabcc2f658d50",
+      "kind": "page"
+    },
+    "protocols/the-compact/resources.mdx": {
+      "sha256": "42a2d1663e3745880e2dad6996f0109af54cf76bb3279027d1e7111112a98b4f",
+      "kind": "page"
+    },
+    "protocols/tjar/concepts/fee-controller.mdx": {
+      "sha256": "00947d19c78009a5b5d28cee7983e241ff0b5f617516220d9218217c385fa8b0",
+      "kind": "page"
+    },
+    "protocols/tjar/concepts/meta.json": {
+      "sha256": "dcdf91166fdfa9bf46a13b9244bcc8f194c6b7c6634b28234ff39ab60418273b",
+      "kind": "navigation"
+    },
+    "protocols/tjar/concepts/releasers.mdx": {
+      "sha256": "4ecbb4655cf2780df71cacd594867774cd71d23221765cfb6005cbed377e7264",
+      "kind": "page"
+    },
+    "protocols/tjar/concepts/token-jar.mdx": {
+      "sha256": "544e8517081dacef5af884da8fe8a5d7003a4037f1a6f472cf18676f3dda1125",
+      "kind": "page"
+    },
+    "protocols/tjar/deployments.mdx": {
+      "sha256": "36d5f172e888a9dfc17083fa5366db8a2126422468a0998a119c1f68ded6a6cf",
+      "kind": "page"
+    },
+    "protocols/tjar/guides/deploy-a-token-jar.mdx": {
+      "sha256": "f43b5ccd8cfe699dca9a3e5a6246b7f9031d972fc44fdb0f9b78f7dcb8f54378",
+      "kind": "page"
+    },
+    "protocols/tjar/guides/meta.json": {
+      "sha256": "445796a03dfeb6fa8e885bdfa9a50e9879e854c6ce746d725439fb14dd97af19",
+      "kind": "navigation"
+    },
+    "protocols/tjar/guides/search-token-jars.mdx": {
+      "sha256": "5282b8815587cce02e81d876d7878d344ab8e9a233b6d28990d8837c45cfeee8",
+      "kind": "page"
+    },
+    "protocols/tjar/meta.json": {
+      "sha256": "cdff890bd4719aaf46f64bcbec19513da4d060be3892b5ebf0fa1efa21fc6b0a",
+      "kind": "navigation"
+    },
+    "protocols/tjar/overview.mdx": {
+      "sha256": "aa6bb90bb9733f561f1d9c4afb09cb3086b655917ff20152a6ee39b2d06607ac",
+      "kind": "page"
+    },
+    "protocols/tjar/resources.mdx": {
+      "sha256": "c888d5b1bdafa7dd063f5e68e9640c783f29e05c171b3eada5f1c3fb2f6dee47",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/exact-input-and-exact-output.mdx": {
+      "sha256": "2b0b5b31a34aaed00bc0ba0a7faa07f87c35d4c8e91271c77de59c3dd1338790",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/exchange-rate-and-rounding.mdx": {
+      "sha256": "5adbdc948eb4d38dc671de2cd2672ff2d3b41ad7d840bc523010329e76bfb545",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/extending-the-hook.mdx": {
+      "sha256": "cc5d26d4d57012044da2b09d37aad48bae8c04299dc40bac28d518982649ea02",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/meta.json": {
+      "sha256": "aad9810466e3615bc2af4175b0134404bb642fa5ea31d99e987ec46bb6771f48",
+      "kind": "navigation"
+    },
+    "protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/pool-initialization.mdx": {
+      "sha256": "8dcf079aa42de467363aae4d20dff51416628bfbc093ff47c618167bc5840c5e",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/routing-twin.mdx": {
+      "sha256": "878d097e1a5d6846666f10dd463d67bac59f97904b0929a9855127608a692442",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/swap-mechanics.mdx": {
+      "sha256": "ee88bcae8efb451630ebea56e2f1826447becf4b576ad752e6795e22ffd38b25",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/wrapper-pools.mdx": {
+      "sha256": "82b926a7ffd9f8bac498a83c049483bc4e6fadd1c7ac331fcb1b88afdf8aaf61",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/erc4626-wrapper/guides/integration.mdx": {
+      "sha256": "8504c32cc1cf3fc56f762eefe2cbefebcd31f9eefc6021b34aaca62f08f3e34c",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/erc4626-wrapper/guides/meta.json": {
+      "sha256": "4d06d930ca01d1aa82fcc67e2a02e42dbbfff005475e4e7623a272361a557495",
+      "kind": "navigation"
+    },
+    "protocols/uniswap-labs-hooks/erc4626-wrapper/meta.json": {
+      "sha256": "089158ddacb0dc97a699897d02866765608dd56b56fa70a05487b1c279d1546a",
+      "kind": "navigation"
+    },
+    "protocols/uniswap-labs-hooks/erc4626-wrapper/overview.mdx": {
+      "sha256": "384ed1271fdcf30ec5d31dcefdad09ea895c0a72ed35b150f56b619f620ede26",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/erc4626-wrapper/security.mdx": {
+      "sha256": "b0084c956f408c28c8671f073c4816099d7ff26505ce88f2f85d1c25f1b97e61",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/index.mdx": {
+      "sha256": "3b79c2a4432ab23d121a8d546101e3e0757bf7c71ae8fbe24966add73663715e",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/meta.json": {
+      "sha256": "f564ed99b8085dac9b6f8549eb97615866e85339ce7f8cf47871e92a87332820",
+      "kind": "navigation"
+    },
+    "protocols/uniswap-labs-hooks/permissioned-pools/architecture.mdx": {
+      "sha256": "7ad1a62f0a1b9e22373b37aceef75722811e5fb27d3fea3edfa276668dada837",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/permissioned-pools/deploy-a-permissioned-pool.mdx": {
+      "sha256": "8787f67e75037672e33e1ed67743a8a008c157fdf4937c0656522a533fc94338",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/permissioned-pools/images/permissioned-pools-architecture.png": {
+      "sha256": "74eed034c2d5c30f6c13f5163666a01089d130d4ebf068a2bc8c5e76e8172aad",
+      "kind": "asset"
+    },
+    "protocols/uniswap-labs-hooks/permissioned-pools/images/permissioned-pools-liquidity.png": {
+      "sha256": "8ce7b562ac0b80d03b74c422e0f07fac3d94d4689235e614b6ea10659c317181",
+      "kind": "asset"
+    },
+    "protocols/uniswap-labs-hooks/permissioned-pools/images/permissioned-pools-onboarding.png": {
+      "sha256": "9a6a7a6ea2e839eaafe15816d8b5ce8eac57782e7131d19c46c1e8063f7bff12",
+      "kind": "asset"
+    },
+    "protocols/uniswap-labs-hooks/permissioned-pools/images/permissioned-pools-swap-flow.png": {
+      "sha256": "8fbd3c187e3177f7abcabac7470aa70212735c77eb376b5acb91ad727eb3a3b9",
+      "kind": "asset"
+    },
+    "protocols/uniswap-labs-hooks/permissioned-pools/images/permissioned-pools-virtual-token.png": {
+      "sha256": "6936eb104bfadf8ec87e67d44b80c2ccb322fad9841bcbdb334da0d8177ba837",
+      "kind": "asset"
+    },
+    "protocols/uniswap-labs-hooks/permissioned-pools/meta.json": {
+      "sha256": "417e1d882bf47457aa6188e03eb39e90a749f0e610a3b7c3632da015b5ae4510",
+      "kind": "navigation"
+    },
+    "protocols/uniswap-labs-hooks/permissioned-pools/overview.mdx": {
+      "sha256": "d307bd264dc3e4ee380d6d02fc522a109fea1b5a9ad56de343e3b9c00f8556b6",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/permissioned-pools/provide-liquidity.mdx": {
+      "sha256": "f84fdb192e94785d079bc931d2cdc01dac86fedf41d830e2d6d2def08bb54edd",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/stable-pair/concepts/block-price-caching.mdx": {
+      "sha256": "38bfb23338a1e0e917bf0a869e717e335cedf00ae6563cf310930da55a49ecda",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/stable-pair/concepts/dynamic-fees.mdx": {
+      "sha256": "c3736dff47852f6a5b10fb616a433d3cec9fdea13c95bfcfdb527f6abc912ecc",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/stable-pair/concepts/fee-decay.mdx": {
+      "sha256": "7bd77f9e17ed5e3afba3904771aec183af689a65346a75e9ad9b86c440b50849",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/stable-pair/concepts/meta.json": {
+      "sha256": "81b45e9c931f64e6eecfbca89e0dd5f60958d03e7de5aff3f33dba9a02118aed",
+      "kind": "navigation"
+    },
+    "protocols/uniswap-labs-hooks/stable-pair/concepts/pool-creation.mdx": {
+      "sha256": "7902e745b9c5da7be14cbce79b219fbb7e2a47f8395b3c0fe0d3222285cfa76e",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/stable-pair/deployments.mdx": {
+      "sha256": "48ea6caac72350437c3f62b6dd119b03eafb7a35f44340db5a5fbeb03c00fc4a",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/stable-pair/guides/meta.json": {
+      "sha256": "ceb02cb28833ec62f28e2340645a20f726def63996368e8dbdad26f6c7f889f9",
+      "kind": "navigation"
+    },
+    "protocols/uniswap-labs-hooks/stable-pair/guides/provide-liquidity.mdx": {
+      "sha256": "dafc0acd53c7ed4fc2e2452b499b75bfc5fa3f0a7a0dbe7a44428108f8aec954",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/stable-pair/guides/swap.mdx": {
+      "sha256": "916f886a10a717368062e5aba89cb34d1d5dcb84fb74213795ed898521404338",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/stable-pair/meta.json": {
+      "sha256": "db741644a8f6a9d43e971d5124beb928b5b75efae2f6029907955ba4c82fd04c",
+      "kind": "navigation"
+    },
+    "protocols/uniswap-labs-hooks/stable-pair/overview.mdx": {
+      "sha256": "11afad30b3ed1c43d52190277309ce19beb3b73fdb33b64bb5192ff125c40f86",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/stable-pair/security.mdx": {
+      "sha256": "b4eeb3ea8fa9d78702996d1b2d2e7bcfbec8d146804a34e2bb1c7bfc3af5e30d",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/volatile-pair/concepts/dynamic-fees.mdx": {
+      "sha256": "b830da21626c982d162b308553bdd90d5deec9075157c9cf0762ef78b2a9ea59",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/volatile-pair/concepts/meta.json": {
+      "sha256": "94c00d7a105a74e5f4369dce932e9d4cf7b062440b92b71bc6a83bdcb250aba0",
+      "kind": "navigation"
+    },
+    "protocols/uniswap-labs-hooks/volatile-pair/concepts/mid-block-fees.mdx": {
+      "sha256": "a4c9faa156bb83ce75e1f06fb25deda63eac423619ea1c6cc3e2306ca6bab0e6",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/volatile-pair/concepts/permanent-fee.mdx": {
+      "sha256": "8597a977bf4884e8efa0d7712d5b094f302e883f5ccd0c97352d7c621e2ff277",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/volatile-pair/concepts/pool-creation.mdx": {
+      "sha256": "7f4e6006ca6d15d165e446a33b638a5ba7d57aaba5546d0dfeca8936c8453415",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/volatile-pair/concepts/temporary-fee.mdx": {
+      "sha256": "a2f70470fcc24d23e2a3f5a744f115a3ff088cd2b25e76b6977b4c6027657cc6",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/volatile-pair/deployments.mdx": {
+      "sha256": "658d691bb11a2dc26f059f8d769e4bb4b6d3f330f0ebf366bb001426bab1a9e1",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/volatile-pair/guides/meta.json": {
+      "sha256": "ceb02cb28833ec62f28e2340645a20f726def63996368e8dbdad26f6c7f889f9",
+      "kind": "navigation"
+    },
+    "protocols/uniswap-labs-hooks/volatile-pair/guides/provide-liquidity.mdx": {
+      "sha256": "c8f812bf2d11dc9e7a71eeac22ce0bd27381c749182614847c6bd8c0848006ec",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/volatile-pair/guides/swap.mdx": {
+      "sha256": "cb3c1f9fa90f8e4be7e7505141da885203d2787cd593371e4037f6b0149b450b",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/volatile-pair/meta.json": {
+      "sha256": "34198183948b53e5b7489c83d709d61a1ea3cb59f20a8cf7c4ed40cf1a03dbf5",
+      "kind": "navigation"
+    },
+    "protocols/uniswap-labs-hooks/volatile-pair/overview.mdx": {
+      "sha256": "297062ed8ec96fb70fdd6fcfeaa62168c36737115bebc8c965edf31dd8db7196",
+      "kind": "page"
+    },
+    "protocols/uniswap-labs-hooks/volatile-pair/security.mdx": {
+      "sha256": "69fd85d5ad12f9702aca771193487a6d4b5f3ae675511acde327800953579bb6",
+      "kind": "page"
+    },
+    "protocols/universal-router/concepts/commands.mdx": {
+      "sha256": "833f1194234585a12e3f2e6db3d2589d8ac1ae329c8feb704b98693ee5c2a699",
+      "kind": "page"
+    },
+    "protocols/universal-router/concepts/meta.json": {
+      "sha256": "8b9a50a681c96d4f8240b0eecfdd57f41000020c561a1a639e2b4011800fd002",
+      "kind": "navigation"
+    },
+    "protocols/universal-router/meta.json": {
+      "sha256": "0416329ed5e83729b863fffbb298cc97bf0a83c951e4e6898789c9f42410bb53",
+      "kind": "navigation"
+    },
+    "protocols/universal-router/overview.mdx": {
+      "sha256": "36080dbaa148b99f01eefce92a805db3e3d752c82b57c4256973ba0927d1b158",
+      "kind": "page"
+    },
+    "protocols/v2/audits.mdx": {
+      "sha256": "d1697b627f400d1a2ca0cb1a14a71bee11d705a733eeef684a20c5e04218360b",
+      "kind": "page"
+    },
+    "protocols/v2/concepts/architecture.mdx": {
+      "sha256": "6bdc498244b254778bc47b52a435b4512847e71c46e5f0cebe7b3815c4706519",
+      "kind": "page"
+    },
+    "protocols/v2/concepts/flash-swap.mdx": {
+      "sha256": "4c49d096e66511f50f812de7670bece607a90de92b123c60357e25453549593d",
+      "kind": "page"
+    },
+    "protocols/v2/concepts/images/anatomy.jpg": {
+      "sha256": "f2cf168b62a25d5e58baa71b2ee0214810ffadf42b9ebb47351d31884a686ae6",
+      "kind": "asset"
+    },
+    "protocols/v2/concepts/images/how-works.jpg": {
+      "sha256": "4625abd98982e6b265c46688c1032cff2acdecbd36c69db602643a7210210543",
+      "kind": "asset"
+    },
+    "protocols/v2/concepts/images/lp.jpg": {
+      "sha256": "357dfe0300e961ff6763e76bca56276bd5e07df9969f048f422d93b47182e43f",
+      "kind": "asset"
+    },
+    "protocols/v2/concepts/images/participants.jpg": {
+      "sha256": "827a1f06261c08bcfc67a583903eed85dabbf97ce316a3e81528b1ab550ba083",
+      "kind": "asset"
+    },
+    "protocols/v2/concepts/images/trade.jpg": {
+      "sha256": "676a12dcfe3c9f8bba983bfaff80549043200bc94af21aa4658f74333b90148c",
+      "kind": "asset"
+    },
+    "protocols/v2/concepts/images/v2_onchain_price_data.png": {
+      "sha256": "d2c3cb944451db600fe17f637b1bd1800b0b45930d8cec8ea8c01f6ed2e7ff9e",
+      "kind": "asset"
+    },
+    "protocols/v2/concepts/images/v2_twap.png": {
+      "sha256": "ac4325e7abda476c9d8a07d209bebb0d04c1d8fd7d757b9ccd351f089982d1f6",
+      "kind": "asset"
+    },
+    "protocols/v2/concepts/meta-transactions.mdx": {
+      "sha256": "e3dcbf1b3999004a0c0b6d885fb46a36ece8fdd14ef63311443c09dd75ea8825",
+      "kind": "page"
+    },
+    "protocols/v2/concepts/meta.json": {
+      "sha256": "26ef01e595254ff321f6bd19c9510c433397f05a20d73be4798c30a1446e80e5",
+      "kind": "navigation"
+    },
+    "protocols/v2/concepts/oracles.mdx": {
+      "sha256": "b3be996fb4d97a69f6a48285a381854380a0528a6d4caa9a02b3aa64e9e6a49e",
+      "kind": "page"
+    },
+    "protocols/v2/concepts/pools.mdx": {
+      "sha256": "340484efb56e3e8b83adfdbc6298309a283c2b35fc5e1a045346b394f73e86cd",
+      "kind": "page"
+    },
+    "protocols/v2/concepts/pricing.mdx": {
+      "sha256": "5272abf893ebf9fa90ca9286fe4e6dff4961024e8034e2b2d379c193065aacfd",
+      "kind": "page"
+    },
+    "protocols/v2/concepts/swapping.mdx": {
+      "sha256": "7d0a071667007affc61374deb0804b5178c4407eecb69a24b3e21c2392185ec9",
+      "kind": "page"
+    },
+    "protocols/v2/concepts/understanding-returns.mdx": {
+      "sha256": "3fcd658672f087aa6fb1120cc97e3a7a847baf04b4f9ca0b18e5f77ff8f78a61",
+      "kind": "page"
+    },
+    "protocols/v2/deployments.mdx": {
+      "sha256": "dddf9d850073587494f805150a61850fdaa8866bd17a82c958aec8caa0c9ba7b",
+      "kind": "page"
+    },
+    "protocols/v2/guides/building-an-oracle.mdx": {
+      "sha256": "4f53b6b3844be3fad7be6d65a496556cbf36be11cb57fcd2e083ef1bf071460d",
+      "kind": "page"
+    },
+    "protocols/v2/guides/flash-swaps.mdx": {
+      "sha256": "fdf5aab4876f4a839d3c59b9a7d9478d6b4781999176045ab58fafb32527d470",
+      "kind": "page"
+    },
+    "protocols/v2/guides/getting-pair-addresses.mdx": {
+      "sha256": "f5d4aba2ea454ad52bdba728e935c90af7c920719d8fb53f1e9bc0fade32d90c",
+      "kind": "page"
+    },
+    "protocols/v2/guides/getting-started.mdx": {
+      "sha256": "46757da6e6972b45e48700c597ab0213ace0b638b8a8c99ff82e1226e9d0b936",
+      "kind": "page"
+    },
+    "protocols/v2/guides/meta.json": {
+      "sha256": "e6a1b6d4842c2a37813d27a353ec1d3467160d6349bf06e5430800d71b8642b0",
+      "kind": "navigation"
+    },
+    "protocols/v2/guides/providing-liquidity.mdx": {
+      "sha256": "7fb0a39d279c8f64c0e6c49051e71b4ff94335d10d6ecd2a78e3fc8b4ee4ff1d",
+      "kind": "page"
+    },
+    "protocols/v2/guides/swapping.mdx": {
+      "sha256": "4db16fe1aad89ea649a404cf1f36be3d6115e3703a24d6d6658fdb496f8a8991",
+      "kind": "page"
+    },
+    "protocols/v2/guides/troubleshooting.mdx": {
+      "sha256": "142b05446af922037ccf0d0e57adc4223a2e344c60e7721b9885c7e0a2da8470",
+      "kind": "page"
+    },
+    "protocols/v2/meta.json": {
+      "sha256": "06c5d6b290114d8e8461e18881527afbca2d6f9765c8b616af45e2e76eb07833",
+      "kind": "navigation"
+    },
+    "protocols/v2/overview.mdx": {
+      "sha256": "84803ee5d36664d8f9755bb95e9784d48b75493cb24bab4958d6cff59ed30ba9",
+      "kind": "page"
+    },
+    "protocols/v3/audits.mdx": {
+      "sha256": "62bc1a4348aca2347b1d3647cc5974ef412d94a78124383f655905ba014708d3",
+      "kind": "page"
+    },
+    "protocols/v3/concepts/architecture.mdx": {
+      "sha256": "d3a42494bde17d1c6beb124e491e70dd28d9734c3cc54e4732627d7c85d087ac",
+      "kind": "page"
+    },
+    "protocols/v3/concepts/liquidity-mining.mdx": {
+      "sha256": "33d9ccce980d41b3fd210accf4b71aac570cc23f9e45e206533ff1354278783c",
+      "kind": "page"
+    },
+    "protocols/v3/concepts/meta.json": {
+      "sha256": "efe00afb4a3463fbb5bc3fd69f7c103286b48de0172518b5ec9fcdb73070e7bf",
+      "kind": "navigation"
+    },
+    "protocols/v3/concepts/price-oracles.mdx": {
+      "sha256": "6d5b153babe3d63a4780bf8dbdfdb4ef1b815414a6db1f89aa040de11fca8b29",
+      "kind": "page"
+    },
+    "protocols/v3/concepts/unsupported-tokens.mdx": {
+      "sha256": "b031a0a7a5d97793785e87f2181931106d785138648d5444694b84c6ddd01ef1",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/index.mdx": {
+      "sha256": "0ceb66a6189e72480f4360905cbece5ad7b42e9f26a539a9e3d1f67c4daaaed8",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/meta.json": {
+      "sha256": "9d820acdb1aa928c2e048fbe56582a325655907ac0491eb473f2c11e9c149f5f",
+      "kind": "navigation"
+    },
+    "protocols/v3/deployments/v3-arbitrum-deployments.mdx": {
+      "sha256": "f83e4bf66ff183f1e3d1734ea7ca8600c7e7bdb11ca683d7554663825c8a2ccf",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-avalanche-deployments.mdx": {
+      "sha256": "eaa35409513a455d8747719c9c29ad6a87d3f0e76a30f75e66fdd2987a93638c",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-base-deployments.mdx": {
+      "sha256": "52786f5f7957b2a08d0894425ccb0ada2f1482f56eed31ebe8e1cae53bf8d158",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-bnb-deployments.mdx": {
+      "sha256": "816bd2f4706e040f2984db91d6bbb7bc5e0b9d9c04ed66a585c5de932f21305f",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-celo-deployments.mdx": {
+      "sha256": "92133ca95f12a6bad9a2448773ed19fac3ce7a3d847aabb3751115b3509d4c4e",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-elysium-deployments.mdx": {
+      "sha256": "6dad3000a42108fee460dc4a1b701a46e17021b2c23c2a5d733ae75843cd1687",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-ethereum-deployments.mdx": {
+      "sha256": "2d5b0ce74451ff161906f2316285d025ab404493c90ecc0ccc86657e14a703af",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-hyperevm-deployments.mdx": {
+      "sha256": "2ba6db8c7a07fa20bdf9f3e130d5a127ad9d55198c47af347eedafe280927b83",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-megaeth-deployments.mdx": {
+      "sha256": "3153f7d990470990880b2e45feef71cd7daf786ae382dd8d46d27b1523adfbd5",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-monad-deployments.mdx": {
+      "sha256": "f26dde5a08863416e621a9c2d35a80085c4ccf1f3766f75d203b240fff0c56d2",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-optimism-deployments.mdx": {
+      "sha256": "9f89dd973007cc838e3930703e954c4d0bbf5c7ef06a1bbfd5691e7cebd0b841",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-polygon-deployments.mdx": {
+      "sha256": "77de36ebb1b839a4d3bd0fbf170f6c6412d5a6cacb7ec799d21843f8d4293458",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-robinhood-chain-deployments.mdx": {
+      "sha256": "e937ae2d62ee4b62c3742aaed036dd48aadbb1370cee7f8a6657944442398aef",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-tempo-deployments.mdx": {
+      "sha256": "50e1638ae262bcf77fee3232a976396fd38e987cd1a258a848bdd02c166d5e14",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-unichain-deployments.mdx": {
+      "sha256": "63b6e39b776c69694d183b4a4eadd6cb6ced117532457080f088e942389f6db2",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-world-chain-deployments.mdx": {
+      "sha256": "2ac750ee9099db27729cb20b19fd388cc74161a70561e32d4b677a4c531deec1",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-xlayer-deployments.mdx": {
+      "sha256": "02ee5be030340b57835081fe8ec4c21f8f179d775119fc9a76b7876d5bc8d9e7",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-zksync-deployments.mdx": {
+      "sha256": "bf31281e2c4a8653ccf7928ecad875334a60abdf6483da58e3f285932e8291d0",
+      "kind": "page"
+    },
+    "protocols/v3/deployments/v3-zora-deployments.mdx": {
+      "sha256": "aabffb2dde92618e8b9a7b03ea113203cc01b027cb9e2a650f1ed22eed131cb1",
+      "kind": "page"
+    },
+    "protocols/v3/guides/flash-swaps/calling-flash.mdx": {
+      "sha256": "32eff2a97152ebfa173ef64992aa6a917f5ec6cb7dc0f62677fb9e78a2f7a027",
+      "kind": "page"
+    },
+    "protocols/v3/guides/flash-swaps/final-contract.mdx": {
+      "sha256": "8bd124ff8f6921433071a2856a52edceea118b3ba1f835353ce1a3dc9be69317",
+      "kind": "page"
+    },
+    "protocols/v3/guides/flash-swaps/flash-callback.mdx": {
+      "sha256": "e31fc412ab8b7645140cb96929d02d18f2e815e3d711343e90ce75d2ac6115e9",
+      "kind": "page"
+    },
+    "protocols/v3/guides/flash-swaps/getting-started.mdx": {
+      "sha256": "cacab292f13a4e89b3a8562bd4a63c7379cb9844a3dad2c12a60578af7113352",
+      "kind": "page"
+    },
+    "protocols/v3/guides/flash-swaps/meta.json": {
+      "sha256": "eebb79839f27f68831c6666b4a23655813b606ee189c09e8af5d6134bee2edc9",
+      "kind": "navigation"
+    },
+    "protocols/v3/guides/getting-started.mdx": {
+      "sha256": "9a0e42ada00d113b05fbaf434c8a2b9b1410daeea9bfb4e9c19ddf7d7f092f00",
+      "kind": "page"
+    },
+    "protocols/v3/guides/managing-liquidity/collect-fees.mdx": {
+      "sha256": "e049415bc978ca4bfc9d72e0012ee682e7b6b11d5b5cd09ea641719ea64f1f2d",
+      "kind": "page"
+    },
+    "protocols/v3/guides/managing-liquidity/decrease-liquidity.mdx": {
+      "sha256": "3964cf29c490d56a1caf02950dc423a7aeb5e3d141ee616a24be3cadb0363f54",
+      "kind": "page"
+    },
+    "protocols/v3/guides/managing-liquidity/getting-started.mdx": {
+      "sha256": "ec836c298fa339f060c446030af13bc32a169e017b49340e930e9c655abec5a5",
+      "kind": "page"
+    },
+    "protocols/v3/guides/managing-liquidity/increase-liquidity.mdx": {
+      "sha256": "4b86b80b8826693c3c254c8a7944824ef5b88de6f0b75b0aa791034f72f634f7",
+      "kind": "page"
+    },
+    "protocols/v3/guides/managing-liquidity/meta.json": {
+      "sha256": "97e251b871a0c9ce6777378d6a5967352c8458f71860e607418b5a474b7937d1",
+      "kind": "navigation"
+    },
+    "protocols/v3/guides/managing-liquidity/mint-a-position.mdx": {
+      "sha256": "a30b91dd207bb52d96990dc041ccad5b5c2ec47412cd750d5c685186c2bc4e80",
+      "kind": "page"
+    },
+    "protocols/v3/guides/managing-liquidity/the-full-contract.mdx": {
+      "sha256": "0415fe06d31f6bf87b838531a063e37fd6095e8c9ada5012cda1dd5d31a8d313",
+      "kind": "page"
+    },
+    "protocols/v3/guides/meta.json": {
+      "sha256": "e7ce7d04e58dacde3fc2a5e20cb092272977e752af0dfaaf32960b09c046866a",
+      "kind": "navigation"
+    },
+    "protocols/v3/guides/swapping/getting-started.mdx": {
+      "sha256": "b1c94fb0cb6ca32eb875f87005db0aaa2c835c14f5f868210d71f20d52c9f41f",
+      "kind": "page"
+    },
+    "protocols/v3/guides/swapping/meta.json": {
+      "sha256": "91c555f74fd5f0a90337bd224189a2db446e2d25cc5f46e78211194ceda7d5df",
+      "kind": "navigation"
+    },
+    "protocols/v3/guides/swapping/multi-hop-swapping.mdx": {
+      "sha256": "3448b985f3099deb01b11ec2a2f90ca38ac731212bda8ae7265a6ac7c45cb3cf",
+      "kind": "page"
+    },
+    "protocols/v3/guides/swapping/single-hop-swapping.mdx": {
+      "sha256": "ba09215b1956f26c9bcc32729b72a5267e047e5d267e307ea6d67228cdb5f565",
+      "kind": "page"
+    },
+    "protocols/v3/guides/troubleshooting.mdx": {
+      "sha256": "2418bc59cbac511e29c0a607e16c414ed9c2f3b8ddee3a18cd7499bb1fb84ec9",
+      "kind": "page"
+    },
+    "protocols/v3/meta.json": {
+      "sha256": "719bc2675efb4b9b1862557eb4e1a2694535b0155e535ec0ecf48cd2577e0014",
+      "kind": "navigation"
+    },
+    "protocols/v3/overview.mdx": {
+      "sha256": "352a30cbec6bb024f0ad3af2d50e8e135da6fa52f2909c14a8c9ed93ac49b69f",
+      "kind": "page"
+    },
+    "protocols/v4/concepts/architecture.mdx": {
+      "sha256": "55c8a52d667f342e52063e8b338a2a06121fa63305e7746611ecb62148c6216c",
+      "kind": "page"
+    },
+    "protocols/v4/concepts/dynamic-fees.mdx": {
+      "sha256": "51b3b74b3828abbee67f933219463933c5a533bfedfb930ef6cc1bcba8c357a1",
+      "kind": "page"
+    },
+    "protocols/v4/concepts/erc-6909.mdx": {
+      "sha256": "784853536bd1177fcfc35ea2540740359311d00c0a4abeb1308a8f619e625f7c",
+      "kind": "page"
+    },
+    "protocols/v4/concepts/flash-accounting.mdx": {
+      "sha256": "e8b018f75d56e6d5c77c365762bbe183643cc7591d0eb1a1b68b33f215c3e341",
+      "kind": "page"
+    },
+    "protocols/v4/concepts/hook-routing.mdx": {
+      "sha256": "542915c09e45257699911b45f0104d19cc5986e0b47448e1c916cc9aaafcea27",
+      "kind": "page"
+    },
+    "protocols/v4/concepts/hooks.mdx": {
+      "sha256": "65d80a9dac76f99429b2fbcdf9b8be5231e641176f66747361b08a0cbd485ef2",
+      "kind": "page"
+    },
+    "protocols/v4/concepts/images/Uniswap_V4_Dynamic_Fees_Step_1.jpg": {
+      "sha256": "d833cf8b2fb2746fc484dff1cde09b98c62a9a4f35f9bdc6835dd12ab5d03e79",
+      "kind": "asset"
+    },
+    "protocols/v4/concepts/images/Uniswap_V4_Dynamic_Fees_Step_2.jpg": {
+      "sha256": "39c45248210724fc38bcb4cf8a14e5451b18dd27d4ccfc21f20bbf6863e64cc9",
+      "kind": "asset"
+    },
+    "protocols/v4/concepts/images/Uniswap_V4_Flash_Accounting_Step_1.png": {
+      "sha256": "a173fcb0e85c8ae2ae4f80aced14f703686668b5b06edb011284e5b9fc4657f7",
+      "kind": "asset"
+    },
+    "protocols/v4/concepts/images/Uniswap_V4_Flash_Accounting_Step_2.png": {
+      "sha256": "66867525677c84b1921b1c04a306585a9402e16c4fe987f746be5ad0a2d366b0",
+      "kind": "asset"
+    },
+    "protocols/v4/concepts/images/Uniswap_V4_Locking_Mechanism_Step_1.png": {
+      "sha256": "e4855e0c89550664f54a5a96bcc3b7644ac71a05c9f627d89d78e8f3038a5645",
+      "kind": "asset"
+    },
+    "protocols/v4/concepts/images/Uniswap_V4_Locking_Mechanism_Step_2.png": {
+      "sha256": "dfa43651f4189e6399e222d4545922d4385313a7ff1c5be3b78b53a47698c8e1",
+      "kind": "asset"
+    },
+    "protocols/v4/concepts/images/Uniswap_V4_Locking_Mechanism_Step_3.png": {
+      "sha256": "941d42c33cd2aaba31dcb346c0c0d4fe6baed62661e77f4a62b6b5ebe6ff50ae",
+      "kind": "asset"
+    },
+    "protocols/v4/concepts/images/Uniswap_V4_Multihop_Swaps.png": {
+      "sha256": "2b8f0cde55f017dbfe576d3894f69f0110ec3bf8333ed5458b9fd586a77e8b22",
+      "kind": "asset"
+    },
+    "protocols/v4/concepts/meta.json": {
+      "sha256": "51488f2d94e34b6311d31312798d41fa25a0f4e1b03bbbcfe04d3fae8d168602",
+      "kind": "navigation"
+    },
+    "protocols/v4/concepts/poolmanager.mdx": {
+      "sha256": "f3f587d24025cd9067a543f85757ff96d5117adb961541653e4000aac470bdd0",
+      "kind": "page"
+    },
+    "protocols/v4/concepts/subscribers.mdx": {
+      "sha256": "566ed6ab141cd87bd911366d0156ef4ae0fc22fe0e512159b9525da437324895",
+      "kind": "page"
+    },
+    "protocols/v4/concepts/v4-vs-v3.mdx": {
+      "sha256": "006e2f4ee47d52e6836cefe0ba9016c2f0bd0fc0bbf1bab6e58bee02bdba8d83",
+      "kind": "page"
+    },
+    "protocols/v4/deployments.mdx": {
+      "sha256": "e66a339c5dfab05e398703a7369fe6c774f59d11b72b9e245ce72f7f9076ec96",
+      "kind": "page"
+    },
+    "protocols/v4/guides/create-pool.mdx": {
+      "sha256": "181a854a76b81f7f9f154a87811de5f52277a314e3ea30d323a6e3f5d4c99a66",
+      "kind": "page"
+    },
+    "protocols/v4/guides/custom-accounting.mdx": {
+      "sha256": "88f4f1e681e0d842869390a9940fd58188b370d0e2ec55c1de664b57934df685",
+      "kind": "page"
+    },
+    "protocols/v4/guides/erc-6909.mdx": {
+      "sha256": "6f918ef130d5ffb759008c736864fa5229936f6527cc71f87be57391e3a7222b",
+      "kind": "page"
+    },
+    "protocols/v4/guides/flash-accounting.mdx": {
+      "sha256": "de18bb7dad571bd507916f561aea021e674912c3c3d63c862409e5c599c5d349",
+      "kind": "page"
+    },
+    "protocols/v4/guides/getting-started.mdx": {
+      "sha256": "d071e1bfc36ad86029114b2f3564e38c82bd74decb4c0eb6668d59b58c844dab",
+      "kind": "page"
+    },
+    "protocols/v4/guides/hooks/accessing-msg.sender.mdx": {
+      "sha256": "daa5ed616625b5c2aa92ae5e9cb1b1b52024aaad5701e3d8928cb4e2809941e7",
+      "kind": "page"
+    },
+    "protocols/v4/guides/hooks/async-swap.mdx": {
+      "sha256": "f9c379db537dd6654aac6468a082aeb4b1a11323ad0ca2e6667ac066a8a83c3f",
+      "kind": "page"
+    },
+    "protocols/v4/guides/hooks/getting-started.mdx": {
+      "sha256": "cba1ebb6bd353f8604a40bdf7a806723f050471bf2c120cdc4b367a4307e19a5",
+      "kind": "page"
+    },
+    "protocols/v4/guides/hooks/hook-deployment.mdx": {
+      "sha256": "71a7075ceb9cdbcea2510ba3d4a4a1776b0cb6f294c76811d050c13797190ff9",
+      "kind": "page"
+    },
+    "protocols/v4/guides/hooks/liquidity-hooks.mdx": {
+      "sha256": "203c8fcebda8dbadee29fabd632939af3749ba1fc3298e42ad73abde096941ad",
+      "kind": "page"
+    },
+    "protocols/v4/guides/hooks/meta.json": {
+      "sha256": "b72ed49fa2c5543e58ce41e26b98713f3f1b01d415be0a5adaf39c9c9e8fd249",
+      "kind": "navigation"
+    },
+    "protocols/v4/guides/hooks/swap-hooks.mdx": {
+      "sha256": "97d47f899156e07ac103b051fc70eb1a2eaed9bc4986dc86def1301ff2f7ef6f",
+      "kind": "page"
+    },
+    "protocols/v4/guides/hooks/your-first-hook.mdx": {
+      "sha256": "d0f340b72da85ca2791d3cac4f91ee351bc88193631901c292f747486bc3fcec",
+      "kind": "page"
+    },
+    "protocols/v4/guides/managing-liquidity/batch-liquidity.mdx": {
+      "sha256": "42d5cd2b04eabd9db6877352ac17fc0a57e6c0c9d1e549603c68fa4320f4d71d",
+      "kind": "page"
+    },
+    "protocols/v4/guides/managing-liquidity/burn-liquidity.mdx": {
+      "sha256": "4c7d3934f8c7b3209db76bbd86e480b9e0e17d90f62fd3455a16eec5d2b16d84",
+      "kind": "page"
+    },
+    "protocols/v4/guides/managing-liquidity/calculate-fees.mdx": {
+      "sha256": "182ba405a479c3055b80149f953254cd689b55d51a9fadb5868bbf8caba3681b",
+      "kind": "page"
+    },
+    "protocols/v4/guides/managing-liquidity/collect-fees.mdx": {
+      "sha256": "04bd853eb412c886bb7ef0fcf4aa2da68d2d29d7acce6d6d2a545fecad4e338e",
+      "kind": "page"
+    },
+    "protocols/v4/guides/managing-liquidity/decrease-liquidity.mdx": {
+      "sha256": "ccb20cd335b3dfa18708237511f6ac95a81e231ebb4baadae87bcc740df0e1bc",
+      "kind": "page"
+    },
+    "protocols/v4/guides/managing-liquidity/getting-started.mdx": {
+      "sha256": "40118356d99293917470be3570c888192e50ebb81a330446bf8f3aae86be0958",
+      "kind": "page"
+    },
+    "protocols/v4/guides/managing-liquidity/increase-liquidity.mdx": {
+      "sha256": "118ecc7171c6f5ce5ecc0ed6450fb9b975ea7dd2a57fe599678292d5f00eb501",
+      "kind": "page"
+    },
+    "protocols/v4/guides/managing-liquidity/meta.json": {
+      "sha256": "f56d7426704617f4651ed69b8a02159fd3c9b370ae652158c51252a90c5dbb13",
+      "kind": "navigation"
+    },
+    "protocols/v4/guides/managing-liquidity/mint-position.mdx": {
+      "sha256": "5598f7cbf55bdff5809ec4f285602f6ab1593aff95f122bac619567013a77d55",
+      "kind": "page"
+    },
+    "protocols/v4/guides/managing-liquidity/overview.mdx": {
+      "sha256": "27bf4428476ff4071127da05d13812f4499416dd49678e4268efff9ba1942aac",
+      "kind": "page"
+    },
+    "protocols/v4/guides/meta.json": {
+      "sha256": "96e068381ab01ab13bfbbfa426ea9b2de44eea623532902a548421e4a2a0e300",
+      "kind": "navigation"
+    },
+    "protocols/v4/guides/position-manager.mdx": {
+      "sha256": "656c785e0f8448b9809dc559f031cee2af32511822b1905b7eddced14ba841bc",
+      "kind": "page"
+    },
+    "protocols/v4/guides/read-pool-state.mdx": {
+      "sha256": "b5953e93db1093816c1bc402687cf88172c2b11498bf42dd3df2c9beb44ea218",
+      "kind": "page"
+    },
+    "protocols/v4/guides/reading-pool-reserves.mdx": {
+      "sha256": "10bac9e9a6d027cd02765eef38c6f48e0cb09ca5e87fcef7100be21d48de7e2c",
+      "kind": "page"
+    },
+    "protocols/v4/guides/state-view.mdx": {
+      "sha256": "4cbadb2b4f3402d02f43e4895498c6da5c024bf385d7255f048ecced83dc11d8",
+      "kind": "page"
+    },
+    "protocols/v4/guides/subscriber.mdx": {
+      "sha256": "24f0cb3e9db99b1f8982ebe0a8ffa3ad1c6dcdd472e19787d4017365e74b91b7",
+      "kind": "page"
+    },
+    "protocols/v4/guides/swapping/getting-started.mdx": {
+      "sha256": "e9ed576ec43fe72664f378bb67721dc8fe9a737358f40a7e1cd5c105f6b374e9",
+      "kind": "page"
+    },
+    "protocols/v4/guides/swapping/meta.json": {
+      "sha256": "455eaa9f2e36a84c060364391c756912e1239c48a569d2205b2edac9bc143b2c",
+      "kind": "navigation"
+    },
+    "protocols/v4/guides/swapping/routing.mdx": {
+      "sha256": "6fc682e45087a6887b627753bf926fec454751712883e80bfaf5fa19376c9c4f",
+      "kind": "page"
+    },
+    "protocols/v4/guides/swapping/swapping.mdx": {
+      "sha256": "29f123bf1bcb26f45ab56dfc87c82d98b8446321d5c3c6960a14932c6f04f366",
+      "kind": "page"
+    },
+    "protocols/v4/guides/troubleshooting.mdx": {
+      "sha256": "c71a4c38817e62474e21828cfcf60a060da3c67c82a01e02b343759225f72639",
+      "kind": "page"
+    },
+    "protocols/v4/guides/unlock-callback-and-deltas.mdx": {
+      "sha256": "d7c835ad01972d41e7129327f04378a4fc1a72efbc553781187351f2d8f58303",
+      "kind": "page"
+    },
+    "protocols/v4/meta.json": {
+      "sha256": "83459483f57af0adb92003bd983cc5e0464dbc4fef8f180004a55aca8d95f2d1",
+      "kind": "navigation"
+    },
+    "protocols/v4/overview.mdx": {
+      "sha256": "86968fa35e01a1b09abc69c7d7e80dcefebe9e14166f0dbc794e0973a8bf7124",
+      "kind": "page"
+    },
+    "protocols/v4/security.mdx": {
+      "sha256": "06986b5000cd7a0cd136434c0ed64e7884fc86c028817dad79b996902f25b2d0",
+      "kind": "page"
+    },
+    "sdks/meta.json": {
+      "sha256": "b578934b948b637516105768f9e6c45ebf1794794fdcf444513a92f9dfba1363",
+      "kind": "navigation"
+    },
+    "sdks/overview.mdx": {
+      "sha256": "50fdf4c6586ee6e2cd80cc86a92ca229c364a21841746744c85eca28dfeabcd5",
+      "kind": "page"
+    },
+    "sdks/v2/guides/fetching-data.mdx": {
+      "sha256": "085628fe077febbd7a03b9a487b588bb3053ae8bf4105a071ce8c44ab915ae05",
+      "kind": "page"
+    },
+    "sdks/v2/guides/getting-pair-address.mdx": {
+      "sha256": "ba1728573dc950875fd6e96472444c1c9b379202c97769f07ff12b0a3f927dca",
+      "kind": "page"
+    },
+    "sdks/v2/guides/getting-started.mdx": {
+      "sha256": "19730b5c966874bcc3bae07e3c95ec61fa55ecc40bea4b57646516bedd9368c2",
+      "kind": "page"
+    },
+    "sdks/v2/guides/meta.json": {
+      "sha256": "c9a451e097fec3842f8a8efdcd309ae2ff8f492cff846c99aa5803d595de5e43",
+      "kind": "navigation"
+    },
+    "sdks/v2/guides/pricing.mdx": {
+      "sha256": "ee112a5855215e21344bf14215ac7aa1972dc79560bdd78230e8a848864056be",
+      "kind": "page"
+    },
+    "sdks/v2/guides/swapping.mdx": {
+      "sha256": "43d74f2c9fa99a39e5cd7693fb416a93027da02710d0a0352cd1dbd35d07625b",
+      "kind": "page"
+    },
+    "sdks/v2/meta.json": {
+      "sha256": "f955afb92ee3fae58f9e09cde86b49f1244a34525c13e5d3bb6a63d6f5455faf",
+      "kind": "navigation"
+    },
+    "sdks/v2/overview.mdx": {
+      "sha256": "eb7896662b1d1861766c70d930371b1133d11d725c0cc400ff67dd99dc203b1f",
+      "kind": "page"
+    },
+    "sdks/v3/guides/getting-started.mdx": {
+      "sha256": "55022f2a8f5783a270fa3840c3384160d53f2d05507352fe19f417d8df50073e",
+      "kind": "page"
+    },
+    "sdks/v3/guides/images/anvil-result.png": {
+      "sha256": "c2222383861a1f470be5031ff1c940304b1e332b27fade9b1c8213d639fee633",
+      "kind": "asset"
+    },
+    "sdks/v3/guides/images/postman-chainid-result.png": {
+      "sha256": "73e350e04a5bab2f9c8a9a1f7f95ac221a44888e22a7657b9a0725e822e721c4",
+      "kind": "asset"
+    },
+    "sdks/v3/guides/managing-liquidity/active-liquidity.mdx": {
+      "sha256": "030f944e5e5abadd21a147b19f09250fb060075736f34c7780e4e9519fd64560",
+      "kind": "page"
+    },
+    "sdks/v3/guides/managing-liquidity/collect-fees.mdx": {
+      "sha256": "d8a0203271f30641d0e574272c28df7687a5f09cba18acbd97cb998f2afce4f3",
+      "kind": "page"
+    },
+    "sdks/v3/guides/managing-liquidity/getting-started.mdx": {
+      "sha256": "ed6ec94cdd757ec6a305a04810c1dbc609de0344f1ca579dca26eec8840b650a",
+      "kind": "page"
+    },
+    "sdks/v3/guides/managing-liquidity/images/liquidityNetComparison.png": {
+      "sha256": "ffc4d03500ed433cbcf98510e84166d1b57bf5a6de87b3a1ca2d95963225e765",
+      "kind": "asset"
+    },
+    "sdks/v3/guides/managing-liquidity/images/range-order.png": {
+      "sha256": "513f463b4591d1bf3b2de5332f12f9a4e026b836f93ffd763ecb4e550737e69b",
+      "kind": "asset"
+    },
+    "sdks/v3/guides/managing-liquidity/images/tickBitmap-etherscan.png": {
+      "sha256": "822c13821b71a384d45862c2908b36d5d6a1991bfb47cd1590b331e6898e7c9f",
+      "kind": "asset"
+    },
+    "sdks/v3/guides/managing-liquidity/images/tickBitmap_cut.png": {
+      "sha256": "6cfa59f736f036a5a0716c148519f96bb41575198c0e593efaaba689fa0b97da",
+      "kind": "asset"
+    },
+    "sdks/v3/guides/managing-liquidity/meta.json": {
+      "sha256": "404f1dd5b94410cce98935818e4dc5a19164a4602bafd0ec4be33d19976c24bd",
+      "kind": "navigation"
+    },
+    "sdks/v3/guides/managing-liquidity/modifying-position.mdx": {
+      "sha256": "2783934ce7024e1b011f535f77f7a89f2a4f74804dd2123991df358f72537db0",
+      "kind": "page"
+    },
+    "sdks/v3/guides/managing-liquidity/position-fetching.mdx": {
+      "sha256": "5ce1786107253d4779f8f904d1a03c6e73c01b0aff447863050e1b3f94a11901",
+      "kind": "page"
+    },
+    "sdks/v3/guides/managing-liquidity/position-minting.mdx": {
+      "sha256": "5a4a4bbda7082ca2fbd1c8da04b11ef081f45c631058cd4851baae2f8195a4f6",
+      "kind": "page"
+    },
+    "sdks/v3/guides/managing-liquidity/range-orders.mdx": {
+      "sha256": "01f04f17b24d92d19db6299880d28226102b47ed6b8d14fd9e52d8312408d84a",
+      "kind": "page"
+    },
+    "sdks/v3/guides/managing-liquidity/swap-and-add.mdx": {
+      "sha256": "cba121cf97f4c97db6f5dcc026560edd45a565f64121cd445d8d36ec8909720c",
+      "kind": "page"
+    },
+    "sdks/v3/guides/meta.json": {
+      "sha256": "4a6f5db1ea1e2cfa4bcec0f1674d21e42c34338be79a532db21755feab7c5ad5",
+      "kind": "navigation"
+    },
+    "sdks/v3/guides/pool-data.mdx": {
+      "sha256": "df9a3d4c21cde2142edd3e2843a35d1f99da8c107e6b98858ff68df526e3c700",
+      "kind": "page"
+    },
+    "sdks/v3/guides/price-oracle.mdx": {
+      "sha256": "1740b35cfe82e1d4f35c8696d7e594c6728da3b0f6ff2fe32e8d8d091ffd054f",
+      "kind": "page"
+    },
+    "sdks/v3/guides/swapping/meta.json": {
+      "sha256": "d23e34ae4c2e4cfca44ec40d73ed63a4b41e0ced28216b444f570dc082fc91a5",
+      "kind": "navigation"
+    },
+    "sdks/v3/guides/swapping/quoting.mdx": {
+      "sha256": "bc1bde57e3fceff7615221748582512a8525da823b3e391e25984af6b243785b",
+      "kind": "page"
+    },
+    "sdks/v3/guides/swapping/routing.mdx": {
+      "sha256": "93229e92032f7615e7b04f10237ca57c2732c252d10b0f5339f9bed0d0b8de40",
+      "kind": "page"
+    },
+    "sdks/v3/guides/swapping/swapping.mdx": {
+      "sha256": "ddb3cbd5150e6e699ca4df7d6dfc70ca75ac51919f069472dd726920b58c03db",
+      "kind": "page"
+    },
+    "sdks/v3/meta.json": {
+      "sha256": "bd551fe560ff672911a85bd2b7e58ca6e37234b23952a63945d649d222882211",
+      "kind": "navigation"
+    },
+    "sdks/v3/overview.mdx": {
+      "sha256": "ba45c5f881d6d384f6f50623256715daa755fcc45096fc22c66d7196a34ae7ac",
+      "kind": "page"
+    },
+    "sdks/v4/guides/create-pool.mdx": {
+      "sha256": "be74aade4d9664cf214a1acbb12486b40b634f47169757d968694818815fb66c",
+      "kind": "page"
+    },
+    "sdks/v4/guides/images/tickBitmap-etherscan.png": {
+      "sha256": "822c13821b71a384d45862c2908b36d5d6a1991bfb47cd1590b331e6898e7c9f",
+      "kind": "asset"
+    },
+    "sdks/v4/guides/images/tickBitmap_cut.png": {
+      "sha256": "6cfa59f736f036a5a0716c148519f96bb41575198c0e593efaaba689fa0b97da",
+      "kind": "asset"
+    },
+    "sdks/v4/guides/managing-liquidity/collect-fees.mdx": {
+      "sha256": "deaa30ab87b7579e9783d99c0fc9a04245f96b780baad0574d4a7bde0311492c",
+      "kind": "page"
+    },
+    "sdks/v4/guides/managing-liquidity/meta.json": {
+      "sha256": "646aa75c4d9c89cf84036f89d3cb3e14b94e4c2449354721aaa7ce7587add10f",
+      "kind": "navigation"
+    },
+    "sdks/v4/guides/managing-liquidity/modifying-position.mdx": {
+      "sha256": "1c3ca7370fb28e5949e18596149995e75307c3839df0d207766fc848a7eddbf4",
+      "kind": "page"
+    },
+    "sdks/v4/guides/managing-liquidity/position-fetching.mdx": {
+      "sha256": "e0b67861add4694559c502800df7999f8f6beccf88943f8faf40a660b43a15c7",
+      "kind": "page"
+    },
+    "sdks/v4/guides/managing-liquidity/position-minting.mdx": {
+      "sha256": "f8dcc339695bc513f69e403f47a70a65029148742bb6b84124da355fb9c8efe3",
+      "kind": "page"
+    },
+    "sdks/v4/guides/meta.json": {
+      "sha256": "41b33a8eafddaa96cf7590cbd6bafcfad13f65e72171b71766ae747df497adc6",
+      "kind": "navigation"
+    },
+    "sdks/v4/guides/pool-data.mdx": {
+      "sha256": "c5e7cf345c70a3c5622a158b492c438d1cf4407deb76cacd8504fb9de7e7924e",
+      "kind": "page"
+    },
+    "sdks/v4/guides/swapping/meta.json": {
+      "sha256": "8c6391e46930e508c62f39e376a312b28e09414c03fc3f59a507c37bf3e10e26",
+      "kind": "navigation"
+    },
+    "sdks/v4/guides/swapping/multi-hop-swapping.mdx": {
+      "sha256": "35ba8c6549f572d1c65fb517c920d62e4eedc4824d627885adcc667e1806615d",
+      "kind": "page"
+    },
+    "sdks/v4/guides/swapping/quoting.mdx": {
+      "sha256": "f502b6acf74d32a2d14a858f784d0ae24aa522525383d9905db235ede9f80924",
+      "kind": "page"
+    },
+    "sdks/v4/guides/swapping/single-hop-swapping.mdx": {
+      "sha256": "285b0227c677d34ad573826a1a9a2c8fc8931d67ce410691657344141d7e75b6",
+      "kind": "page"
+    },
+    "sdks/v4/meta.json": {
+      "sha256": "8f397bb96d0d1d1b3c38f65354ef2c1bb51a5ec2c4fe4a4d5218d2e78003e293",
+      "kind": "navigation"
+    },
+    "sdks/v4/overview.mdx": {
+      "sha256": "54faecc4b4c62d97f048abfe288ec2a1f99a4946327caa92ccae751b8a4a3688",
+      "kind": "page"
+    },
+    "trading/custom-interface-links.mdx": {
+      "sha256": "9a93beb7426dd6ca5e393266979b13b4d318ccb594a9ba5fe807bc55842b34cd",
+      "kind": "page"
+    },
+    "trading/embed-app.mdx": {
+      "sha256": "e35c7481ea1adb89752ebc1e4b840aa00cb474bfce69fba3459dd9bb9f00d139",
+      "kind": "page"
+    },
+    "trading/images/chained-actions-flow.png": {
+      "sha256": "7e9d5f0300899b2f5952c55a85fa8758702abb210ac7c96d4a56fd672cdb71d5",
+      "kind": "asset"
+    },
+    "trading/images/detailed-swap-message-flow.png": {
+      "sha256": "b581d2e2196cdb53851fb2b5bc06f8b8a776969a6a3ace9f1fbfae1eb45dc600",
+      "kind": "asset"
+    },
+    "trading/images/slippage-diagram.png": {
+      "sha256": "94d75106fda8b92ccdd7c5217b4e70cfd3ce5b52bbabf1704a8652d721235543",
+      "kind": "asset"
+    },
+    "trading/images/swapping-message-flow.png": {
+      "sha256": "a1f2f157f865bba4e8ec73e940d6ac2a136a0631c6f03d5823b606185165195c",
+      "kind": "asset"
+    },
+    "trading/images/swapping-message-flow.svg": {
+      "sha256": "bf6e2da8a23bb7f5671925e6adc8b9b5117dfaf37aa786dde066498b9b0e44f5",
+      "kind": "asset"
+    },
+    "trading/images/swapping-via-api.svg": {
+      "sha256": "3f478d20b7441d969fbf0b6c63128fc9113a02e185f356c9538284a725c64bba",
+      "kind": "asset"
+    },
+    "trading/meta.json": {
+      "sha256": "790c78741318ee20e8ad56762b3bbc418fb57e5fcc3e02521177c7279035acbc",
+      "kind": "navigation"
+    },
+    "trading/overview.mdx": {
+      "sha256": "ae5d205c697a392d8a2f446b0efc8a5f9d0654330140c651a3d4592a02922034",
+      "kind": "page"
+    },
+    "trading/swapping-api/amm-vs-uniswapx-routing.mdx": {
+      "sha256": "07d668bb79f51f81093608b09a31837606d9fb920f51d3a57f4d7e93dd426f16",
+      "kind": "page"
+    },
+    "trading/swapping-api/common-errors.mdx": {
+      "sha256": "37be8e2d79e9a7740cf4720637d98a424e6319d670ba276fca46d8cf38886a58",
+      "kind": "page"
+    },
+    "trading/swapping-api/concepts/bridge-swaps.mdx": {
+      "sha256": "5035f52be159b55b9d76421b9af2eccc2dcd88bb7ee88356d9e8f0c0c7106512",
+      "kind": "page"
+    },
+    "trading/swapping-api/concepts/chained-actions.mdx": {
+      "sha256": "f5fabc7e5541fe02214ee744d66825b38b2bbe4c5846ddfbdf86471dd4deaed9",
+      "kind": "page"
+    },
+    "trading/swapping-api/concepts/cross-chain-swaps.mdx": {
+      "sha256": "6139ad5be06b59d2157deadf1342fa48c7cceb8853f5a1bafc3a3facd1712cb5",
+      "kind": "page"
+    },
+    "trading/swapping-api/concepts/meta.json": {
+      "sha256": "e1b6d59a41b94aa85fa6555b2d7a0d46ed724df8311babc48b9162366caaa7e7",
+      "kind": "navigation"
+    },
+    "trading/swapping-api/concepts/no-permit2-workflow.mdx": {
+      "sha256": "3ac317fdfed0d5a712c27aac4dbe585642264aaf376fb302cf6d7ef5564c1a43",
+      "kind": "page"
+    },
+    "trading/swapping-api/concepts/permit2.mdx": {
+      "sha256": "866cc0bd641fd24213ba5bb582d1896a1f7db2e9b5407d6036dc34cfd391e7e6",
+      "kind": "page"
+    },
+    "trading/swapping-api/concepts/swap-routing.mdx": {
+      "sha256": "3f4b491f699be3e47e479f62be915ad707b8dae5636f70499f6a65dcaa99131d",
+      "kind": "page"
+    },
+    "trading/swapping-api/faqs.mdx": {
+      "sha256": "e625781269421f49bbe9c028f40fcd5327c588bd702c0704b8f63f48a6fe02ef",
+      "kind": "page"
+    },
+    "trading/swapping-api/getting-started.mdx": {
+      "sha256": "6fef7d7da4c6cbcfafb1fb8d65ffc04ce598bf70063083529459ce51a594127c",
+      "kind": "page"
+    },
+    "trading/swapping-api/images/permissioned-token-gating.png": {
+      "sha256": "3c740c64f328095b0cbded6f3c9098855318a9677aafa35b899c6b475b272413",
+      "kind": "asset"
+    },
+    "trading/swapping-api/meta.json": {
+      "sha256": "58d606309d2a47a1e26b29d730033bbfeab0f8d60fdceeed1ca0053671b86fc1",
+      "kind": "navigation"
+    },
+    "trading/swapping-api/start-building/agent-attribution.mdx": {
+      "sha256": "9177aab2a3ce5151f7bd85fa3669d71d57b22ab1ea282a2906d43880d454805c",
+      "kind": "page"
+    },
+    "trading/swapping-api/start-building/chained-actions-integration.mdx": {
+      "sha256": "e70a1120b4dfc3b4f71f8cb9b002de128a06c33550ec15ff72f7a02ce6d02ae1",
+      "kind": "page"
+    },
+    "trading/swapping-api/start-building/integration-guide.mdx": {
+      "sha256": "cae092f32cdb8b7d09b9a4556f34b34bc89d20b31d0ad814258b57812eeb6383",
+      "kind": "page"
+    },
+    "trading/swapping-api/start-building/meta.json": {
+      "sha256": "a3a7348a669e23149665167de345ca360b2f7f7bbf5a144caf7879d3049ef402",
+      "kind": "navigation"
+    },
+    "trading/swapping-api/start-building/swapping-code-examples.mdx": {
+      "sha256": "10523260d96949c0af6cfe6dc3fdef2d94bb38882a3ab19e62be939731e553e5",
+      "kind": "page"
+    },
+    "trading/swapping-api/supported-chains.mdx": {
+      "sha256": "6f17d13982fec8600ff7b66c07dd664bf9c4a98d9c8442f3703ace895204ec7f",
+      "kind": "page"
+    },
+    "trading/swapping-api/swapping-permissioned-pools.mdx": {
+      "sha256": "6ddad66c4e76f6c72c314e9fbbdde1daaf719c9c50b0c25f44fb4f88f564b11e",
+      "kind": "page"
+    },
+    "unichain/getting-started/get-funds-on-unichain.mdx": {
+      "sha256": "b27d4ef96e7dd4e4d2d4a14b6b1523b569401d0db36115edd1306525145b5620",
+      "kind": "page"
+    },
+    "unichain/getting-started/meta.json": {
+      "sha256": "81f31750b69889f8298184dbcb3da46c60671d7c9a50396e9981312df1baf5ca",
+      "kind": "navigation"
+    },
+    "unichain/getting-started/set-up-a-node.mdx": {
+      "sha256": "e3f111d1874f3975a25d8440b547feef4b5a244acd84365d9186f3012642fbcc",
+      "kind": "page"
+    },
+    "unichain/getting-started/setting-up-a-wallet.mdx": {
+      "sha256": "4ee6c5270834d2dd760d1270ead98e4aae5e7eb1e8161ae60622fc5dcbe25a8b",
+      "kind": "page"
+    },
+    "unichain/guides/create-a-pool.mdx": {
+      "sha256": "cacca07feb395e7e700bb41ad7586282283c0b6842eca0c4e628060654eeeb11",
+      "kind": "page"
+    },
+    "unichain/guides/deploy-a-contract-through-thirdweb.mdx": {
+      "sha256": "e1f713a3572ec4de9c9329f7be87151d042032c5530dbba55a49a6771f4d3754",
+      "kind": "page"
+    },
+    "unichain/guides/deploy-a-smart-contract.mdx": {
+      "sha256": "9b1eca67919bfd0432e3cfdbe04202309331fbd7f073a81ad1dcc9ca97837c09",
+      "kind": "page"
+    },
+    "unichain/guides/deploy-a-superchain-erc20.mdx": {
+      "sha256": "d8f9d2b0cb16c46e6abb6534b9e33b8dbd37cce158d2ad0fc09b53b421fbfe05",
+      "kind": "page"
+    },
+    "unichain/guides/meta.json": {
+      "sha256": "00f574cc4339a234e547143015909989474735cdffe095f4d3d123594842cbf0",
+      "kind": "navigation"
+    },
+    "unichain/guides/routing-on-unichain.mdx": {
+      "sha256": "ae7a38c9b8743b57a76c045631a073ec46c539ab21125a799211e50a89d26dd5",
+      "kind": "page"
+    },
+    "unichain/guides/subgraph-unichain.mdx": {
+      "sha256": "d0e8e30298bf31d73b70afb9092bd271d6206454179ab7ec1e5f33a94b64b68b",
+      "kind": "page"
+    },
+    "unichain/guides/transfer-usdc.mdx": {
+      "sha256": "d1cf0de443b4fc7573831abea7a0e02ab1907f3040af311abe77311a872b74cc",
+      "kind": "page"
+    },
+    "unichain/index.mdx": {
+      "sha256": "8b4a31f404a626b3e045dccc015c0ec956771d3ae5425dd74a8cb9b382976ed0",
+      "kind": "page"
+    },
+    "unichain/meta.json": {
+      "sha256": "112645dfd526188828657d8448275eca0320fb34144cb201bc698009f020ea8f",
+      "kind": "navigation"
+    },
+    "unichain/technical-information/contract-addresses.mdx": {
+      "sha256": "6f5affdb93a4c4e18426badc8f7088e62e98ec81aaa7a0d04607283d4e892275",
+      "kind": "page"
+    },
+    "unichain/technical-information/evm-equivalence.mdx": {
+      "sha256": "95f80b987b339248f1a1893f2a8f206a09f4e66fdf4f0773de2daefc24aed9c9",
+      "kind": "page"
+    },
+    "unichain/technical-information/flashblocks.mdx": {
+      "sha256": "f846e891f44078abff888659f6c7aa3352ad1fdf37436e9ea53837f41b670082",
+      "kind": "page"
+    },
+    "unichain/technical-information/meta.json": {
+      "sha256": "e242c6d548738a11de28b1b6c71059b97afeebf3f96bee3d3c3244e83355fa8e",
+      "kind": "navigation"
+    },
+    "unichain/technical-information/network-information.mdx": {
+      "sha256": "57a8a1a89022f35217a7bb1f43b7296b5f9f515477e04e4f7805759c7312a396",
+      "kind": "page"
+    },
+    "unichain/technical-information/node-snapshots.mdx": {
+      "sha256": "89ec36d74d31237a2099b17c05294e08e755c711b0bc0e22a72b0144c842bf21",
+      "kind": "page"
+    },
+    "unichain/technical-information/rpc-calls.mdx": {
+      "sha256": "e07b40683e29d3796bff649a05e08b895d63d9f78bc093912b5275561f522517",
+      "kind": "page"
+    },
+    "unichain/technical-information/submitting-transactions-from-l1.mdx": {
+      "sha256": "80afdf4d8c3713e0bfda163e7a33d4ab2badeb812ecd08d9250e2e8fa7eab189",
+      "kind": "page"
+    },
+    "unichain/tools/account-abstraction.mdx": {
+      "sha256": "d7619ba2050c42b3ffc2ae37ed6d59712b7eeec38456def401ecea32c937a82f",
+      "kind": "page"
+    },
+    "unichain/tools/block-explorers.mdx": {
+      "sha256": "0037638e68d3e3c88b13b2c340205e576bd8ed5d796abdb80e0fca7290f97387",
+      "kind": "page"
+    },
+    "unichain/tools/bridges.mdx": {
+      "sha256": "08e2cc61f794a95cdabee0790f3c7bf22a259a7eece9ac91b5392b6eb1983401",
+      "kind": "page"
+    },
+    "unichain/tools/cross-chain.mdx": {
+      "sha256": "78a33bc144bbc7a7c5095959eedfc7a63a205db1d8f98f9023b690116bdfbb98",
+      "kind": "page"
+    },
+    "unichain/tools/data-feeds.mdx": {
+      "sha256": "b55a314184792b4ad38db70c71094d3e668540dd3532a67700e49fddc6a223a0",
+      "kind": "page"
+    },
+    "unichain/tools/data-indexers.mdx": {
+      "sha256": "7df4600142f151ec9ff71e44a868407a4bc29502eefbcb8423d720567410d7fe",
+      "kind": "page"
+    },
+    "unichain/tools/development-tools.mdx": {
+      "sha256": "a1a715371b515df7e53b0048ce86f02401866764266682bc48811959a0a5bf92",
+      "kind": "page"
+    },
+    "unichain/tools/faucets.mdx": {
+      "sha256": "1f4443deb5823db3e5acf2e8dcb5a0777708aa05caea8b4491285e8dd6ca064e",
+      "kind": "page"
+    },
+    "unichain/tools/meta.json": {
+      "sha256": "be24ff0192980c0c1c508eb4cf928b767fd894513b1fa53d0c070d494a5c11c4",
+      "kind": "navigation"
+    },
+    "unichain/tools/node-providers.mdx": {
+      "sha256": "1d615003daf2266b479735a07e64be7126f204657da61ff37a26d94ca6ea9062",
+      "kind": "page"
+    },
+    "unichain/tools/oracles.mdx": {
+      "sha256": "5a630be9234bf0be4a7d26f7e0fda0026196eac7f9071609a345b15c19b7f6dd",
+      "kind": "page"
+    },
+    "unichain/tools/wallets.mdx": {
+      "sha256": "6b4a7d66db125a7e39f9bee5cdb62dfea2a223c4df733aaa01e33ec65075a988",
+      "kind": "page"
+    },
+    "uniswap-ai/contributions.mdx": {
+      "sha256": "2fd94b8925d2d27166adf02db484e15a62f745ae1f87989a7dbc96762b4c1542",
+      "kind": "page"
+    },
+    "uniswap-ai/meta.json": {
+      "sha256": "e0cff696f91ea8cee3206e93a307a82fe7d8ec752f274843f7a8687927c46654",
+      "kind": "navigation"
+    },
+    "uniswap-ai/overview.mdx": {
+      "sha256": "5347115691083207f923fe3054e8e39e41b82d1f1d4214085fad3a520c1352c2",
+      "kind": "page"
+    },
+    "uniswap-ai/skills.mdx": {
+      "sha256": "74dcc9a1f0d6ea18f98715ca0af29c95b28a7d8ef9a955c78cee923555a57d93",
+      "kind": "page"
+    }
+  }
+}

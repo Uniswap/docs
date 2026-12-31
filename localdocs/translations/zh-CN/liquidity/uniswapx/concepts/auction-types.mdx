@@ -1,0 +1,104 @@
+---
+title: 拍卖类型
+description: 了解 UniswapX RFQ 和独占荷兰式拍卖如何在各条链上运行，以及按时间或区块计时的差别。
+---
+
+import bolt from './images/bolt.svg'
+
+下表汇总了各条链上的拍卖机制。
+
+| 链 | 拍卖类型 | Reactor | 计时方式 |
+|-------|-------------|---------|------------------|
+| **Ethereum** | RFQ + 独占荷兰式拍卖 | Dutch V2 | 按时间：独占窗口结束后开始衰减（`decayStartTime`） |
+| **Arbitrum, Arc, Avalanche, Base, BNB Smart Chain, Ink, Monad, Robinhood Chain, Tempo, Unichain** | RFQ + 独占荷兰式拍卖 | Dutch V3 | 按区块：独占窗口结束后开始衰减（`decayStartBlock`） |
+
+UniswapX 在所有受支持的链上都使用相同的 RFQ 和独占荷兰式拍卖模式。区别仅在于计时方式：Ethereum 按时间计算独占窗口和价格衰减，其他链则按区块编号计算。
+
+在所有链上，用户都无需支付 gas 费用。Gas 费用会计入最终价格，并由填充方支付；失败的兑换完全不产生费用。
+
+## Ethereum：RFQ + 独占荷兰式拍卖
+
+<Callout type="note" title="摘要">
+分为两个阶段的拍卖系统，获胜报价方拥有独占填充权。
+</Callout>
+
+### 关键术语
+
+- **报价请求（RFQ）**：通过征集报价来发现价格的流程。
+- **填充方**：以程序方式结算订单的参与者。这类参与者也可能称为做市商、搜索者、求解器或 MEV 机器人。
+- **报价方**：参与 RFQ 流程并提供报价的一类填充方。
+- **经典报价（Classic Quote）**：来自 AMM 路由的报价。
+- **软报价（Soft Quote）**：用于向用户展示预期兑换结果的指示性报价。
+- **硬报价（Hard Quote）**：用于在订单上链前设置拍卖参数的最终报价。
+
+UniswapX 在 Ethereum 上采用两阶段拍卖系统，在执行质量和 gas 效率之间取得平衡。由于 Ethereum 的 gas 成本较高且区块时间为 12 秒，该系统会通过 RFQ 在用户提交链上交易之前改善报价。此方式会授予获胜报价方临时独占权；如果独占填充方没有结算订单，则回退到开放式荷兰式拍卖。这个两阶段设计可以减少失败交易，同时保留市场竞争。
+
+### 报价发现（第 1 至 3 步）
+
+1. 用户进入界面并输入兑换信息。
+2. Uniswap Labs 并行获取两种报价：
+    - **经典报价（Classic Quote）**：来自 Uniswap Protocol 经典资金池的报价。
+    - **UniswapX 报价**：通过向报价方发起报价请求（RFQ）确定的报价。由于系统的性质，这组做市商需经过许可，且 Uniswap Labs 知晓其身份。
+3. Uniswap Labs 选出返回的最佳报价（软报价），并与经典报价进行比较。如果 UniswapX 报价更优，界面会向用户显示紫色闪电图标 <img src={bolt} alt="闪电图标" style={{height: "1em", width: "1em", display: "inline", verticalAlign: "middle", margin: "0 0.2em"}} />，表示兑换将通过 UniswapX 执行。
+
+### 订单执行（第 4 至 5 步）
+
+4. UniswapX 报价包含拍卖参数。用户签署这些参数，以创建免 gas 的链下消息。此签名消息确认拍卖参数，并设置滑点容忍度，即兑换方可接受的最低金额。
+5. 该消息会发送到 Uniswap Labs 服务器，由服务器向报价方群组请求最终的“硬报价”。最高报价获胜并获得短暂的独占窗口，可填充订单（将代币发送给用户并结算交易）。
+   - 如果没有报价方提供兑换方签署的金额（例如价格已变动），订单会以非独占方式发出，任何人都可以填充。
+   - 订单可以采用**软独占**机制：非独占填充方可以通过向兑换方提供额外代币来覆盖独占窗口（具体由 `exclusivityOverrideBps` 参数决定）。这意味着即使独占权被覆盖，兑换方也不会得到更差的结果：其收到的金额至少等于独占价格，也可能更多。
+
+<Callout type="info" title="各链的独占期和衰减计时方式">
+其他 UniswapX 链也运行相同的 RFQ 和独占荷兰式拍卖，并通过 [DutchV3 Reactor](https://github.com/Uniswap/UniswapX/blob/main/src/reactors/V3DutchOrderReactor.sol) 结算。各链机制相同，只有计时方式不同；每笔订单的时间窗口由共同签名方设置：
+
+- **Ethereum**：按时间计时。独占窗口目前约为 24 秒（2 个区块）。
+- **使用 DutchV3 Reactor 的链**：按区块计时。每笔订单的独占窗口和价格衰减由共同签名方按区块编号设置。实际持续时间取决于各链非闪电区块的出块时间。
+</Callout>
+
+### 回退机制（第 6 至 7 步）
+
+6. 有时，赢得 RFQ 的做市商不再愿意填充订单（例如价格走势对其不利）。这称为“撤单式放弃”（fading）。如果报价方频繁放弃，系统可以在一段时间内忽略其报价，以进行惩罚。
+7. 如果独占填充方放弃，或不存在独占填充方，系统会转入荷兰式拍卖（价格递减的拍卖）；此时用户交易会公开发布，任何人都可以无许可地填充订单。
+    - 拍卖开始价格等于或略低于报价方放弃时的报价。
+    - 每个区块，价格都会小幅下降。
+    - 这种机制可以通过竞争改善结果，因为价格对做市商有利时，他们会受到激励去填充订单。
+    - 在此流程中，第 2 步中响应 RFQ 请求的做市商称为“报价方”，第 6 步中的做市商称为“填充方”。报价方需获许可，填充方则无需许可。
+
+![Ethereum 上 UniswapX 的流程图，展示 RFQ 报价发现、独占填充和荷兰式拍卖回退流程](./images/mainnet_flowchart.png)
+
+<Callout title="共同签名方" type="info">
+共同签名方会更新拍卖参数，使其反映实时价格，并补偿报价与签名之间的延迟（最长可能达到 30 秒）。共同签名方会设置拍卖起始区块，并在用户签名的参数范围内调整价格，但不会超出用户的滑点容忍度。有关共同签名方在实际流程中的工作方式，请参阅 [UniswapX RFQ 技术概览](/docs/liquidity/uniswapx/concepts/uniswaprfq)。
+
+目前，Uniswap Interface 和 Uniswap API 将 Uniswap Labs 设为共同签名方，但未来可能会更新。
+</Callout>
+
+## DutchV3 链：RFQ + 独占荷兰式拍卖（按区块计时）
+
+<Callout type="note" title="摘要">
+与 Ethereum 使用相同的 RFQ 和独占荷兰式拍卖，但独占期和价格衰减按区块编号而非时间计算。
+</Callout>
+
+Arbitrum、Arc、Avalanche、Base、BNB Smart Chain、Ink、Monad、Robinhood Chain、Tempo 和 Unichain 采用与上文所述 Ethereum 相同的模式：RFQ 中获胜的报价方拥有独占窗口，之后订单会在开放式荷兰式拍卖中逐步降价。这些链通过 [DutchV3 Reactor](https://github.com/Uniswap/UniswapX/blob/main/src/reactors/V3DutchOrderReactor.sol) 结算订单，独占窗口和价格衰减均按**区块编号**而非时间戳计算。
+
+### 价格衰减曲线的工作方式
+
+- **开始**：衰减从 `decayStartBlock` 开始，该区块也就是独占窗口结束的区块。起始价格等于或略低于独占填充方承诺的报价。
+- **结束**：曲线降至兑换方签署的最低金额，即其滑点容忍度。
+- **曲线形状**：价格沿着多点曲线逐区块变化，而非沿单一直线变化。链上曲线由 [`NonlinearDutchDecayLib`](https://github.com/Uniswap/UniswapX/blob/main/src/lib/NonlinearDutchDecayLib.sol) 定义，SDK 中则由 [`dutchBlockDecay.ts`](https://github.com/Uniswap/sdks/blob/main/sdks/uniswapx-sdk/src/utils/dutchBlockDecay.ts) 定义。
+
+独占窗口结束时，价格衰减随即开始。在 `decayStartBlock` 之前，只有独占报价方可以填充，除非非独占填充方通过软独占覆盖；到达该区块及之后，所有填充方都可以平等竞争。
+
+### 独占期和价格衰减计时
+
+独占填充方在价格衰减开始前拥有一个短暂的独占窗口。窗口结束后，价格会衰减约一分钟，随后订单过期。
+
+| Reactor | 区块时间 | 独占窗口 | 价格衰减 |
+|---|---|---|---|
+| Dutch V2（Ethereum） | 约 12 秒 | 约 24 秒（2 个区块） | 按时间计时，约 1 分钟后过期 |
+| Dutch V3（Arbitrum、Arc、Avalanche、Base、BNB Smart Chain、Ink、Monad、Robinhood Chain、Tempo、Unichain） | 因链而异，从不足 1 秒到数秒 | 约 5 至 6 秒（[各链区块数](/docs/liquidity/uniswapx/filling/faq#order-mechanics)） | 按区块计时，约 1 分钟后过期 |
+
+共同签名方会为每笔订单设置独占窗口，因此这些值可能变化。在 DutchV3 链上，独占窗口和价格衰减按区块计数；实际时长则取决于各链的出块时间。
+
+<Callout type="info" title="未使用基础费用调整">
+DutchV3 Reactor 支持对输入和输出进行动态基础费用调整。目前未使用此功能。要使其不起作用，请将每个输入和输出的 `startingBaseFee` 和 `adjustmentPerGweiBaseFee` 设为零。不支持这些值非零的订单。填充方应按照[填充 Dutch V3 拍卖](/docs/liquidity/uniswapx/filling/dutch-v3-chains/filling-on-dutch-v3-chains#retrieving-signed-orders)中的说明为 Dutch V3 订单定价。
+</Callout>

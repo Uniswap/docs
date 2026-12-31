@@ -1,0 +1,172 @@
+---
+title: 资源锁
+description: 了解 Uniswap The Compact 资源锁如何编码分配器、范围、重置期和代币约束。
+---
+
+资源锁是 The Compact 协议的基本构建块。存款人将代币（原生代币或 ERC20 代币）存入 The Compact 时，就会创建资源锁。
+
+## 结构
+
+每条资源锁都有四项关键属性：
+
+1. **底层代币**：资源锁中持有的代币
+2. **分配器**：负责共同签署针对资源锁的领取
+3. **范围**：可以在任何链上支出，或仅限在一条链上支出
+4. **重置期**：用于强制退出锁以及重新指定 Emissary 的时间锁
+
+这四项属性的每种独特组合都由一个同质化 ERC6909 tokenID 表示。这些 ERC6909 代币的所有者可以充当赞助方并创建 compact。
+
+## 锁标签
+
+每条资源锁由以下各项的组合唯一标识：
+
+1. **底层代币**：锁中持有的 ERC20 代币或原生代币地址
+2. **分配器 ID**：负责授权锁用途的实体 ID。该 ID 由 4 位 compact 标志（左移 88 位）和分配器地址最低 88 位组成，结果为 92 位值
+3. **范围**：锁可以在任何链上支出（多链），还是只能在发生存款的同一条链上支出（特定链）
+4. **重置期**：强制提款完成前必须经过的时间。重置期是八个预定义值之一，详见下文
+
+分配器 ID、范围和重置期会编码到 `bytes12 lockTag` 中。资源锁的唯一 ID（ERC6909 `tokenId`）则由该 `lockTag` 与底层代币地址组合得出。
+
+```solidity
+lockTag = scope << 255 | resetPeriod << 252 | allocatorId << 160
+lockId  = lockTag | tokenAddress
+```
+
+### 分配器 ID 详情
+
+compact 标志是一个 4 位值（0-15），根据分配器地址前导零半字节的数量表示该地址的“紧凑程度”：
+- 如果地址有 0-3 个前导零半字节：标志 = 0
+- 如果地址有 4-17 个前导零半字节：标志 =（前导零的数量 - 3）
+- 如果地址有 18 个或更多前导零半字节：标志 = 15
+
+分配器 ID 的数学表示如下：
+
+```solidity
+compactFlag = min(max(0, leadingZeroNibbles - 3), 15)
+id = (compactFlag << 88) | (allocator & 0x00000000000000000000FFFFFFFFFFFFFFFFFFFF)
+```
+
+### 重置期详情
+
+ 重置期是八个预定义值之一：
+
+| 索引 | 重置期值 | 索引 | 重置期值 |
+|-------|---------------------------|-------|---------------------------|
+| 0     | `OneSecond`              | 4     | `OneHourAndFiveMinutes`  |
+| 1     | `FifteenSeconds`         | 5     | `OneDay`                 |
+| 2     | `OneMinute`              | 6     | `SevenDaysAndOneHour`    |
+| 3     | `TenMinutes`             | 7     | `ThirtyDays`             |
+
+## 创建资源锁
+
+通过将代币存入 The Compact 来创建资源锁。可使用多种存款方法：
+
+### 原生代币存款
+```solidity
+function depositNative(
+    address recipient,
+    bytes12 lockTag
+) external payable returns (uint256 id)
+```
+
+### ERC20 代币存款
+```solidity
+function depositERC20(
+    address token,
+    address recipient,
+    uint256 amount,
+    bytes12 lockTag
+) external returns (uint256 id)
+```
+
+### 批量存款
+```solidity
+function batchDeposit(
+    DepositDetails[] calldata depositDetails
+) external payable returns (uint256[] memory ids)
+```
+
+### Permit2 集成
+```solidity
+function depositERC20ViaPermit2(
+    ISignatureTransfer.PermitBatchTransferFrom memory permit,
+    bytes memory signature
+) external returns (uint256 id)
+```
+
+## 代币处理
+
+### 原生代币
+对于原生代币，The Compact 会铸造与 `msg.value` 数量相等的 ERC6909 代币。例如，存入价值为 `1e18 wei` 的原生代币，会恰好向调用方（或指定接收方）铸造 `1e18` 个 ERC6909 代币。从资源锁中提取原生底层代币时，转出的原生价值等于被销毁的 ERC6909 代币数量。
+
+### ERC20 代币
+对于 ERC20 代币，The Compact 会根据代币精度，按照协议实际观察到的 ERC20 存款余额变化量铸造 ERC6909 代币。在大多数情况下，该数量等于传递给代币 `transfer`/`transferFrom` 函数的 `amount` 参数，与 `msg.value` 类似。一个显著的例外是转账收取手续费的代币，其实际余额变化与预期余额变化不同。
+
+针对 ERC20 资源锁的存款和提款通过以下方式处理：
+
+- 检查代币转账前后的合约余额
+- 铸造（或销毁）数量与观察到的余额变化完全相等的 ERC6909 代币
+
+### 转账收取手续费的代币
+对于存款和提款，The Compact 都能正确处理转账收取手续费的代币。铸造或销毁的 ERC6909 代币数量基于 The Compact 合约中*实际余额变化*，而不只是指定数量。
+
+<Callout title="重要集成通知" type="warn">
+
+为支持转账收取手续费的代币，The Compact 在存款和提款过程中并未完全遵循检查-效果-交互（CEI）范式。
+
+如果你正在集成 The Compact，尤其是作为分配器集成并读取 ERC6909 代币余额，请注意：如果调用执行了针对 The Compact 的存款、提款或领取，并由此对相关集成方发起嵌套调用，那么在同一笔交易期间，这些余额之后可能还会增加或减少。
+
+要确保所有余额都已完全“结算”，集成方应先通过以下方式确认 The Compact 的重入保护锁未设置：
+
+```solidity
+require(
+    TheCompact.exttload(0x0000000000000000000000000000000000000000000000929eee149b4bd21268) < 2,
+    "Balance state may not be final on The Compact"
+)
+```
+
+*注：不支持 `tstore` 的链上请使用 `extsload`，而不是 `exttload`。*
+</Callout>
+
+### Rebase 代币
+**The Compact V1 不支持 Rebase 代币（例如 stETH）。**存款后产生的任何收益或其他余额变化都不会累积到存款人的 ERC6909 代币中。对于此类资产，请使用其封装后的非 Rebase 对应代币（例如 wstETH）。
+
+## 强制提款
+
+如果分配器无响应，资源锁所有者可以发起强制提款：
+
+1. **启用**：调用 `enableForcedWithdrawal(uint256 id)`
+2. **等待**：必须经过 `resetPeriod`
+3. **提款**：调用 `forcedWithdrawal(uint256 id, address recipient, uint256 amount)`
+
+可以通过 `disableForcedWithdrawal(uint256 id)` 撤销强制提款状态。
+
+## 只读函数
+
+查询资源锁详情：
+```solidity
+function getLockDetails(uint256 id) external view returns (
+    address token,
+    address allocator,
+    uint48 resetPeriod,
+    Scope scope,
+    bytes12 lockTag
+)
+```
+
+检查强制提款状态：
+```solidity
+function getForcedWithdrawalStatus(
+    address account,
+    uint256 id
+) external view returns (ForcedWithdrawalStatus status)
+```
+
+## 错误处理
+
+使用资源锁时常见的错误：
+- `InvalidToken(address token)`：提供的代币地址无效
+- `InvalidLockTag()`：提供的锁标签无效
+- `InvalidDepositBalanceChange()`：实际余额变化与预期不符
+- `PrematureWithdrawal(uint256 id)`：试图在重置期结束前提款
+- `ForcedWithdrawalFailed()`：强制提款操作失败

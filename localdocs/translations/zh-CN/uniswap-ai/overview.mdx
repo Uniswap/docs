@@ -1,0 +1,207 @@
+---
+title: Uniswap AI 概览
+sidebarTitle: 概览
+description: 开始使用 Uniswap AI 插件、技能和 LLM 上下文。
+keywords:
+  - Uniswap AI
+  - AI 插件
+  - 编码代理
+  - llms.txt
+  - Claude Code marketplace
+  - 开源
+faqs:
+  - question: Uniswap AI 是否免费且开源？
+    answer: |-
+      是。Uniswap AI 是一个开源插件和技能集合，以 MIT 许可证发布在 GitHub 上的 Uniswap/uniswap-ai 仓库中。安装或使用这些技能均不收费，你可以阅读、分叉并为源代码作贡献。
+  - question: 使用 Uniswap AI 技能需要 Claude Code 吗？
+    answer: |-
+      不需要。这些技能适用于任何编码代理，并通过 Skills CLI 安装。Claude Code 是受支持的选项之一：它提供一个插件市场，将这些技能与专家代理及协议专用工具打包在一起，但并非必需。
+  - question: Uniswap AI 技能会在生产环境中运行吗？
+    answer: |-
+      不会。技能是构建时工作流，可在你编写集成代码时指导编码代理。它们是加载到代理中的指令和参考资料，而不是随已部署应用一同交付的运行时服务。代理借助技能生成的代码才是在生产环境中运行的内容。
+  - question: 技能与 llms.txt 上下文文件有何不同？
+    answer: |-
+      两者都会向 AI 模型提供 Uniswap 知识，但结构化程度不同。llms.txt 和 llms-full.txt 文件是原始文档上下文，你可以将其添加到模型的上下文窗口中。技能则是有明确任务范围的结构化工作流，包含分步指令和参考资料，编码代理会直接激活技能，或在你的提示与技能匹配时激活。想让模型基于纯文档内容回答时，可使用上下文文件；想要有指导的协议专用工作流时，可使用技能。
+  - question: 有哪些技能可用，如何安装？
+    answer: |-
+      Uniswap AI 发布了 `swap-integration`、`v4-security-foundations` 和 `liquidity-planner` 等技能；完整的最新列表请查看 GitHub 上的 Uniswap/uniswap-ai 仓库。你可以使用 Skills CLI 安装，也可以添加 Claude Code marketplace 来逐个安装插件。
+---
+
+使用 Uniswap AI 加快兑换集成、Hook 开发和 EVM 工作流。它提供专为在 Uniswap 上构建应用的开发者设计的工具。
+
+如果你的代理直接调用 Trading API，请发送可选的 [`X-Agent-Info` attribution header](/docs/trading/swapping-api/start-building/agent-attribution)，以便将代理驱动的流量与人工驱动的流量分开统计。
+
+## Uniswap AI
+
+[Uniswap AI 仓库](https://github.com/Uniswap/uniswap-ai) 是一个面向编码代理的开源插件和技能集合，为 Uniswap API 和智能合约提供协议专用指导。
+
+### 可用插件
+
+| 插件 | 说明 |
+| --- | --- |
+| **uniswap-trading** | 通过 [Uniswap API](https://developers.uniswap.org/dashboard)、Universal Router SDK 或直接调用合约来集成兑换。 |
+| **uniswap-hooks** | 为构建 Uniswap v4 Hook 提供以安全为先的指导。 |
+| **uniswap-viem** | 使用 viem 和 wagmi 进行 EVM 集成。 |
+| **uniswap-driver** | 通过深层链接发现代币并规划兑换/流动性操作。 |
+| **uniswap-cca** | 配置并部署用于代币分发的 CCA 合约。 |
+| **uniswap-trading-tools** | 面向加密原生代币和代币化现实世界资产的自动交易策略（DCA、指数/组合和跟单交易）。 |
+
+### 官方技能
+
+以下是目前在 Uniswap AI 中发布的官方技能：
+
+- `configurator`
+- `copy-trade`
+- `dca-bot`
+- `deployer`
+- `index-bot`
+- `liquidity-planner`
+- `pay-with-any-token`
+- `swap-integration`
+- `swap-planner`
+- `v4-security-foundations`
+- `viem-integration`
+
+## 安装 Uniswap AI
+
+### Skills CLI（适用于任何代理）
+
+```bash
+npx skills add Uniswap/uniswap-ai
+```
+
+### Claude Code marketplace
+
+如果你使用 [Claude Code](https://claude.ai/code)，可以添加 marketplace 并安装插件：
+
+```bash
+# Add the Uniswap marketplace
+/plugin marketplace add uniswap/uniswap-ai
+
+# Install individual plugins
+/plugin install uniswap-hooks      # v4 hook development
+/plugin install uniswap-trading    # Swap integration (+ pay-with-any-token skill)
+/plugin install uniswap-viem       # EVM / viem / wagmi
+/plugin install uniswap-driver     # Token discovery & deep links
+/plugin install uniswap-cca        # CCA auction configuration
+/plugin install uniswap-trading-tools  # DCA, index, and copy-trade bots
+```
+
+安装后，插件会在与你的任务相关时自动激活。你也可以直接调用特定技能，例如使用 `/uniswap-hooks:v4-security-foundations` 来获得以安全为先的 Hook 开发指导。
+
+## LLM Context Files
+
+如果你希望向 AI 代理提供原始文档上下文，而不是结构化技能，Uniswap 会发布经过 LLM 优化的文本文件，用于概述协议文档。
+
+### llms.txt 和 llms-full.txt
+
+AI 模型有上下文窗口，即一次可处理的文本量。提前提供相关文档有助于模型给出更好的回答，避免产生幻觉。
+
+Uniswap 提供两个上下文文件：
+
+- <a href="/llms.txt" target="_blank">**llms.txt**</a>：包含文档部分链接的精简摘要。适用于大多数模型（上下文窗口为 100K+ token）。
+- <a href="/llms-full.txt" target="_blank">**llms-full.txt**</a>：包含更多内联内容的详细版本。如果你的模型上下文窗口更大，或希望无需跟随链接即可获取更多细节，可使用此文件。
+
+## 代码编辑器设置
+
+### Cursor
+
+1. 前往 **Cursor Settings > Features > Docs**
+2. 选择 **Add new doc**，然后粘贴以下任一 URL：
+
+```
+https://developers.uniswap.org/llms.txt
+```
+
+```
+https://developers.uniswap.org/llms-full.txt
+```
+
+3. 在聊天中使用 `@docs` → **Uniswap** 引用文档。
+
+### Claude Code
+
+安装 Uniswap AI 插件（见[上文](#claude-code-marketplace)）可获得最完整的集成体验。这些插件提供结构化技能、专家代理和协议专用工具，功能超出静态文档上下文。
+
+## 常见问题
+
+<details>
+  <summary>Uniswap AI 是否免费且开源？</summary>
+
+  <FaqAnswer>
+
+  是。Uniswap AI 是一个开源插件和技能集合，以 MIT 许可证发布在 GitHub 上的 [Uniswap/uniswap-ai](https://github.com/Uniswap/uniswap-ai) 仓库中。安装或使用这些技能均不收费，你可以阅读、分叉并为源代码作贡献。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>使用 Uniswap AI 技能需要 Claude Code 吗？</summary>
+
+  <FaqAnswer>
+
+  不需要。这些技能适用于任何编码代理，并通过 Skills CLI 安装：
+
+  ```bash
+  npx skills add Uniswap/uniswap-ai
+  ```
+
+  [Claude Code](https://claude.ai/code) 是受支持的选项之一：它提供一个[插件市场](#claude-code-marketplace)，将这些技能与专家代理及协议专用工具打包在一起，但并非必需。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>Uniswap AI 技能会在生产环境中运行吗？</summary>
+
+  <FaqAnswer>
+
+  不会。技能是构建时工作流，可在你编写集成代码时指导编码代理。它们是加载到代理中的指令和参考资料，而不是随已部署应用一同交付的运行时服务。代理借助技能生成的代码才是在生产环境中运行的内容。有关技能如何激活，请参阅 [Uniswap 技能](/docs/uniswap-ai/skills)。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>技能与 llms.txt 上下文文件有何不同？</summary>
+
+  <FaqAnswer>
+
+  两者都会向 AI 模型提供 Uniswap 知识，但结构化程度不同：
+
+  * `llms.txt` 和 `llms-full.txt` 是原始文档上下文，你可以将其添加到模型的上下文窗口中。请参阅 [LLM 上下文文件](#llm-context-files)。
+  * 技能是有明确任务范围的结构化工作流，包含分步指令和参考资料；编码代理会直接激活技能，或在你的提示与技能匹配时激活。
+
+  想让模型基于纯文档内容回答时，可使用上下文文件；想要有指导的协议专用工作流时，可使用技能。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>有哪些技能可用，如何安装？</summary>
+
+  <FaqAnswer>
+
+  Uniswap AI 发布了 `swap-integration`、`v4-security-foundations` 和 `liquidity-planner` 等技能。完整的最新列表请查看 [Uniswap/uniswap-ai](https://github.com/Uniswap/uniswap-ai) 仓库。使用 Skills CLI 安装：
+
+  ```bash
+  npx skills add Uniswap/uniswap-ai
+  ```
+
+  也可以添加 [Claude Code marketplace](#claude-code-marketplace) 来逐个安装插件。
+
+  </FaqAnswer>
+
+</details>
+
+## 后续阅读
+
+- [浏览官方技能](/docs/uniswap-ai/skills)
+- [为 Uniswap AI 作贡献](/docs/uniswap-ai/contributions)
+- [查看 Uniswap AI 仓库](https://github.com/Uniswap/uniswap-ai)
+
+## 法律免责声明
+有关预期用途和金融信息免责声明的重要信息，请参阅[使用准则](https://github.com/Uniswap/uniswap-ai/blob/main/DISCLAIMER.md)。

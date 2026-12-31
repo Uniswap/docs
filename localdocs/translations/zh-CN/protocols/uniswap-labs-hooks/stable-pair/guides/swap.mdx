@@ -1,0 +1,52 @@
+---
+title: 在 StablePair 资金池中兑换
+description: 了解如何在 StablePair 资金池中为兑换报价并执行兑换，包括如何读取当前动态费用。
+---
+
+在 StablePair 资金池中兑换时使用标准 v4 兑换路径。唯一的区别是费用：费用由 Hook 在兑换时设置，因此无法从资金池 key 中读取。
+
+## 构建资金池 key
+
+该资金池使用 v4 动态费用标志，而不是固定费率档位。假设费用为静态档位的代码将无法找到该资金池。
+
+```solidity
+PoolKey memory key = PoolKey({
+    currency0: Currency.wrap(USDC),
+    currency1: Currency.wrap(USDT),
+    fee: LPFeeLibrary.DYNAMIC_FEE_FLAG, // 0x800000, not a fee tier
+    tickSpacing: 1,
+    hooks: IHooks(0x0000113dCf4ADd69999Fad8F20F2b63F979bfcC0)
+});
+```
+
+## 读取当前费用
+
+`PoolKey.fee` 中存放的是动态标志，而不是费率。Hook 提供了一个只读函数，可按方向返回当前区块内兑换将支付的精确 LP 费用：
+
+```solidity
+function getFee(PoolKey calldata key) external view returns (uint24 feeE6ZeroForOne, uint24 feeE6OneForZero);
+```
+
+两个值都以 1e6 精度返回，与 v4 自身的费用单位一致。
+
+对于路由器和聚合器，这能大幅降低报价成本：可以在本地计算费用，而无需针对每种兑换规模逐一模拟。原因有两点：
+
+- **与规模无关。** 费用绝不取决于兑换数量，因此所有规模适用相同数值。`getFee` 从不读取兑换数量，也不会因此回滚。
+- **在区块内固定。** 两个值都根据下一笔兑换将使用的区块开始价格计算，因此每个资金池在每个区块中读取一次，就足以覆盖该区块内的所有报价。参见[区块价格缓存](/docs/protocols/uniswap-labs-hooks/stable-pair/concepts/block-price-caching)。
+
+两个方向的费用有所不同，且差异可能很大（在区间外时，其中一个方向的费用为零），因此应查询正在兑换的方向。
+
+如果资金池并非通过该 Hook 初始化，`getFee` 会因 `PoolNotInitialized` 而回滚。
+
+<Callout type="info">
+返回值有两点需要注意。第一，它仅表示 LP 费用：如果资金池启用了协议费用，v4 会将两者复合计算，先从输入中扣除协议费用，再从剩余部分扣除 LP 费用，并将合并费率向上舍入到整数 pip。第二，它是在价格影响之前计算的：费用数值是精确的，但实际执行价格仍取决于兑换经过的流动性。
+</Callout>
+
+## 执行兑换
+
+通过标准 v4 路由器或 `PoolManager` 解锁流程执行兑换。StablePair 不具备返回 delta 权限，因此不会更改兑换数量，只会覆盖费用。
+
+## 后续阅读
+
+- [动态费用](/docs/protocols/uniswap-labs-hooks/stable-pair/concepts/dynamic-fees)
+- [在 StablePair 上提供流动性](/docs/protocols/uniswap-labs-hooks/stable-pair/guides/provide-liquidity)

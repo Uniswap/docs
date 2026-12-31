@@ -1,0 +1,142 @@
+---
+title: 部署 Hook
+description: 通过在地址中编码权限并使用 HookMiner 模式来部署 Uniswap v4 Hook。
+---
+
+## Hook 标志位
+
+如[Hook 概念](/docs/protocols/v4/concepts/hooks)中所述，Hook 合约通过__在合约地址中编码其行为__来表明实现了哪些函数。`PoolManager` 根据这些权限，确定针对指定池调用哪些 Hook 函数。`PoolManager` 的部署地址见[此处](/docs/protocols/v4/deployments)。
+
+每个 Hook 函数（例如 `beforeSwap`）都对应一个特定的_标志位_。例如，`beforeSwap` 函数对应 [`BEFORE_SWAP_FLAG`](https://github.com/Uniswap/v4-core/blob/main/src/libraries/Hooks.sol#L37)，其值为 `1 << 7`。
+
+这些标志位对应 Hook 智能合约地址中的特定位；位值（1 或 0）表示相应标志为启用还是未启用。例如：
+
+Ethereum 地址长度为 20 字节（160 位）。例如，以下地址：
+
+```
+0x00000000000000000000000000000000000000C0
+```
+
+转换为二进制后为：
+
+```solidity
+0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 
+0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 
+0000 0000 0000 0000 0000 0000 1100 0000
+```
+
+二进制位从右向左排列，因此该地址末尾 8 位为 `1100 0000`，其中：
+
+第 1 位到第 6 位 = `0`
+
+第 7 位和第 8 位 = `1`
+
+`AFTER_SWAP` 标志由第 7 位表示；在示例合约地址中，该位设为 `1`。在 `PoolManager` 的兑换执行流程中，它会检查此标志，并调用 Hook 的 `afterSwap` 函数。
+
+同样，第 8 位也为 `1`，对应 `BEFORE_SWAP`，也就是 `beforeSwap` Hook 函数；在 `swap` 流程中，`PoolManager` 也会调用此函数。
+
+完整标志位列表见[此处](https://github.com/Uniswap/v4-core/blob/main/src/libraries/Hooks.sol)。
+
+## Hook 地址挖掘器
+
+由于权限编码在地址中，Hook 开发者必须根据特定模式_挖掘_地址。
+
+进行本地测试时，可以使用 Foundry 的 `deployCodeTo` cheatcode 将 Hook 合约部署到任意地址。 
+
+但要将 Hook 部署到实际网络，必须通过地址挖掘找到合适的部署地址。
+可以使用辅助库 [`HookMiner.sol`](https://github.com/Uniswap/v4-periphery/blob/main/src/utils/HookMiner.sol)挖掘符合要求的地址。
+
+下面通过 Foundry 脚本演示其用法。我们将使用[构建你的第一个 Hook](/docs/protocols/v4/guides/hooks/your-first-hook)中的 Points Hook 示例。
+
+首先为 Foundry 脚本设置合约并导入相关依赖项：
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import "forge-std/Script.sol";
+import {Hooks} from "v4-core/src/libraries/Hooks.sol";
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
+import {HookMiner} from "v4-periphery/src/utils/HookMiner.sol";
+
+import {Constants} from "./base/Constants.sol";
+import {PointsHook} from "../src/PointsHook.sol";
+
+/// @notice Mines the address and deploys the PointsHook.sol Hook contract
+contract PointsHookScript is Script, Constants {
+    function setUp() public {}
+
+    function run() public {
+```
+
+指定需要编码到地址中的标志位：
+
+```solidity
+uint160 flags = uint160(
+    Hooks.AFTER_ADD_LIQUIDITY_FLAG | Hooks.AFTER_SWAP_FLAG
+);
+```
+
+通过查找能生成包含所需 `flags` 的 Hook 地址的 `salt` 来挖掘地址；通过 Foundry 脚本部署时，请使用 Foundry 确定性部署器。大多数链上的 CREATE2_DEPLOYER 合约地址为 [0x4e59b44847b379578588920ca78fbf26c0b4956c](https://book.getfoundry.sh/guides/deterministic-deployments-using-create2#getting-started)。
+
+```solidity
+bytes memory constructorArgs = abi.encode(POOLMANAGER);
+(address hookAddress, bytes32 salt) =
+    HookMiner.find(CREATE2_DEPLOYER, flags, type(PointsHook).creationCode, constructorArgs);
+```
+
+<Callout title="CREATE2_DEPLOYER" type="note">
+- `CREATE2_DEPLOYER` 是用于部署 Hook 的地址。在 `forge test` 中，该地址为测试合约的 `address(this)` 或模拟调用所用地址。
+- 在 `forge script` 中，该地址应为 `0x4e59b44847b379578588920cA78FbF26c0B4956C`（CREATE2 Deployer Proxy）
+</Callout>
+
+有关使用 CREATE2 部署合约的详细信息，请参阅：[使用 CREATE2 部署合约](https://docs.openzeppelin.com/cli/2.8/deploying-with-create2)
+
+使用 `salt` 通过 CREATE2 部署 Hook，并将部署地址与挖掘得到的地址进行比较：
+
+```solidity
+vm.broadcast();
+PointsHook pointsHook = new PointsHook{salt: salt}(IPoolManager(POOLMANAGER));
+require(address(pointsHook) == hookAddress, "PointsHookScript: hook address mismatch");
+```
+
+## 完整的 Foundry 脚本合约
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import "forge-std/Script.sol";
+import {Hooks} from "v4-core/src/libraries/Hooks.sol";
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
+import {HookMiner} from "v4-periphery/src/utils/HookMiner.sol";
+
+import {Constants} from "./base/Constants.sol";
+import {PointsHook} from "../src/PointsHook.sol";
+
+/// @notice Mines the address and deploys the PointsHook.sol Hook contract
+contract PointsHookScript is Script, Constants {
+    function setUp() public {}
+
+    function run() public {
+        // hook contracts must have specific flags encoded in the address
+        uint160 flags = uint160(Hooks.AFTER_ADD_LIQUIDITY_FLAG | Hooks.AFTER_SWAP_FLAG);
+
+        // Mine a salt that will produce a hook address with the correct flags
+        bytes memory constructorArgs = abi.encode(POOLMANAGER);
+        (address hookAddress, bytes32 salt) =
+            HookMiner.find(CREATE2_DEPLOYER, flags, type(PointsHook).creationCode, constructorArgs);
+
+        // Deploy the hook using CREATE2
+        vm.broadcast();
+        PointsHook pointsHook = new PointsHook{salt: salt}(IPoolManager(POOLMANAGER));
+        require(address(pointsHook) == hookAddress, "PointsHookScript: hook address mismatch");
+    }
+}
+```
+
+## 让你的 Hook 进入路由
+
+部分 Hook 需要经过 Uniswap Labs 审核，其所在的池才会被路由纳入考虑。请查看[路由标准](https://support.uniswap.org/hc/en-us/articles/48291859140621-Routing-for-hooked-pools)；如果你的 Hook 需要审核，请[提交 Hook](/hook-allowlist)。
+
+如需开发者支持，请通过 <HelpCenter topic="hooks">帮助表单</HelpCenter> 联系我们的团队。

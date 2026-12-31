@@ -1,0 +1,80 @@
+---
+title: 减少流动性（v3）
+description: 减少现有 Uniswap v3 头寸的流动性，并使用 PositionManager 收取返还的代币数量。
+---
+
+继续本节之前，请先阅读[配置合约](/docs/protocols/v3/guides/managing-liquidity/getting-started)。
+
+此处我们减少头寸中的流动性，但不将其全部取出。
+
+- 本示例假设合约已持有头寸 NFT，并要求调用地址与将头寸 NFT 存入本合约的地址相同。
+
+- 在生产环境中，应调整 `amount0Min` 和 `amount1Min` 以提供滑点保护。
+
+## 减少流动性
+
+```solidity
+    /// @notice A function that decreases the current liquidity by half. An example to show how to call the `decreaseLiquidity` function defined in periphery.
+    /// @param tokenId The id of the erc721 token
+    /// @return amount0 The amount received back in token0
+    /// @return amount1 The amount returned back in token1
+    function decreaseLiquidityInHalf(uint256 tokenId) external returns (uint256 amount0, uint256 amount1) {
+        // caller must be the owner of the NFT
+        require(msg.sender == deposits[tokenId].owner, 'Not the owner');
+        // get liquidity data for tokenId
+        uint128 liquidity = deposits[tokenId].liquidity;
+        uint128 halfLiquidity = liquidity / 2;
+
+        // amount0Min and amount1Min are price slippage checks
+        // if the amount received after burning is not greater than these minimums, transaction will fail
+        INonfungiblePositionManager.DecreaseLiquidityParams memory params =
+            INonfungiblePositionManager.DecreaseLiquidityParams({
+                tokenId: tokenId,
+                liquidity: halfLiquidity,
+                amount0Min: 0,
+                amount1Min: 0,
+                deadline: block.timestamp
+            });
+
+        nonfungiblePositionManager.decreaseLiquidity(params);
+
+        (amount0, amount1) = nonfungiblePositionManager.collect(
+            INonfungiblePositionManager.CollectParams({
+                tokenId: tokenId,
+                recipient: address(this),
+                amount0Max: type(uint128).max,
+                amount1Max: type(uint128).max
+            })
+        );
+
+        //send liquidity back to owner
+        _sendToOwner(tokenId, amount0, amount1);
+    }
+```
+
+## 向调用地址发送手续费
+
+此内部辅助函数会将任何代币（手续费或头寸代币）发送给 NFT 的所有者。
+
+在 `_sendToOwner` 中，我们将上一个函数中已填入的应付手续费数量作为参数传给 `safeTransfer`，由它将手续费转给 `owner`。
+
+```solidity
+    /// @notice Transfers funds to owner of NFT
+    /// @param tokenId The id of the erc721
+    /// @param amount0 The amount of token0
+    /// @param amount1 The amount of token1
+    function _sendToOwner(
+        uint256 tokenId,
+        uint256 amount0,
+        uint256 amount1
+    ) internal {
+        // get owner of contract
+        address owner = deposits[tokenId].owner;
+
+        address token0 = deposits[tokenId].token0;
+        address token1 = deposits[tokenId].token1;
+        // send collected fees to owner
+        TransferHelper.safeTransfer(token0, owner, amount0);
+        TransferHelper.safeTransfer(token1, owner, amount1);
+    }
+```

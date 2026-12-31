@@ -1,0 +1,88 @@
+---
+title: 部署智能合约
+description: 使用 Foundry 在 Unichain 上部署智能合约，并在 Uniscan 上验证合约。
+---
+
+使用 Foundry 在 Unichain 上部署智能合约，然后在 Uniscan 上验证部署。
+
+## 要求
+
+> 需要在 Unichain 上持有 ETH。请参阅[在 Unichain 上获取资金](/docs/unichain/getting-started/get-funds-on-unichain)。
+
+1. 本指南使用 [foundry](https://www.getfoundry.sh) 进行部署。运行以下命令安装：
+
+    ```bash
+    curl -L https://foundry.paradigm.xyz | bash
+    ```
+
+    运行以下命令验证安装：
+    ```bash
+    forge --version
+    ```
+
+2. 将 Unichain 添加到你的 `foundry.toml`
+    ```toml
+    [rpc_endpoints]
+    unichain = "https://sepolia.unichain.org"
+    ```
+
+## 部署步骤
+
+由于 *Unichain* 与 EVM 等效，foundry 命令应能按预期工作。主要区别在于网络 URL。多数情况下，使用 `--rpc-url unichain` 即可。
+
+### 1. 进入智能合约项目目录
+    ```bash
+    cd path/to/your/project
+    ```
+
+### 2. 部署智能合约
+    > 你的私钥对应的账户应在 Unichain 网络上持有 ETH。此操作会创建一笔交易，并需要支付 gas 费。
+    ```bash
+    forge create src/{YourContract}.sol:{ContractName} --rpc-url unichain --private-key {YourPrivateKey}
+    ```
+
+### 3. 验证合约
+    从 [Etherscan](https://etherscan.io/apis) 获取 API 密钥。Etherscan API V2 密钥可用于 Unichain 主网和 Unichain Sepolia；这两个网络都在[支持的链列表](https://docs.etherscan.io/supported-chains)中。
+
+    你可以通过以下两种方式验证合约：
+    - 部署期间
+    - 部署后
+
+    部署期间，添加以下标志：
+    ```bash
+    --etherscan-api-key {API_KEY} --verify
+    ```
+
+    部署后运行：
+    ```bash
+    forge verify-contract \
+        --chain-id 1301 \
+        --num-of-optimizations 200 \
+        --watch \
+        --constructor-args $(cast abi-encode "constructor(string,string,uint256,uint256)" "ForgeUSD" "FUSD" 18 1000000000000000000000) \
+        --etherscan-api-key {your_etherscan_api_key} \
+        --compiler-version {v0.8.20+commit.a1b79de} \
+        {the_contract_address} \
+        src/{YourContract}.sol:{ContractName}
+    ```
+    [forge verify-contract](https://www.getfoundry.sh/reference/forge/verify-contract)
+
+更多信息请参阅[此处](https://www.getfoundry.sh/guides/deploying-contracts)，或查看[其他部署选项](https://www.getfoundry.sh/reference/forge/create)。
+
+## 部署示例
+
+请参阅[部署 SuperchainERC20 代币](/docs/unichain/guides/deploy-a-superchain-erc20)。
+
+## 最佳实践
+
+### 验证
+建议在部署期间验证合约，因为此时已知编译参数。
+
+### 编写脚本
+对于复杂部署（多个合约、复杂的构造函数参数，或创建后调用的模式），请使用 Foundry 的 [Solidity 脚本](https://www.getfoundry.sh/forge/scripting)。
+
+## 后续步骤
+
+- [部署 SuperchainERC20 代币](/docs/unichain/guides/deploy-a-superchain-erc20)
+- [创建池并添加流动性](/docs/unichain/guides/create-a-pool)
+- [查看 Unichain 合约地址](/docs/unichain/technical-information/contract-addresses)

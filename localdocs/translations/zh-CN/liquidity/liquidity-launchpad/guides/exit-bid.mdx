@@ -1,0 +1,257 @@
+---
+title: 退出并领取代币
+description: 在 Uniswap 连续清算拍卖生命周期中退出被超越的头寸，并领取已购代币。
+---
+
+本节将介绍如何退出 CCA 拍卖中的投标并领取已购代币。
+
+## 前置条件
+本指南接续[上一节](/docs/liquidity/liquidity-launchpad/guides/price-discovery)。假定你已基本了解 CCA 拍卖机制和 Solidity。
+
+## 第 1 步：查看当前拍卖状态
+目前我们已经部署了一个 CCA 合约，并向其提交了一笔投标。我们是拍卖中的唯一竞拍者，拍卖清算价格等于我们的最高价格。现在修改脚本，再添加一笔投标，使其超过第一笔投标，并演示如何退出这两笔投标。
+
+## 第 2 步：退出被超越的头寸
+为方便起见，以下是上一节中的脚本：
+```solidity
+contract ExampleCCABidScript is Script {
+    function setUp() public {}
+
+    function run() public {
+        vm.startBroadcast();
+
+        ContinuousClearingAuction auction = ContinuousClearingAuction(vm.envAddress("AUCTION_ADDRESS"));
+
+        uint256 maxPrice = auction.floorPrice() + auction.tickSpacing(); // Bid at the next possible price
+        uint256 amountRequired = (maxPrice * uint256(auction.totalSupply())) >> 96;
+        uint128 amount = uint128(amountRequired);
+        address owner = vm.envAddress("DEPLOYER"); // The deployer is the owner of the bid by default
+
+        uint256 bidId = auction.submitBid{value: amount}(maxPrice, amount, owner, bytes(""));
+        console2.log("Bid submitted with ID:", bidId);
+
+        vm.roll(block.number + 1);
+
+        auction.checkpoint();
+        console2.log("checkpoint clearingPrice:", auction.clearingPrice());
+
+        vm.stopBroadcast();
+    }
+}
+```
+
+现在在第一笔投标之后，再向拍卖提交一笔投标。第二笔投标的价格会高于第一笔，但与第一笔不同，它不会存入足够的 ETH 将拍卖清算价格提高到这一新价格。第二笔投标会足以将清算价格推高并超过第一笔投标，但不足以将清算价格推高到第二笔投标的最高价格。
+
+```solidity
+    function run() public {
+        vm.startBroadcast();
+
+        ContinuousClearingAuction auction = ContinuousClearingAuction(vm.envAddress("AUCTION_ADDRESS"));
+
+        uint256 maxPrice = auction.floorPrice() + auction.tickSpacing(); // Bid at the next possible price
+        uint256 amountRequired = (maxPrice * uint256(auction.totalSupply())) >> 96;
+        uint128 amount = uint128(amountRequired);
+        address owner = vm.envAddress("DEPLOYER"); // The deployer is the owner of the bid by default
+
+        uint256 bidId = auction.submitBid{value: amount}(maxPrice, amount, owner, bytes(""));
+        console2.log("First bid submitted with ID:", bidId);
+
+        vm.roll(block.number + 1);
+        auction.checkpoint();
+        console2.log("checkpoint clearingPrice after first bid:", auction.clearingPrice());
+
+        maxPrice = auction.floorPrice() + 2 * auction.tickSpacing(); // Bid at a higher price than the first one
+        amountRequired = (maxPrice * uint256(auction.totalSupply())) >> 96;
+        // Deposit ~90% the amount of ETH required so the clearing price ends up somewhere between the first and second bid's max prices.
+        amount = uint128(amountRequired * 9 / 10);
+
+        bidId = auction.submitBid{value: amount}(maxPrice, amount, owner, bytes(""));
+        console2.log("Second bid submitted with ID:", bidId);
+
+        vm.roll(block.number + 1);
+        auction.checkpoint();
+        console2.log("checkpoint clearingPrice after second bid:", auction.clearingPrice());
+
+        vm.stopBroadcast();
+    }
+}
+```
+
+可以使用以下命令运行脚本：
+```bash
+AUCTION_ADDRESS=<auction address> forge script scripts/ExampleCCABidScript.s.sol:ExampleCCABidScript \
+--rpc-url http://localhost:8545 --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 --broadcast -vvvv --slow
+```
+
+你会在控制台中看到以下日志：
+```text
+== Logs ==
+  First bid submitted with ID: 0
+  checkpoint clearingPrice after first bid: 158456325028528668016640
+  Second bid submitted with ID: 1
+  checkpoint clearingPrice after second bid: 215207282483414186944057
+```
+
+很好！我们已成功向拍卖提交两笔投标，目前拍卖清算价格为 `215207282483414186944057`。
+
+### 部分填充与完全填充的投标
+拍卖中的投标可能会经历部分填充和完全填充阶段。
+
+概括来说，清算价格等于投标最高价格时，该投标处于“部分填充”状态。清算价格严格低于投标最高价格时，该投标处于“完全填充”状态。清算价格高于投标最高价格后，该投标会被超越，并停止购买代币。
+
+此时，拍卖中的两笔投标状态如下：
+| Checkpoint | 投标 0（最高价格：1:1e6） | 投标 1（最高价格：1:2e6） |
+|----------------|------------------------------------|---------------------------|
+| Checkpoint 0（79228162514264334008320） | 未提交 | 未提交 |
+| Checkpoint 1（158456325028528668016640） | 部分填充 | 未提交 |
+| Checkpoint 2（215207282483414186944057） | 被超越 | 完全填充 |
+
+第一笔投标处于部分填充状态，因为在 checkpoint 1 时，拍卖清算价格等于该投标的最高价格。第二笔投标处于完全填充状态，因为在 checkpoint 2 时，拍卖清算价格严格低于该投标最高价格（215207282483414186944057 < 237684487542793002024960），也就是（2.7e-06 < 3e-06）。
+
+在 checkpoint 2 时，第一笔投标被视为 `outbid`，可以退出拍卖。它只参与了一个区块，剩余 ETH 可以退还给 `owner`。
+
+在脚本末尾追加以下代码，退出第一笔投标：
+```solidity
+    function run() public {
+        // All the code from the previous script...
+
+        uint64 lastCheckpointedBlock = auction.lastCheckpointedBlock();
+
+        uint256 ownerBalanceBefore = address(owner).balance;
+        auction.exitPartiallyFilledBid(0, uint64(firstCheckpointBlock), lastCheckpointedBlock);
+        console2.log("Bid 0 exited");
+        console2.log("Refunded ETH:", address(owner).balance - ownerBalanceBefore);
+
+        Bid memory bid = auction.bids(0);
+        console2.log("Bid 0 tokensFilled:", bid.tokensFilled);
+        console2.log("Bid 0 exitedBlock:", bid.exitedBlock);
+    }
+}
+```
+
+运行脚本会输出：
+```text
+== Logs ==
+  First bid submitted with ID: 0
+  checkpoint clearingPrice after first bid: 158456325028528668016640
+  Second bid submitted with ID: 1
+  checkpoint clearingPrice after second bid: 215641168133582360708057
+  Bid 0 exited
+  Refunded ETH: 1995999999999999909677
+  Bid 0 tokensFilled: 2000000000000000000000000
+  Bid 0 exitedBlock: 5
+```
+
+第一笔投标成功退出，剩余 ETH 可以退还给 `owner`。它购买了 `2000000000000000000000000` wei 的代币（2,000,000 枚），并在区块 `5` 退出。
+
+由于拍卖尚未结束，第二笔投标的最高价格仍高于拍卖清算价格，因此目前还不能退出。
+
+拍卖结束且到达 `claimBlock` 后，两笔投标都可以领取已购代币。
+
+## 第 3 步：领取已购代币
+领取代币之前必须先退出投标。现在将区块快进到拍卖结束，以便退出第二笔投标并领取两笔投标的代币。
+
+在脚本末尾追加以下代码：
+
+```solidity
+    function run() public {
+        // All the code from the previous script...
+
+        vm.roll(auction.endBlock());
+        ownerBalanceBefore = address(owner).balance;
+        auction.exitBid(1); // Exit the second bid
+        console2.log("Bid 1 exited");
+        console2.log("Refunded ETH:", address(owner).balance - ownerBalanceBefore);
+        bid = auction.bids(1);
+        console2.log("Bid 1 exitedBlock:", bid.exitedBlock);
+
+        vm.roll(auction.claimBlock());
+        uint256 ownerTokenBalanceBefore = auction.token().balanceOf(owner);
+        auction.claimTokens(0);
+        uint256 ownerTokenBalanceAfter = auction.token().balanceOf(owner);
+        console2.log("Bid 0 tokens claimed:", ownerTokenBalanceAfter - ownerTokenBalanceBefore, (ownerTokenBalanceAfter - ownerTokenBalanceBefore) / 1e18);
+        
+        ownerTokenBalanceBefore = auction.token().balanceOf(owner);
+        auction.claimTokens(1);
+        ownerTokenBalanceAfter = auction.token().balanceOf(owner);
+        console2.log("Bid 1 tokens claimed:", ownerTokenBalanceAfter - ownerTokenBalanceBefore, (ownerTokenBalanceAfter - ownerTokenBalanceBefore) / 1e18);
+
+        vm.stopBroadcast();
+    }
+}
+```
+
+运行脚本会输出：
+```text
+  Bid 0 exited
+  Refunded ETH: 1995999999999999909677
+  Bid 0 exitedBlock: 4
+  Bid 1 exited
+  Refunded ETH: 0
+  Bid 1 exitedBlock: 100
+  Bid 0 tokens claimed: 2000000000000000000000000 2000000
+  Bid 1 tokens claimed: 993999999999999999999999459 993999999
+```
+
+第二笔投标在整个拍卖期间都处于完全填充状态，因此退还的 ETH 为 0。
+第一笔和第二笔投标分别领取了 `2,000,000` 和 `993,999,999` 枚代币。拍卖结束后，任何未售出的代币都可以提取到 `tokensRecipient`。
+
+### 提取未售出代币
+拍卖结束时，任何人都可以调用 `sweepUnsoldTokens`，将所有未售出的代币提取回预先配置的 `tokensRecipient`。
+
+```solidity
+    function run() public {
+        // All the code from the previous script...
+
+        uint256 tokensRecipientBalanceBefore = auction.token().balanceOf(auction.tokensRecipient());
+        auction.sweepUnsoldTokens();
+        uint256 tokensRecipientBalanceAfter = auction.token().balanceOf(auction.tokensRecipient());
+        console2.log("Unsold tokens swept:", tokensRecipientBalanceAfter - tokensRecipientBalanceBefore, (tokensRecipientBalanceAfter - tokensRecipientBalanceBefore) / 1e18);
+
+        vm.stopBroadcast();
+    }
+```
+
+运行脚本会输出：
+```text
+Unsold tokens swept: 4000000000000000000000540 4000000
+```
+
+输出显示，`4,000,000` 枚未售出代币已提取到 `tokensRecipient`。
+
+### 提取筹集的币种
+拍卖结束时，任何人都可以调用 `sweepCurrency`，将所有筹集的币种提取回预先配置的 `currencyRecipient`。
+
+```solidity
+    function run() public {
+        // All the code from the previous script...
+
+        uint256 fundsRecipientBalanceBefore = address(auction.fundsRecipient()).balance;
+        auction.sweepCurrency();
+        uint256 fundsRecipientBalanceAfter = address(auction.fundsRecipient()).balance;
+        console2.log("Currency swept:", fundsRecipientBalanceAfter - fundsRecipientBalanceBefore, (fundsRecipientBalanceAfter - fundsRecipientBalanceBefore) / 1e18);
+    }
+```
+
+运行脚本会输出：
+```text
+Currency swept: 2703999999999999877637 2703
+```
+
+输出显示，筹集的币种已提取到 `fundsRecipient`。
+
+## 验证
+
+确认以下生命周期操作均按顺序成功：`exitPartiallyFilledBid`、`exitBid`、`claimTokens`、`sweepUnsoldTokens` 和 `sweepCurrency`。
+
+## 后续步骤
+本节结束了 CCA 拍卖机制入门指南。我们介绍了：
+- 如何设置本地开发环境
+- 如何配置 CCA 拍卖
+- 提交投标和理解价格发现
+- 退出投标和领取代币
+- 提取未售出代币和筹集的全部币种
+
+更多详情请参阅 [CCA 拍卖机制](/docs/liquidity/liquidity-launchpad/concepts/cca)。
+
+此外，这些合约均已开源，并采用 MIT 许可证。合约源代码位于 [GitHub 代码库](https://github.com/Uniswap/continuous-clearing-auction)。

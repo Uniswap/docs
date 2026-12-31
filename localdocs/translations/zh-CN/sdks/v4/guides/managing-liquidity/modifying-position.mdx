@@ -1,0 +1,394 @@
+---
+description: 使用 SDK multicall 参数为 Uniswap v4 头寸添加或移除流动性。
+title: 添加和移除流动性
+---
+
+本指南将介绍：
+
+1. **设置流动性操作** - 准备为 v4 头寸添加或移除流动性，包括获取头寸详情、处理原生 ETH 与 ERC20 代币，以及配置 Permit2 以授权 ERC20 代币。
+2. **为现有头寸添加流动性** - 使用 v4 SDK 和 `addCallParameters` 增加流动性、处理包含原生 ETH 的头寸，并通过 PositionManager multicall 执行交易。
+3. **从头寸中移除流动性** - 使用 `removeCallParameters` 减少流动性或完全退出头寸，并处理按比例提取和代币收取。
+
+本指南使用以下 Uniswap 软件包：
+
+- [`@uniswap/v4-sdk`](https://www.npmjs.com/package/@uniswap/v4-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+
+## v4 架构和主要变更
+
+### 原生 ETH 处理
+
+与 v3 不同，Uniswap v4 原生支持 ETH，无需将其包装为 WETH。这需要在 SDK 中进行特殊处理：
+
+```typescript
+// ✅ Correct: Using Ether.onChain() for native ETH
+const token0 = Ether.onChain(chainId)
+```
+
+### Position Manager multicall
+
+所有 v4 头寸操作都使用 `PositionManager` 合约的 `multicall` 函数，并传入编码后的操作序列：
+
+```typescript
+const { calldata, value } = V4PositionManager.addCallParameters(position, options)
+
+await walletClient.writeContract({
+  address: POSITION_MANAGER_ADDRESS,
+  functionName: 'multicall',
+  args: [[calldata]],
+  value: BigInt(value),
+})
+```
+
+## 为现有头寸添加流动性
+
+### 原理：IncreaseLiquidityOptions
+
+为现有头寸添加流动性时，我们使用 `IncreaseLiquidityOptions`，它组合了：
+
+- `CommonOptions`：滑点、截止时间、hookData
+- `ModifyPositionSpecificOptions`：tokenId
+- `CommonAddLiquidityOptions`：useNative、batchPermit
+
+### 步骤 1：获取头寸详情
+
+```typescript
+interface PositionDetails {
+  tokenId: bigint
+  tickLower: number
+  tickUpper: number
+  liquidity: bigint
+  poolKey: {
+    currency0: Address
+    currency1: Address
+    fee: number
+    tickSpacing: number
+    hooks: Address
+  }
+  token0: Currency // Can be Ether or Token
+  token1: Token // Always Token in current implementation
+  currentTick: number
+  sqrtPriceX96: string
+  poolLiquidity: string
+}
+
+async function getPositionDetails(tokenId: bigint): Promise<PositionDetails> {
+  // Fetch position info from PositionManager
+  const [poolKey, infoValue] = await publicClient.readContract({
+    address: POSITION_MANAGER_ADDRESS,
+    abi: POSITION_MANAGER_ABI,
+    functionName: 'getPoolAndPositionInfo',
+    args: [tokenId],
+  })
+
+  // Create proper Currency instances
+  let token0: Currency
+  if (isNativeETH(poolKey.currency0)) {
+    token0 = Ether.onChain(chainId)
+  } else {
+    const decimals0 = await fetchTokenDecimals(poolKey.currency0)
+    const symbol0 = await getTokenSymbol(poolKey.currency0)
+    token0 = new Token(chainId, poolKey.currency0, decimals0, symbol0)
+  }
+
+  const token1 = new Token(chainId, poolKey.currency1, decimals1, symbol1)
+
+  return {
+    tokenId,
+    tickLower: infoValue.tickLower,
+    tickUpper: infoValue.tickUpper,
+    liquidity: infoValue.liquidity,
+    poolKey,
+    token0,
+    token1,
+    // ... other fields
+  }
+}
+```
+
+### 步骤 2：配置 Permit2（推荐）
+
+```typescript
+const PERMIT2_TYPES = {
+  PermitDetails: [
+    { name: 'token', type: 'address' },
+    { name: 'amount', type: 'uint160' },
+    { name: 'expiration', type: 'uint48' },
+    { name: 'nonce', type: 'uint48' },
+  ],
+  PermitBatch: [
+    { name: 'details', type: 'PermitDetails[]' },
+    { name: 'spender', type: 'address' },
+    { name: 'sigDeadline', type: 'uint256' },
+  ],
+}
+
+async function configurePermit2(positionDetails: EnhancedPositionDetails, deadline: number) {
+  const permitDetails = []
+
+  // Add token1 (always ERC20)
+  const [, , nonce1] = await publicClient.readContract({
+    address: PERMIT2_ADDRESS,
+    abi: PERMIT2_ABI,
+    functionName: 'allowance',
+    args: [userAddress, positionDetails.token1.address, POSITION_MANAGER_ADDRESS],
+  })
+
+  permitDetails.push({
+    token: positionDetails.token1.address,
+    amount: (2n ** 160n - 1n).toString(),
+    expiration: deadline.toString(),
+    nonce: nonce1.toString(),
+  })
+
+  // Add token0 only if it's not native ETH
+  if (!positionDetails.token0.isNative) {
+    const [, , nonce0] = await publicClient.readContract({
+      address: PERMIT2_ADDRESS,
+      abi: PERMIT2_ABI,
+      functionName: 'allowance',
+      args: [userAddress, (positionDetails.token0 as Token).address, POSITION_MANAGER_ADDRESS],
+    })
+
+    permitDetails.push({
+      token: (positionDetails.token0 as Token).address,
+      amount: (2n ** 160n - 1n).toString(),
+      expiration: deadline.toString(),
+      nonce: nonce0.toString(),
+    })
+  }
+
+  const permitData = {
+    details: permitDetails,
+    spender: POSITION_MANAGER_ADDRESS,
+    sigDeadline: deadline.toString(),
+  }
+
+  // Sign Permit2 data
+  const signature = await walletClient.signTypedData({
+    account,
+    domain: {
+      name: 'Permit2',
+      chainId,
+      verifyingContract: PERMIT2_ADDRESS,
+    },
+    types: PERMIT2_TYPES,
+    primaryType: 'PermitBatch',
+    message: permitData,
+  })
+
+  return {
+    owner: userAddress,
+    permitBatch: permitData,
+    signature,
+  }
+}
+```
+
+### 步骤 3：创建头寸并添加流动性
+
+```typescript
+async function addLiquidityToPosition(
+  positionDetails: EnhancedPositionDetails,
+  amount0: string,
+  amount1: string,
+  slippageTolerance: number = 0.05
+) {
+  // Create Pool instance
+  const pool = new Pool(
+    positionDetails.token0,
+    positionDetails.token1,
+    positionDetails.poolKey.fee,
+    positionDetails.poolKey.tickSpacing,
+    positionDetails.poolKey.hooks,
+    positionDetails.sqrtPriceX96,
+    positionDetails.poolLiquidity,
+    positionDetails.currentTick
+  )
+
+  // Create currency amounts
+  const amount0Currency = CurrencyAmount.fromRawAmount(positionDetails.token0, amount0)
+  const amount1Currency = CurrencyAmount.fromRawAmount(positionDetails.token1, amount1)
+
+  // Create Position from amounts
+  const position = Position.fromAmounts({
+    pool,
+    tickLower: positionDetails.tickLower,
+    tickUpper: positionDetails.tickUpper,
+    amount0: amount0Currency.quotient,
+    amount1: amount1Currency.quotient,
+    useFullPrecision: true,
+  })
+
+  // Configure options
+  const slippagePct = new Percent(Math.floor(slippageTolerance * 100), 10_000)
+  const deadline = Math.floor(Date.now() / 1000) + 1200 // 20 minutes
+
+  const addOptions: AddLiquidityOptions = {
+    // CommonOptions
+    slippageTolerance: slippagePct,
+    deadline: deadline.toString(),
+    hookData: '0x',
+
+    // ModifyPositionSpecificOptions
+    tokenId: positionDetails.tokenId.toString(),
+
+    // CommonAddLiquidityOptions
+    ...(positionDetails.token0.isNative && { useNative: Ether.onChain(chainId) }),
+    batchPermit: await configurePermit2(positionDetails, deadline),
+  }
+
+  // Generate calldata and execute
+  const { calldata, value } = V4PositionManager.addCallParameters(position, addOptions)
+
+  const txHash = await walletClient.writeContract({
+    account,
+    address: POSITION_MANAGER_ADDRESS,
+    chain: unichain,
+    abi: POSITION_MANAGER_ABI,
+    functionName: 'multicall',
+    args: [[calldata]],
+    value: BigInt(value.toString()),
+  })
+
+  return { txHash, addedAmounts: { amount0, amount1 } }
+}
+```
+
+## 从头寸中移除流动性
+
+### 原理：RemoveLiquidityOptions
+
+移除流动性时，我们使用 `RemoveLiquidityOptions`，其中包括：
+
+- `CommonOptions`：滑点、截止时间、hookData
+- `ModifyPositionSpecificOptions`：tokenId
+- `RemoveLiquiditySpecificOptions`：liquidityPercentage、burnToken、permit
+
+### 步骤 1：计算要移除的流动性
+
+```typescript
+function calculateLiquidityToRemove(
+  currentLiquidity: bigint,
+  percentageToRemove: number // 0.25 = 25%, 1.0 = 100%
+): {
+  liquidityToRemove: bigint
+  liquidityPercentage: Percent
+} {
+  const liquidityToRemove = (currentLiquidity * BigInt(Math.floor(percentageToRemove * 10000))) / 10000n
+  const liquidityPercentage = new Percent(Math.floor(percentageToRemove * 100), 100)
+
+  return { liquidityToRemove, liquidityPercentage }
+}
+```
+
+### 步骤 2：实现移除流动性
+
+```typescript
+async function removeLiquidityFromPosition(
+  positionDetails: EnhancedPositionDetails,
+  percentageToRemove: number, // 0.25 = 25%, 1.0 = 100%
+  slippageTolerance: number = 0.05,
+  burnTokenIfEmpty: boolean = false
+) {
+  const { liquidityToRemove, liquidityPercentage } = calculateLiquidityToRemove(
+    positionDetails.liquidity,
+    percentageToRemove
+  )
+
+  // Create Pool instance
+  const pool = new Pool(
+    positionDetails.token0,
+    positionDetails.token1,
+    positionDetails.poolKey.fee,
+    positionDetails.poolKey.tickSpacing,
+    positionDetails.poolKey.hooks,
+    positionDetails.sqrtPriceX96,
+    positionDetails.poolLiquidity,
+    positionDetails.currentTick
+  )
+
+  // Create Position instance with current liquidity
+  const position = new Position({
+    pool,
+    tickLower: positionDetails.tickLower,
+    tickUpper: positionDetails.tickUpper,
+    liquidity: positionDetails.liquidity.toString(),
+  })
+
+  // Configure remove options
+  const slippagePct = new Percent(Math.floor(slippageTolerance * 100), 10_000)
+  const deadline = Math.floor(Date.now() / 1000) + 1200
+
+  const removeOptions: RemoveLiquidityOptions = {
+    // CommonOptions
+    slippageTolerance: slippagePct,
+    deadline: deadline.toString(),
+    hookData: '0x',
+
+    // ModifyPositionSpecificOptions
+    tokenId: positionDetails.tokenId.toString(),
+
+    // RemoveLiquiditySpecificOptions
+    liquidityPercentage,
+    burnToken: burnTokenIfEmpty && percentageToRemove === 1.0,
+    // permit: optional NFT permit if transaction sender doesn't own the NFT
+  }
+
+  // Generate calldata and execute
+  const { calldata, value } = V4PositionManager.removeCallParameters(position, removeOptions)
+
+  const txHash = await walletClient.writeContract({
+    account,
+    address: POSITION_MANAGER_ADDRESS,
+    chain: unichain,
+    abi: POSITION_MANAGER_ABI,
+    functionName: 'multicall',
+    args: [[calldata]],
+    value: BigInt(value.toString()),
+  })
+
+  return {
+    txHash,
+    removedLiquidity: liquidityToRemove,
+    percentageRemoved: percentageToRemove,
+    tokenBurned: burnTokenIfEmpty && percentageToRemove === 1.0,
+  }
+}
+```
+
+## 完整示例：添加/移除流动性的工作流
+
+```typescript
+async function completeAddRemoveWorkflow() {
+  const tokenId = 123456n
+
+  // 1. Fetch position details
+  const positionDetails = await getPositionDetails(tokenId)
+  console.log(`Position: ${positionDetails.token0.symbol}/${positionDetails.token1.symbol}`)
+
+  // 2. Add liquidity
+  const addResult = await addLiquidityToPosition(
+    positionDetails,
+    '1000000000000000', // 0.001 ETH
+    '1000000', // 1 USDC
+    0.05 // 5% slippage
+  )
+  console.log(`Added liquidity: ${addResult.txHash}`)
+
+  // 3. Wait and verify
+  await new Promise((resolve) => setTimeout(resolve, 5000))
+  const updatedPosition = await getPositionDetails(tokenId)
+
+  // 4. Remove 50% of liquidity
+  const removeResult = await removeLiquidityFromPosition(
+    updatedPosition,
+    0.5, // 50%
+    0.05, // 5% slippage
+    false // don't burn token
+  )
+  console.log(`Removed 50% liquidity: ${removeResult.txHash}`)
+
+  return { addResult, removeResult }
+}
+```

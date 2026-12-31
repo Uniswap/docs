@@ -1,0 +1,36 @@
+---
+title: 在 Unichain 上获取资金
+description: 将 ETH 跨链转入 Unichain 主网或 Sepolia，并为开发和测试准备钱包资金。
+---
+
+## 通过 Uniswap 跨链转入资金
+在 Unichain 上获取资金最简单的方式，是在 Uniswap 界面中从 Ethereum 主网跨链转入。连接钱包，在 Ethereum 主网上选择 ETH 作为输入代币，并选择 ETH 作为 Unichain 上的输出代币。
+
+请在 [Uniswap 界面](https://app.uniswap.org/swap?chain=mainnet&outputChain=unichain&inputCurrency=NATIVE&outputCurrency=NATIVE)中查看。
+<p align="center">
+  <a href="https://app.uniswap.org/swap?chain=mainnet&outputChain=unichain&inputCurrency=NATIVE&outputCurrency=NATIVE" target="_blank">
+    <img src="/unichain/bridge_w_uniswap.png" alt="在 Uniswap 界面中将 ETH 从 Ethereum 跨链转入 Unichain" width="600" />
+  </a>
+</p>
+
+## 使用合作方界面跨链转入
+许多生态合作方都提供通往 Unichain 的跨链桥。详情请查看[跨链页面](https://www.unichain.org/bridge)。
+
+## 直接使用规范桥
+你也可以直接向 Unichain 规范桥合约发送 ETH，为 Unichain 钱包充值：
+
+| | 操作说明 | 主网 | Sepolia |
+|---| --- | --- | --- |
+| 1 | 确认钱包已切换到正确的网络 | Chain ID 1 | Chain ID 11155111  |
+| 2 | 向跨链桥合约发送 ETH | [0x81014F44b0a345033bB2b3B21C7a1A308B35fEeA](https://etherscan.io/address/0x81014F44b0a345033bB2b3B21C7a1A308B35fEeA) | [0xea58fcA6849d79EAd1f26608855c2D6407d54Ce2](https://sepolia.etherscan.io/address/0xea58fcA6849d79EAd1f26608855c2D6407d54Ce2) |
+| 3 | 在你选择的区块浏览器中查看交易 | [https://etherscan.io](https://etherscan.io/) | [https://sepolia.etherscan.io](https://sepolia.etherscan.io/) |
+| 4 | 将钱包切换到 Unichain。几分钟后，你应该就能在那里看到 ETH | Chain ID 130 (Unichain Mainnet) | Chain ID 1301 (Unichain Sepolia) |
+
+## 使用 Unichain Sepolia 水龙头
+开发和测试时，可以使用服务提供商的水龙头，直接在 Unichain Sepolia 上获取测试网资金。详情请参阅[水龙头页面](/docs/unichain/tools/faucets)。
+
+## 后续步骤
+
+- [先设置钱包](/docs/unichain/getting-started/setting-up-a-wallet)
+- [运行自己的 Unichain 节点](/docs/unichain/getting-started/set-up-a-node)
+- [了解合作方提供的跨链桥选项](/docs/unichain/tools/bridges)

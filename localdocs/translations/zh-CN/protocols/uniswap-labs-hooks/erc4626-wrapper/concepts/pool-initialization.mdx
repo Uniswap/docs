@@ -1,0 +1,16 @@
+---
+title: 资金池初始化
+description: 了解 ERC4626WrapperHook 在 wrapper 资金池创建前强制执行的条件，以及兑换方向如何对应包装或解包。
+---
+
+`_beforeInitialize` 会在池创建前强制执行两个条件：
+
+1. `currency0` 和 `currency1` 必须按 `wrapZeroForOne` 确定的顺序分别为包装货币和底层货币（`InvalidPoolToken`）。
+2. `fee == 0`（`InvalidPoolFee`）。
+
+构造函数会将 `wrapZeroForOne` 设为不可变值 `underlyingCurrency < wrapperCurrency`（按地址比较）。它记录哪个代币是 `currency0`：
+
+- `wrapZeroForOne == true`：`currency0` 是底层货币，`currency1` 是包装货币。`zeroForOne` 兑换会进行包装。
+- `wrapZeroForOne == false`：`currency0` 是包装货币，`currency1` 是底层货币。`zeroForOne` 兑换会进行解包。
+
+这样无论两个代币地址的排序如何，都能确定性地将兑换方向映射到包装或解包。

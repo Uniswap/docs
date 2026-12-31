@@ -1,0 +1,50 @@
+---
+title: 兑换机制
+description: 了解 ERC4626WrapperHook 如何在 beforeSwap 中执行包装和解包流程，以及如何使用 BeforeSwapDelta 进行记账。
+---
+
+所有转换都在 `_beforeSwap` 中进行。不会使用池自身的兑换计算；返回的 `BeforeSwapDelta` 会完整指定代币移动情况。
+
+## 方向判定
+
+```text
+isExactInput = params.amountSpecified < 0
+wrapping     = (wrapZeroForOne == params.zeroForOne)
+```
+
+包装兑换会执行 `_deposit`；否则会执行 `_withdraw`。如果子类不支持精确输出，则会在执行其中任一函数前拒绝精确输出（参见[精确输入与精确输出](/docs/protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/exact-input-and-exact-output)）。
+
+## 包装流程（存款）
+
+```solidity
+function _deposit(uint256 underlyingAmount)
+    internal
+    returns (uint256 actualUnderlyingAmount, uint256 wrappedAmount);
+```
+
+1. **取入输入。** `_take(underlyingCurrency, this, underlyingAmount)` 会将底层资产从 `PoolManager` 取入 Hook。收到的数量通过余额差值测得（`actualUnderlyingAmount`），因此如果 rebase 型底层资产实际转入略少，也能正确处理。
+2. **存入金库，将份额铸造到池中。** 执行 `poolManager.sync(wrapperCurrency)` 后，`vault.deposit(actualUnderlyingAmount, address(poolManager))` 会将份额**直接铸造给 `PoolManager`**，避免额外转账。铸造数量通过余额差值测得（`wrappedAmount`）。
+3. **结算份额。** `poolManager.settle()` 会将铸造的份额登记为已支付到池中。结算数量必须等于 `wrappedAmount`，否则调用会因 `SettlementMismatch` 而回滚。
+
+构造函数会授予 Hook 对金库无限额的底层资产授权，因此 `vault.deposit` 可以从 Hook 中取走底层资产。
+
+## 解包流程（取款）
+
+```solidity
+function _withdraw(uint256 wrappedAmount)
+    internal
+    returns (uint256 actualWrappedAmount, uint256 underlyingAmount);
+```
+
+1. **取入份额。** `_take(wrapperCurrency, this, wrappedAmount)` 会将份额从 `PoolManager` 取入 Hook。份额不会 rebase，因此 `actualWrappedAmount == wrappedAmount`。
+2. **获取底层资产。** `_redeemToUnderlying(wrappedAmount)` 会将份额赎回到 Hook，并返回通过余额差值测得的底层资产到账数量。在基础 Hook 中，这会直接调用 `vault.redeem(wrappedAmount, this, this)`。子类可通过这个唯一可重写的扩展点更改底层资产的获取方式（参见[扩展 Hook](/docs/protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/extending-the-hook)）。
+3. **结算底层资产。** 执行 `poolManager.sync(underlyingCurrency)` 后，Hook 会将收到的底层资产转给 `PoolManager`，并调用 `poolManager.settle()`。结算数量通过余额差值测得，且必须等于 `PoolManager` 收到的数量，否则调用会因 `SettlementMismatch` 而回滚。发送全部收到的余额并由 `settle` 测量，可兼容转账时向下舍入的 rebase 型底层资产。
+
+## BeforeSwapDelta 记账
+
+`beforeSwap` 会返回 `toBeforeSwapDelta(specified, unspecified)`：
+
+- **指定侧** delta 会精确抵消兑换的 `amountSpecified`，因此资金池的核心兑换计算净值为零，交易完全由 Hook 处理。
+- **未指定侧** delta 是 Hook 产生的输出：铸造的份额（包装）或赎回的底层资产（解包）。
+
+对于精确输入兑换，指定侧是调用者提供的输入，未指定侧是转换输出。解锁结束时，`PoolManager` 会针对调用者结算这些 delta：调用者结算输入并取走输出。

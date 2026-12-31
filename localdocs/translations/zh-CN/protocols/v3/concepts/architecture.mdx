@@ -1,0 +1,98 @@
+---
+title: Uniswap v3 架构
+sidebarTitle: 架构
+description: 了解 Uniswap v3 架构，包括核心合约、工厂设计和池交互模式。
+---
+
+Uniswap v3 是一个由多个库组成的智能合约系统，这些库共同构成核心部分（Core）和外围部分（Periphery）。
+
+核心合约为所有与 Uniswap 交互的各方提供基本安全保障。它们定义池的生成逻辑、池本身，以及涉及其中相应资产的交互。
+
+外围合约会与一个或多个核心合约交互，但本身不属于核心部分。它们旨在提供与核心部分交互的方法，从而提高清晰度和用户安全性。
+
+外部调用主要会调用外围接口。所有对外可用的函数都可以在参考文档中查看。内部函数可在 Uniswap v3 的 GitHub 仓库中查看。
+
+## 核心部分
+
+核心部分由一个工厂、一个池部署器以及工厂将创建的多个池组成。
+
+核心合约经过了大量细致的 gas 优化。因此，与 v2 相比，协议交互的 gas 成本大幅降低，但代码清晰度有所下降。
+
+<Callout title="源代码">
+[uniswap-v3-core](https://github.com/Uniswap/uniswap-v3-core)
+</Callout>
+
+### 工厂
+
+工厂定义了生成池的逻辑。一个池由两个构成资产对的代币以及一项费用来定义。相同资产对可以有多个池，它们之间唯一的区别是兑换手续费。
+
+<Callout title="">
+源代码：[UniswapV3Factory.sol](https://github.com/Uniswap/uniswap-v3-core/blob/main/contracts/UniswapV3Factory.sol)
+</Callout>
+
+### 池
+
+池主要充当配对资产的自动做市商。此外，池还会公开预言机价格数据，并可用作闪电交易的资产来源。
+
+<Callout title="">
+源代码：[UniswapV3Pool.sol](https://github.com/Uniswap/uniswap-v3-core/blob/main/contracts/UniswapV3Pool.sol)
+</Callout>
+
+### 核心库
+
+池合约将大部分算术运算委托给一组库。在 v3 集成中，开发者分析 tick、价格和流动性时最常查阅的就是这些合约；每个库都足够小，可以从头到尾读完。
+
+| 库 | 功能 |
+| --- | --- |
+| [TickMath](https://github.com/Uniswap/uniswap-v3-core/blob/main/contracts/libraries/TickMath.sol) | 根据 tick 计算平方根价格，或反向计算；tick 的刻度为 1.0001 |
+| [SqrtPriceMath](https://github.com/Uniswap/uniswap-v3-core/blob/main/contracts/libraries/SqrtPriceMath.sol) | 基于 Q64.96 平方根价格和流动性计算价格及数量 |
+| [SwapMath](https://github.com/Uniswap/uniswap-v3-core/blob/main/contracts/libraries/SwapMath.sol) | 计算单个 tick 内兑换的结果 |
+| [FullMath](https://github.com/Uniswap/uniswap-v3-core/blob/main/contracts/libraries/FullMath.sol) | 512 位乘除运算，且不损失精度 |
+| [LiquidityMath](https://github.com/Uniswap/uniswap-v3-core/blob/main/contracts/libraries/LiquidityMath.sol) | 将有符号的流动性增量加到流动性上 |
+| [TickBitmap](https://github.com/Uniswap/uniswap-v3-core/blob/main/contracts/libraries/TickBitmap.sol) | 以紧凑记录保存哪些 tick 已初始化 |
+| [Tick](https://github.com/Uniswap/uniswap-v3-core/blob/main/contracts/libraries/Tick.sol) | 每个 tick 的状态，包括流动性和费用增长量 |
+| [Position](https://github.com/Uniswap/uniswap-v3-core/blob/main/contracts/libraries/Position.sol) | 按所有者和 tick 范围索引的每个头寸状态 |
+
+此外还有池在内部使用的数值辅助库：`BitMath`、`FixedPoint96`、`FixedPoint128`、`LowGasSafeMath`、`SafeCast`、`UnsafeMath` 和 `TransferHelper`。
+
+每个库的每个函数都附有 natspec，因此源代码就是参考资料。
+
+<Callout title="">
+源代码：[libraries/](https://github.com/Uniswap/uniswap-v3-core/tree/main/contracts/libraries)
+</Callout>
+
+## 外围部分
+
+外围部分由一组智能合约组成，用于支持与核心部分的特定领域交互。由于 Uniswap 协议是无需许可的系统，下面介绍的合约没有特殊权限，也只是外围类合约中的一小部分。
+
+### SwapRouter
+
+兑换路由器支持交易前端的所有基本需求。它原生支持单跳兑换（x 到 y）和多跳兑换（例如 x 到 y 再到 z）。
+
+<Callout title="">
+源代码：[SwapRouter.sol](https://github.com/Uniswap/uniswap-v3-periphery/blob/main/contracts/SwapRouter.sol)
+</Callout>
+
+### 非同质化头寸管理器
+
+头寸管理器负责处理涉及创建、调整或退出头寸的交易逻辑。
+
+<Callout title="">
+源代码：[NonfungiblePositionManager.sol](https://github.com/Uniswap/uniswap-v3-periphery/blob/main/contracts/NonfungiblePositionManager.sol)
+</Callout>
+
+### 预言机
+
+预言机提供价格和流动性数据，可用于多种系统设计，并且每个已部署的池都可以使用该功能。
+
+<Callout title="">
+源代码：[Oracle.sol](https://github.com/Uniswap/uniswap-v3-core/blob/main/contracts/libraries/Oracle.sol)
+</Callout>
+
+### 外围库
+
+这些库提供开发者可能需要的各种辅助函数，例如计算池地址、安全转账函数等。
+
+<Callout title="">
+源代码：[libraries/](https://github.com/Uniswap/uniswap-v3-periphery/tree/main/contracts/libraries)
+</Callout>

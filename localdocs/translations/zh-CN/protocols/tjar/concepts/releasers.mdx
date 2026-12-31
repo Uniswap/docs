@@ -1,0 +1,92 @@
+---
+title: Releaser 与释放条款
+sidebarTitle: Releaser
+description: 了解 ExchangeReleaser 如何为 Token Jar 定价、释放条款如何原子化更改，以及释放 nonce 的保障。
+---
+
+Releaser 与 jar 配对，并设置清空 jar 的条款。已发布的实现为 `ExchangeReleaser`：搜索者发送固定数量的 `resource` 代币作为 `threshold`，jar 则释放搜索者指定的资产。
+
+## 接口
+
+```solidity
+function release(
+    uint256 _nonce,           // must equal releaser.nonce() when the call executes
+    Currency[] calldata assets,  // plain addresses; address(0) is the native token
+    address recipient,        // where the assets land; may not be address(0)
+    uint256 maxFee            // the caller's bound on the protocol fee
+) external;
+
+function releaseCost() external view returns (uint256 total, uint256 fee);
+```
+
+`Currency` 是基于 `address` 的用户自定义值类型。在 ABI 中它是 `address`，因此 `address[]` 可以正确编码。
+
+`releaseCost()` 会按当前区块返回完整的资源扣款额及其中的协议费用。目前未设置费用，因此扣款额等于 `threshold`。如果设置了费用，releaser 会通过第二次 `transferFrom` 提取费用；一次覆盖总额的授权就足够。
+
+## 释放条款
+
+以下四个值定义这笔交易：
+
+| 条款 | 含义 |
+|---|---|
+| `resource` | 搜索者用来清空 jar 的代币 |
+| `threshold` | 每次释放时搜索者要发送的 `resource` 数量 |
+| `resourceRecipient` | 每次释放中接收 `threshold` 的地址 |
+| `maxReleaseLength` | 单次释放最多可以指定的资产数量，默认为 20 |
+
+价格固定，由操作方设置。它不会根据 jar 中的内容、需求或预言机而变化。
+
+## 条款会原子化更改
+
+所有四个条款都通过一次调用一并更改：
+
+```solidity
+function setConfig(
+    address newResource,
+    address newResourceRecipient,
+    uint256 newThreshold,
+    uint256 newMaxReleaseLength
+) external;   // owner or configSetter
+
+event ConfigSet(
+    address indexed resource,
+    address indexed resourceRecipient,
+    uint256 threshold,
+    uint256 maxReleaseLength
+);
+```
+
+这里有意不提供按字段设置的函数。`threshold` 是以 `resource` 计价的数量；如果只更改其中一项，短暂期间内 `threshold` 就会以错误的代币计价，而且可以通过其自身的 nonce 按这个中间配置执行释放。
+
+Releaser 的所有者或已任命的 `configSetter` 都可以调用 `setConfig`。第二个角色用于委托权限。
+
+如果降低 `threshold` 相对于 `resource` 价值的比例，可能会立即造成价值流失，因为调用一旦生效，jar 中的内容就能按新的低价释放。
+
+## Nonce
+
+每个 releaser 都提供 `nonce()`；释放调用必须传入当前值，否则会回退并触发 `InvalidNonce()`。
+
+**它能保障什么：**如果搜索者按 nonce N 模拟交易，且交易执行时 releaser 仍处于 N，那么 `resource`、`resourceRecipient`、`threshold` 和 `maxReleaseLength` 都没有发生变化。
+
+任何可能更改条款的操作都会递增 nonce。其他搜索者执行释放会递增它；任何 `setConfig` 调用也会递增它，即使写入的值相同，因为该递增操作无条件执行。轮换 `configSetter` 不会递增 nonce，因为这只改变了谁可以设置条款，并未更改条款本身。
+
+**它不涵盖什么：**如果设置了协议费用，则不包含该费用，因为每个 releaser 都会在执行时从链级合约读取费用；也不包含 `resource` 代币自身的行为，例如暂停、黑名单或费用开关。`maxFee` 可以防范第一种情况。对于第二种情况，合约无法防范，检查责任在搜索者。
+
+由于配置更改也会递增 nonce，因此 nonce 不代表释放次数。应通过 `Released` 事件计数。竞争失败只会消耗 gas，不会造成其他损失，因为旧 nonce 会使释放回退，而不会让交易以新条款完成。
+
+## 轮换
+
+操作方通过两个步骤将 jar 转到新的 releaser，两步都由操作方使用自己的密钥执行：
+
+1. `factory.deployReleaser(jar, ...)` 会部署一个指向现有 jar 的新 releaser。**在被 jar 接纳之前，它不会生效**：任何人都可以为任意 jar 部署 releaser，而未被接纳的 releaser无法转移任何资产。
+2. `jar.setReleaser(newReleaser)` 接纳该 releaser。
+
+Factory 无权重定向 jar。只有 jar 所有者可以调用 `setReleaser`，这使 jar 所有权成为系统唯一的信任锚。
+
+## 转账收取费用的资源
+
+`release()` 按发送额度计费。搜索者的扣款恰好是 `threshold`，因此若 `resource` 会收取转账费用，接收方实际收到 `threshold * (1 - f)`（其中 `f` 是代币费用）；如果设置了协议费用，接收方收到的费用也会按同样比例减少。配置 `threshold` 时，操作方应考虑这一点。
+
+## 自定义 Releaser
+
+Jar 所有者可以接纳任意合约作为 releaser。`ReleaserSet` 只能证明该合约已被接纳，不能证明它兼容。若 jar 指向不熟悉的 releaser，在假设它实现了 `releaseCost()` 或按本页所述方式定价释放之前，应先检查该合约。

@@ -1,0 +1,22 @@
+---
+title: 通过 UniswapX 集成路由
+description: 通过 UniswapX filler 基础设施，将订单流路由到启用 Uniswap v4 hooks 的池。
+---
+
+[Uniswap 界面](https://app.uniswap.org)在其标准路由中支持 hooks。希望立即获得界面订单流的 Hook 构建者，可以为使用其 hooks 的池运行 UniswapX filler。
+
+## 集成路由的工作方式
+
+总体而言，Hook 构建者的 filler 实现需要完成以下工作：
+
+1. （在主网）订阅 UniswapX RFQ 系统，并提交对收到的订单可执行的报价
+2. 监听公开 feed，获取其赢得的订单或可由公众执行的订单
+3. 针对使用其 hooks 的池执行这些订单
+
+实现细节请参阅 [UniswapX 文档](/docs/liquidity/uniswapx/overview)。
+
+## Hook 许可名单
+
+Uniswap Labs 的路由会自动发现许多 hooks。有些 hooks 必须先由 Uniswap Labs 审核并加入许可名单。要确认你的 hook 是否需要审核，并查看许可名单标准，请阅读[启用 hook 的池的路由规则](https://support.uniswap.org/hc/en-us/articles/48291859140621-Routing-for-hooked-pools)。如果你的 hook 需要审核，请通过 [hook 许可名单申请表](/hook-allowlist)提交。
+
+你可以在[许可名单中的 Hooks](https://github.com/Uniswap/uniroute-public/blob/main/src/lib/poolCaching/util/hooksAddressesAllowlist.ts)中查看当前已列入许可名单的 hooks。

@@ -1,0 +1,40 @@
+---
+title: 技术参考
+description: 查找 Uniswap 治理合约、地址、ABI 链接，以及 Ethereum 主网和历史部署的信息。
+---
+
+Uniswap Governance 是由 UNI 提供支持、用于治理 Uniswap 协议的链上治理系统。本参考列出了核心链上组件，包括合约及相关地址。
+
+## 治理 GitHub 仓库
+
+[`governance`](https://github.com/Uniswap/governance)
+
+## 正在使用的治理合约
+
+以下合约目前部署在 Ethereum 主网上并正在使用。
+
+| 合约 | 地址 | ABI |
+| :---- | :---- | :---- |
+| [UNI 代币](https://etherscan.io/address/0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984) | `0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984` | [JSON](https://unpkg.com/@uniswap/governance@1.0.2/build/Uni.json) - [NPM](https://www.npmjs.com/package/@uniswap/governance) |
+| [Timelock](https://etherscan.io/address/0x1a9C8182C09F50C8318d769245beA52c32BE35BC) | `0x1a9C8182C09F50C8318d769245beA52c32BE35BC` | [JSON](https://unpkg.com/@uniswap/governance@1.0.2/build/Timelock.json) - [NPM](https://www.npmjs.com/package/@uniswap/governance) |
+| [GovernorBravo](https://etherscan.io/address/0x408ED6354d4973f66138C91495F2f2FCbd8724C3#code) | `0x408ED6354d4973f66138C91495F2f2FCbd8724C3` | [Etherscan](https://etherscan.io/address/0x408ED6354d4973f66138C91495F2f2FCbd8724C3#code) |
+
+## 已弃用的治理合约
+
+Compound 升级到 GovernorBravo 后，以下合约在 [2021 年的一次治理投票中](https://gov.uniswap.org/t/temperature-check-upgrade-governance-contract-to-governor-bravo/13610)被弃用。
+
+| 合约 | 地址 | ABI |
+| :---- | :---- | :---- |
+| [GovernorAlpha v2](https://etherscan.io/address/0xC4e172459f1E7939D522503B81AFAaC1014CE6F6) | `0xC4e172459f1E7939D522503B81AFAaC1014CE6F6` | [Etherscan](https://etherscan.io/address/0xC4e172459f1E7939D522503B81AFAaC1014CE6F6#code) |
+| [GovernorAlpha](https://etherscan.io/address/0x5e4be8Bc9637f0EAA1A755019e06A68ce081D58F) | `0x5e4be8Bc9637f0EAA1A755019e06A68ce081D58F` | [JSON](https://unpkg.com/@uniswap/governance@1.0.2/build/GovernorAlpha.json) - [Etherscan](https://etherscan.io/address/0x5e4be8Bc9637f0EAA1A755019e06A68ce081D58F#code) |
+
+所有合约均基于提交 [ab22c08](https://github.com/Uniswap/governance/commit/ab22c08) 构建，最初部署在 Ropsten、Rinkeby、Goerli 和 Kovan 测试网上。
+
+## 其他地址
+
+以下地址仅存在于 Ethereum 主网上。
+
+| 名称 | 说明 | 地址 |
+| :---- | :---- | :---- |
+| UNI Merkle 分发合约 | 管理 UNI 空投 | `0x090D4613473dEE047c3f2706764f49E0821D256e` |
+| 为期四年的归属合约 | 在 2020 年 9 月至 2025 年 9 月期间，将已归属的 UNI 分配给协议资金库 | `0x4750c43867ef5f89869132eccf19b9b6c4286e1a`<br />`0xe3953d9d317b834592ab58ab2c7a6ad22b54075d`<br />`0x4b4e140d1f131fdad6fb59c13af796fd194e4135`<br />`0x3d30b1ab88d487b0f3061f40de76845bec3f1e94` |

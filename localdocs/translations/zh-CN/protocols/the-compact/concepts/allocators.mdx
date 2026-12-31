@@ -1,0 +1,276 @@
+---
+title: 分配器
+description: 了解 Uniswap The Compact 中分配器的职责、授权方式和强制提款保护机制。
+---
+
+分配器是 The Compact 协议中的关键基础设施组件，用于确保资源锁完整性并防止双重支出。
+
+## 角色与职责
+
+每条资源锁都由一个分配器协调，分配器主要负责以下四项工作：
+
+| 职责 | 说明 |
+|---|---|
+| 防止双重支出 | 确保赞助方不会将同一批代币承诺给多个 compact，也不会转走已承诺的资金。 |
+| 验证转账 | 对资源锁代币的标准 ERC6909 转账进行证明。 |
+| 授权领取 | 根据资源锁验证领取操作。 |
+| 管理 nonce | 确保领取操作不会重复使用 nonce。 |
+
+## 注册
+
+分配器必须先在 The Compact 注册，之后才能分配给锁。
+
+### 注册要求
+
+满足以下三个条件之一时，任何人都可以注册分配器：
+
+| 条件 | 说明 |
+|---|---|
+| 调用方身份 | 调用方就是正在注册的分配器地址。 |
+| 已有代码 | 分配器地址中已包含代码。 |
+| CREATE2 证明 | 提供有效的 CREATE2 部署证明。 |
+
+### 注册函数
+
+```solidity
+function __registerAllocator(
+    address allocator,
+    bytes calldata proof
+) external returns (uint96 allocatorId)
+```
+
+### Create2 证明格式
+
+注册尚不存在、但将通过 CREATE2 部署的分配器时，请提供 85 字节的证明：
+```text
+0xff ++ factory ++ salt ++ initcode hash
+```
+
+这样可以预先注册确定性地址。
+
+## IAllocator 接口
+
+所有分配器都必须实现 `IAllocator` 接口：
+
+### `attest`
+
+在标准 ERC6909 转账时调用，用于验证转账：
+
+#### 函数签名
+
+```solidity
+function attest(
+    address operator,
+    address from,
+    address to,
+    uint256 id,
+    uint256 amount
+) external returns (bytes4)
+```
+
+#### 要求
+
+`attest` 必须验证转账是否安全，并在成功时返回 `IAllocator.attest.selector`。
+
+### `authorizeClaim`
+
+The Compact 在处理领取时调用此函数，以进行链上授权：
+
+#### 函数签名
+
+```solidity
+function authorizeClaim(
+    bytes32 claimHash,
+    address arbiter,
+    address sponsor,
+    uint256 nonce,
+    uint256 expires,
+    uint256[2][] calldata idsAndAmounts,
+    bytes calldata allocatorData
+) external returns (bytes4)
+```
+
+#### 参数
+
+| 参数 | 说明 |
+|---|---|
+| `claimHash` | 正在处理的领取操作的哈希。 |
+| `arbiter` | 处理领取的仲裁者。 |
+| `sponsor` | compact 的赞助方。 |
+| `nonce` | 用于防止重放的 nonce。 |
+| `expires` | 领取过期时间戳。 |
+| `idsAndAmounts` | `[id, amount]` 对组成的数组。 |
+| `allocatorData` | 自定义分配器数据（例如签名）。 |
+
+#### 要求
+
+`authorizeClaim` 必须在成功时返回 `IAllocator.authorizeClaim.selector`。
+
+### `isClaimAuthorized`
+
+链下只读函数，用于检查某项领取是否会获得授权：
+
+#### 函数签名
+
+```solidity
+function isClaimAuthorized(
+    bytes32 claimHash,
+    address arbiter,
+    address sponsor,
+    uint256 nonce,
+    uint256 expires,
+    uint256[2][] calldata idsAndAmounts,
+    bytes calldata allocatorData
+) external view returns (bool)
+```
+
+应作为只读函数执行与 `authorizeClaim` 相同的授权检查。
+
+## 分配器数据
+
+`allocatorData` 参数允许分配器实现自定义授权逻辑：
+
+其中可以包含链下系统的签名、Merkle 证明或其他授权证据。其格式完全由各分配器实现定义。
+
+## Nonce 管理
+
+分配器可以直接消耗 nonce，使 compact 失效：
+
+```solidity
+function consume(uint256 nonce) external
+```
+
+此操作会发出 `NonceConsumedDirectly` 事件，并阻止任何使用该 nonce 的 compact 被领取。
+
+检查某个 nonce 是否已被消耗：
+```solidity
+function hasConsumedAllocatorNonce(
+    address allocator,
+    uint256 nonce
+) external view returns (bool)
+```
+
+## 实现模式
+
+### 链上分配器
+
+纯链上分配器可以：
+
+| 能力 | 说明 |
+|---|---|
+| 余额跟踪 | 在合约存储中跟踪余额。 |
+| 直接授权 | 直接在合约中实现授权逻辑。 |
+| 链上数据源 | 在需要时使用链上随机数或预言机。 |
+
+### 混合型分配器
+
+结合链上和链下组件：
+
+| 组件 | 说明 |
+|---|---|
+| 链下服务 | 负责跟踪和生成签名。 |
+| 链上检查 | 在链上验证签名。 |
+| `allocatorData` 桥接数据 | 将证明数据从链下传至链上验证流程。 |
+
+### 示例实现
+
+现有两个基础示例实现：
+
+| 实现 | 备注 |
+|---|---|
+| [Smallocator](https://github.com/uniswap/smallocator) | 精简实现。 |
+| [Autocator](https://github.com/uniswap/autocator) | 自动化分配器实现。 |
+
+## 信任假设
+
+### 对赞助方而言
+
+赞助方假设分配器不会对足额注资的锁所涉及的有效请求进行不当审查，并且如果分配器无响应，强制提款流程仍可用。
+
+### 对领取方而言
+
+领取方假设分配器运行正确，不会让资源锁出现资金不足，并且会正确跟踪和执行余额限制。
+
+## 强制提款机制
+
+为保护赞助方免受无响应或恶意分配器的影响，The Compact 实现了强制提款机制，允许赞助方在等待一段时间后绕过分配器授权。
+
+### 工作原理
+
+| 步骤 | 操作 |
+|---|---|
+| 1 | **发起**：赞助方调用 `enableForcedWithdrawal(uint256 id)`，表示希望在没有分配器批准的情况下提款。 |
+| 2 | **时间锁期**：协议强制执行一段等待期，其时长等于资源锁的 `resetPeriod`。 |
+| 3 | **执行**：时间锁到期后，赞助方调用 `forcedWithdrawal(uint256 id, address recipient, uint256 amount)` 提取底层代币。 |
+
+赞助方可以在执行前随时调用 `disableForcedWithdrawal(uint256 id)` 取消流程。提款状态一旦被设为启用，就会一直保持该状态，直到被明确禁用；如果赞助方希望再次使用底层资源锁，则必须先禁用提款状态。
+
+### 函数
+
+```solidity
+// Enable forced withdrawal for a resource lock
+function enableForcedWithdrawal(uint256 id) external
+
+// Disable a pending forced withdrawal
+function disableForcedWithdrawal(uint256 id) external
+
+// Execute forced withdrawal after timelock expires
+function forcedWithdrawal(
+    uint256 id,
+    address recipient,
+    uint256 amount
+) external
+```
+
+### 安全注意事项
+
+| 注意事项 | 影响 |
+|---|---|
+| 时间锁通知 | 提前告知各方有提款意图。 |
+| 减轻相互矛盾行为 | 减少可能导致相互矛盾行为的余额突然变化。 |
+| 由赞助方选择重置期 | 创建资源锁时选择安全窗口时长。 |
+| 较短的重置期 | 退出更快，但对领取方的保护可能较弱。 |
+
+### 检查提款状态
+
+```solidity
+function getForcedWithdrawalStatus(
+    address account,
+    uint256 id
+) external view returns (ForcedWithdrawalStatus status, uint256 withdrawableAt)
+```
+
+状态可以是：
+
+| 状态 | 含义 |
+|---|---|
+| `Disabled` | 没有待处理的强制提款。 |
+| `Pending` | 已发起提款，但时间锁尚未到期。 |
+| `Enabled` | 时间锁已到期，可以执行提款。 |
+
+
+## 事件
+
+```solidity
+event AllocatorRegistered(
+    uint96 allocatorId,
+    address allocator
+)
+
+event NonceConsumedDirectly(
+    address indexed allocator,
+    uint256 nonce
+)
+```
+
+## 错误处理
+
+常见的分配器相关错误：
+
+| 错误 | 说明 |
+|---|---|
+| `InvalidAllocation(address allocator)` | 使用的分配器无效。 |
+| `InvalidBatchAllocation()` | 批量分配无效。 |
+| `InvalidRegistrationProof(address allocator)` | 注册证明无效。 |
+| `InconsistentAllocators()` | 批量操作中的分配器不一致。 |
+| `InvalidNonce(address account, uint256 nonce)` | Nonce 无效或已被消耗。 |

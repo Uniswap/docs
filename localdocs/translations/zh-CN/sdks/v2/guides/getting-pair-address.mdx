@@ -1,0 +1,48 @@
+---
+description: 使用工厂合约查询或 CREATE2 地址推导来计算 Uniswap v2 交易对地址。
+title: 使用 v2 SDK 获取交易对地址
+sidebarTitle: 交易对地址
+---
+
+## getPair
+
+获取交易对地址最直接的方式，是在工厂合约上调用 `getPair`。如果交易对存在，该函数会返回它的地址；否则返回 `address(0)`（`0x0000000000000000000000000000000000000000`）。
+
+- 判断交易对是否存在的“标准”方式。
+- 需要进行链上查询。
+
+## CREATE2
+
+借助工厂合约中的一些[巧妙实现](https://github.com/Uniswap/uniswap-v2-core/blob/master/contracts/UniswapV2Factory.sol#L32)，我们也可以利用 [CREATE2](https://eips.ethereum.org/EIPS/eip-1014)_在不进行任何链上查询的情况下_计算交易对地址。此方法需要以下值：
+
+|                        |                                                                                |
+| :--------------------- | :----------------------------------------------------------------------------- |
+| `address`              | 工厂合约地址 |
+| `salt`                 | `keccak256(abi.encodePacked(token0, token1))`                                  |
+| `keccak256(init_code)` | `0x96e8ac4277198ff8b6f785478aa9a39f403cb768dd02cbee326c3e7da348845f`           |
+
+- `token0` 必须严格按排序规则小于 `token1`。
+
+* 可以离线计算。
+* 需要能够执行 `keccak256`。
+
+## 示例
+
+### TypeScript
+
+此示例使用 [Uniswap v2 SDK](https://github.com/Uniswap/v2-sdk)。实际上，SDK 会在内部计算交易对地址，因此无需像这样手动计算。
+
+```typescript
+import { FACTORY_ADDRESS, INIT_CODE_HASH } from '@uniswap/v2-sdk'
+import { pack, keccak256 } from '@ethersproject/solidity'
+import { getCreate2Address } from '@ethersproject/address'
+
+const token0 = '0xCAFE000000000000000000000000000000000000' // change me!
+const token1 = '0xF00D000000000000000000000000000000000000' // change me!
+
+const pair = getCreate2Address(
+  FACTORY_ADDRESS,
+  keccak256(['bytes'], [pack(['address', 'address'], [token0, token1])]),
+  INIT_CODE_HASH
+)
+```

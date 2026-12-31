@@ -1,0 +1,256 @@
+---
+title: Hooks 概览
+description: 从这里开始了解 Uniswap v4 Hook，并搭建用于开发和测试 Hook 的本地工作流。
+---
+
+## 搭建本地环境
+
+编写 Hook 前，先配置本地环境（例如部署 `PoolManager`、工具路由器和测试代币）。
+
+完成本指南后，你将搭建好开发环境，可用于实现文档 Guides 部分中的其余示例。
+
+要快速开始开发 Uniswap v4 Hook，请使用下面的 `Getting Started` 部分克隆样板项目并开始构建。要从头开始并了解相关概念，请跳转到 `Start from Scratch` 部分。
+
+## 入门
+
+Uniswap [v4-template 仓库](https://github.com/uniswapfoundation/v4-template)提供了基础 Foundry 环境，并预先加载了所需导入项。点击 [`Use this template`](https://github.com/new?template_name=v4-template&template_owner=uniswapfoundation)，使用该模板创建新仓库。
+
+也可以直接克隆仓库并安装依赖：
+
+```bash
+git clone https://github.com/uniswapfoundation/v4-template.git
+cd v4-template
+# requires foundry
+forge install
+forge test
+```
+
+然后前往 [通过 Anvil 启动本地节点](#local-node-via-anvil)完成设置并开始开发。
+
+## 从头开始
+
+接下来，我们将逐步从头搭建与样板项目相同的环境，并了解相关概念。
+
+### 设置 Foundry
+
+首先设置一个新的 Foundry 项目。 
+
+如果尚未安装 Foundry，请按照 [Foundry Book](https://book.getfoundry.sh/getting-started/installation) 中的说明安装。
+
+设置好 Foundry 后，初始化一个新项目：
+
+```bash
+forge init counter-hook
+cd counter-hook
+```
+
+然后将 Uniswap `v4-core` 和 `v4-periphery` 合约安装为依赖项：
+
+```bash
+forge install Uniswap/v4-core && forge install Uniswap/v4-periphery
+```
+
+接下来设置 remappings，以便顺利使用简写语法导入依赖项中的合约：
+
+```bash
+forge remappings > remappings.txt
+```
+
+<Callout type="note">
+如果自动推断的 remappings 有问题，请将 `remappings.txt` 中的内容替换为以下内容：
+</Callout>
+
+```
+@uniswap/v4-core/=lib/v4-core/
+forge-gas-snapshot/=lib/v4-core/lib/forge-gas-snapshot/src/
+forge-std/=lib/v4-core/lib/forge-std/src/
+permit2/=lib/v4-periphery/lib/permit2/
+solmate/=lib/v4-core/lib/solmate/
+v4-core/=lib/v4-core/
+v4-periphery/=lib/v4-periphery/
+```
+
+接下来，移除 Foundry 初始创建的默认 Counter 合约及其相关测试和脚本文件。你可以手动删除这些文件，也可以运行以下命令：
+
+```bash
+rm ./**/Counter*.sol
+```
+
+最后，由于 v4 使用瞬态存储（该功能仅在 Ethereum Cancun 硬分叉之后可用，且要求 Solidity 版本 >= 0.8.24），因此必须在 `foundry.toml` 配置文件中设置一些选项。 
+
+为此，请将以下内容添加到 `foundry.toml`：
+
+```toml
+# foundry.toml
+
+solc_version = "0.8.26"
+evm_version = "cancun"
+ffi = true
+```
+
+很好！现在一切就绪，可以开始构建 Hook 了！先运行一个简单测试，确认环境设置正确。
+
+### 编译基础 Hook 合约
+
+为确认环境配置正确，我们来编写一个基础 Counter Hook 合约。新建文件 `./src/CounterHook.sol`，并将以下代码粘贴到文件中：
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {BaseHook} from "v4-periphery/src/utils/BaseHook.sol";
+
+import {Hooks} from "v4-core/src/libraries/Hooks.sol";
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
+import {SwapParams, ModifyLiquidityParams} from "v4-core/src/types/PoolOperation.sol";
+import {PoolKey} from "v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "v4-core/src/types/PoolId.sol";
+import {BalanceDelta} from "v4-core/src/types/BalanceDelta.sol";
+import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "v4-core/src/types/BeforeSwapDelta.sol";
+
+contract CounterHook is BaseHook {
+    using PoolIdLibrary for PoolKey;
+
+    // NOTE: ---------------------------------------------------------
+    // state variables should typically be unique to a pool
+    // a single hook contract should be able to service multiple pools
+    // ---------------------------------------------------------------
+
+    mapping(PoolId => uint256 count) public beforeSwapCount;
+    mapping(PoolId => uint256 count) public afterSwapCount;
+
+    mapping(PoolId => uint256 count) public beforeAddLiquidityCount;
+    mapping(PoolId => uint256 count) public beforeRemoveLiquidityCount;
+
+    constructor(IPoolManager _poolManager) BaseHook(_poolManager) {}
+
+    function getHookPermissions() public pure override returns (Hooks.Permissions memory) {
+        return Hooks.Permissions({
+            beforeInitialize: false,
+            afterInitialize: false,
+            beforeAddLiquidity: true,
+            afterAddLiquidity: false,
+            beforeRemoveLiquidity: true,
+            afterRemoveLiquidity: false,
+            beforeSwap: true,
+            afterSwap: true,
+            beforeDonate: false,
+            afterDonate: false,
+            beforeSwapReturnDelta: false,
+            afterSwapReturnDelta: false,
+            afterAddLiquidityReturnDelta: false,
+            afterRemoveLiquidityReturnDelta: false
+        });
+    }
+
+    // -----------------------------------------------
+    // NOTE: see IHooks.sol for function documentation
+    // -----------------------------------------------
+
+    function _beforeSwap(address, PoolKey calldata key, SwapParams calldata, bytes calldata)
+        internal
+        override
+        returns (bytes4, BeforeSwapDelta, uint24)
+    {
+        beforeSwapCount[key.toId()]++;
+        return (BaseHook.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
+    }
+
+    function _afterSwap(address, PoolKey calldata key, SwapParams calldata, BalanceDelta, bytes calldata)
+        internal
+        override
+        returns (bytes4, int128)
+    {
+        afterSwapCount[key.toId()]++;
+        return (BaseHook.afterSwap.selector, 0);
+    }
+
+    function _beforeAddLiquidity(
+        address,
+        PoolKey calldata key,
+        ModifyLiquidityParams calldata,
+        bytes calldata
+    ) internal override returns (bytes4) {
+        beforeAddLiquidityCount[key.toId()]++;
+        return BaseHook.beforeAddLiquidity.selector;
+    }
+
+    function _beforeRemoveLiquidity(
+        address,
+        PoolKey calldata key,
+        ModifyLiquidityParams calldata,
+        bytes calldata
+    ) internal override returns (bytes4) {
+        beforeRemoveLiquidityCount[key.toId()]++;
+        return BaseHook.beforeRemoveLiquidity.selector;
+    }
+}
+```
+
+要编译 `./src` 文件夹中的 Counter Hook 合约，请使用 Foundry 的 build 命令：
+
+```bash
+forge build
+```
+
+如果环境编译成功，将显示以下消息：
+
+```
+Compiler run successful!
+```
+
+### 通过 Anvil 启动本地节点
+
+除了编写单元测试外，还可以使用 [Anvil](https://book.getfoundry.sh/anvil/) 部署和测试 Hook。
+
+本地节点启动后，在测试中使用 `--rpc-url 127.0.0.1:8545` 标志，将 Foundry 测试套件指向该本地节点：
+
+```bash
+# start anvil, a local EVM chain
+anvil
+
+# in a new terminal
+# foundry script for deploying v4 & hooks to anvil
+forge script script/Anvil.s.sol \
+    --rpc-url http://localhost:8545 \
+    --private-key <test_wallet_private_key> \
+    --broadcast
+
+# test on the anvil local node
+forge test --rpc-url 127.0.0.1:8545
+```
+
+环境现已搭建完成，可以在此基础上开发。前往指南部分，了解可与 Hook 集成的 Uniswap 功能。请将所有合约（.sol 文件）放入 `./src` 文件夹，并将相应测试放入 `./test` 文件夹。然后运行以下命令，在本地 Anvil 节点上测试：
+
+```bash
+forge test --rpc-url 127.0.0.1:8545
+```
+
+## 附录：OpenZeppelin Hooks 库
+
+<Callout title="" type="note">
+[OpenZeppelin Hooks 库](https://docs.openzeppelin.com/uniswap-hooks/1.x/)包含在 [v4-template](https://github.com/uniswapfoundation/v4-template) 中，提供了安全且模块化的 Uniswap v4 Hook 参考实现。
+</Callout>
+
+如果你从头开始，可以安装 OpenZeppelin Hooks 库：
+
+```bash
+$ forge install OpenZeppelin/uniswap-hooks
+```
+
+该库包含：
+- **BaseHook**：包含安全检查和权限管理的核心框架
+- **BaseCustomAccounting**：用于实现由 Hook 持有的流动性和自定义代币记账
+- **BaseCustomCurve**：用于以自定义兑换逻辑替换默认的集中流动性计算
+- **BaseAsyncSwap**：用于实现非原子和异步兑换
+- **BaseDynamicFee**：用于实现动态费率池
+- **BaseOverrideFee**：用于在每次兑换中实现动态费率
+- **BaseDynamicAfterFee**：用于根据实际兑换输出，在兑换后调整费率
+
+## 后续阅读
+
+- [兑换 Hook](/docs/protocols/v4/guides/hooks/swap-hooks)
+- [流动性 Hook](/docs/protocols/v4/guides/hooks/liquidity-hooks)
+- [AsyncSwap Hook](/docs/protocols/v4/guides/hooks/async-swap)
+- [在 Hook 中访问 msg.sender](/docs/protocols/v4/guides/hooks/accessing-msg.sender)
+- [部署 Hook](/docs/protocols/v4/guides/hooks/hook-deployment)

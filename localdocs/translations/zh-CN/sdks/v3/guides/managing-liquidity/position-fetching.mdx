@@ -1,0 +1,140 @@
+---
+description: 使用 Uniswap v3 SDK 和外围合约获取 Uniswap v3 头寸数据并解码头寸状态。
+title: 使用 v3 SDK 获取头寸
+sidebarTitle: 获取头寸
+---
+
+本指南将介绍如何获取 Uniswap v3 协议上的流动性头寸数据。
+与[流动性头寸指南](/docs/sdks/v3/guides/managing-liquidity/getting-started)一样，本指南没有配套示例。不过，与流动性头寸交互的各种示例中都能找到这里使用的概念和函数。
+
+<Callout type="note">
+如果你需要了解流动性头寸的基础知识，请参阅[流动性头寸指南](/docs/sdks/v3/guides/managing-liquidity/getting-started)。
+</Callout>
+
+[NonfungiblePositionManager 合约](https://github.com/Uniswap/uniswap-v3-periphery/blob/main/contracts/NonfungiblePositionManager.sol)可用于创建头寸，也可用于获取**现有头寸**的信息。
+在本指南中，我们将获取某个地址拥有的**所有头寸**，并获取这些头寸的**详细头寸数据**。
+
+本指南将**介绍**：
+
+1. 创建 ethersJS 合约以与 NonfungiblePositionManager 交互。
+2. 获取某个地址的所有头寸。
+3. 获取这些头寸的信息。
+
+完成本指南后，给定上述输入，我们应该能够通过点击按钮铸造流动性头寸，并在 Web 应用程序的 UI 中查看该头寸。
+
+本指南无需使用 Uniswap SDK；我们只需从 [`@uniswap/v3-periphery`](https://www.npmjs.com/package/@uniswap/v3-periphery) 导入 NonfungiblePositionManager 合约的 ABI。
+
+## 连接到 NFTPositionManager 合约
+
+我们使用 **ethersJS** 与 NonfungiblePositionManager 合约交互。下面创建一个 ethers Contract：
+
+```typescript
+import { ethers } from 'ethers'
+import INONFUNGIBLE_POSITION_MANAGER from '@uniswap/v3-periphery/artifacts/contracts/NonfungiblePositionManager.sol/NonfungiblePositionManager.json'
+
+const provider = new ethers.providers.JsonRpcProvider(rpcUrl)
+
+const nfpmContract = new ethers.Contract(
+    NONFUNGIBLE_POSITION_MANAGER_CONTRACT_ADDRESS,
+    INONFUNGIBLE_POSITION_MANAGER.abi,
+    provider
+)
+```
+
+我们从 `v3-periphery` 包中获取合约 ABI，并从 [GitHub](https://github.com/Uniswap/v3-periphery/blob/main/deploys.md) 获取合约地址。
+
+## 获取头寸 ID
+
+我们要获取自己地址的所有头寸 ID。首先获取头寸数量，然后按索引获取 ID。
+
+我们通过 `balanceOf` 读取调用获取头寸数量：
+
+```typescript
+
+const numPositions = await nfpmContract.balanceOf(address)
+```
+
+接下来，我们遍历头寸数量并获取 ID：
+
+```typescript
+const calls = []
+
+for (let i = 0; i < numPositions; i++) {
+    calls.push(
+        nfpmContract.tokenOfOwnerByIndex(address, i)
+    )
+}
+
+const positionIds = await Promise.all(calls)
+```
+
+## 获取头寸信息
+
+现在，我们已获得与自己地址关联的头寸 ID，可以使用 `positions` 函数获取头寸信息。
+
+Solidity 函数会返回描述该头寸的许多值：
+
+```solidity
+function positions(
+    uint256 tokenId
+  ) external view returns (
+    uint96 nonce, 
+    address operator, 
+    address token0, 
+    address token1, 
+    uint24 fee, 
+    int24 tickLower, 
+    int24 tickUpper, 
+    uint128 liquidity, 
+    uint256 feeGrowthInside0LastX128, 
+    uint256 feeGrowthInside1LastX128, 
+    uint128 tokensOwed0, 
+    uint128 tokensOwed1
+    )
+```
+
+在本示例中，我们只关心与头寸交互所需的值，因此创建一个 `PositionInfo` 接口：
+
+```typescript
+interface PositionInfo {
+  tickLower: number
+  tickUpper: number
+  liquidity: JSBI
+  feeGrowthInside0LastX128: JSBI
+  feeGrowthInside1LastX128: JSBI
+  tokensOwed0: JSBI
+  tokensOwed1: JSBI
+}
+```
+
+我们使用 `positions` 获取头寸数据：
+
+```typescript
+const positionCalls = []
+
+for (let id of positionIds) {
+    positionCalls.push(
+        nfpmContract.positions(id)
+    )
+}
+
+const callResponses = await Promise.all(positionCalls)
+```
+
+最后，将 RPC 响应映射到我们的接口：
+
+```typescript
+const positionInfos = callResponses.map((position) => {
+    return {
+        tickLower: position.tickLower,
+        tickUpper: position.tickUpper,
+        liquidity: JSBI.BigInt(position.liquidity),
+        feeGrowthInside0LastX128: JSBI.BigInt(position.feeGrowthInside0LastX128),
+        feeGrowthInside1LastX128: JSBI.BigInt(position.feeGrowthInside1LastX128),
+        tokensOwed0: JSBI.BigInt(position.tokensOwed0),
+        tokensOwed1: JSBI.BigInt(position.tokensOwed1),
+  }
+})
+```
+
+现在，我们有一个数组，其中包含该地址持有的所有头寸的 PositionInfo。

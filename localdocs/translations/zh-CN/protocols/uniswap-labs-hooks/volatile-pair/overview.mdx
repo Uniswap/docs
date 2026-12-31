@@ -1,0 +1,47 @@
+---
+title: VolatilePair 概览
+sidebarTitle: 概览
+description: 了解 VolatilePair：这是一个 Uniswap v4 Hook，可为波动性交易对资金池中的每个兑换方向分别设置 LP 费用。
+---
+
+VolatilePair 是一个适用于 ETH/USDC 等波动性交易对的 Uniswap v4 动态费用 Hook。每次兑换时，Hook 都会使用自定义算法设置兑换费用。ask 费和 bid 费均由该算法确定。
+
+动态费用实现了四个设计目标：
+
+1. **平静区块内价差恒定。** 资金池旨在提供固定价差报价。
+2. **LP 分享回跑收益。** 大额交易推动价格变动时，回跑方向的费用会提高，以获取部分回跑收益。
+3. **降低 LVR。** 具有信息优势的交易流所使用的方向需要支付更高费用，总价差保持不变。
+4. **减少三明治攻击。** 区块内附加费用会提高三明治攻击后段交易的费用。
+
+<Callout type="info">
+只有 Uniswap Labs 可以创建 VolatilePair 资金池。Uniswap Labs 会在同一笔交易中创建每个资金池并设置其费用参数。参见[资金池创建与配置](/docs/protocols/uniswap-labs-hooks/volatile-pair/concepts/pool-creation)。
+</Callout>
+
+## 概念
+
+- [动态费用](/docs/protocols/uniswap-labs-hooks/volatile-pair/concepts/dynamic-fees)：动态费用算法概览和示例
+- [永久费用](/docs/protocols/uniswap-labs-hooks/volatile-pair/concepts/permanent-fee)：价格变动后费用如何变化
+- [临时费用](/docs/protocols/uniswap-labs-hooks/volatile-pair/concepts/temporary-fee)：回跑方向的一次区块费用
+- [区块内费用](/docs/protocols/uniswap-labs-hooks/volatile-pair/concepts/mid-block-fees)：费用如何在区块内增加
+- [资金池创建与配置](/docs/protocols/uniswap-labs-hooks/volatile-pair/concepts/pool-creation)：谁能创建资金池，以及费用参数存放在哪里
+
+## 指南
+
+- [在 VolatilePair 资金池中兑换](/docs/protocols/uniswap-labs-hooks/volatile-pair/guides/swap)：为兑换报价并执行兑换
+- [在 VolatilePair 上提供流动性](/docs/protocols/uniswap-labs-hooks/volatile-pair/guides/provide-liquidity)：存入和提取流动性
+
+## 代码仓库
+
+- [Uniswap/v4-hooks-public](https://github.com/Uniswap/v4-hooks-public)：Hook 源代码和测试
+
+## 部署
+
+Hook 地址和资金池参数请参阅 [VolatilePair 部署](/docs/protocols/uniswap-labs-hooks/volatile-pair/deployments)。
+
+## 安全
+
+有关信任模型、不变量和审计情况，请参阅 [VolatilePair 安全](/docs/protocols/uniswap-labs-hooks/volatile-pair/security)。
+
+## 联系 Uniswap Labs
+
+想为你的资产启动 VolatilePair 资金池？[向我们介绍你的项目](/uniswap-labs-hooks)，Uniswap Labs 团队会审核你的提交。

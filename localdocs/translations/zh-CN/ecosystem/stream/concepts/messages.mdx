@@ -1,0 +1,87 @@
+---
+title: 消息
+description: Stream 客户端发送和接收的帧，以及消息版本如何排序并揭示缺口。
+---
+
+连接会在两个方向上传输 JSON 文本帧。你发送 `subscribe` 和 `unsubscribe`。连接打开时 Stream 会发送 `welcome`，每收到一条你发送的消息都会回复 `ack`；此外，Stream 还会针对你订阅的每条主题消息发送数据帧，并发送与连接有关的控制帧。
+
+## 你发送的帧
+
+你会发送两种帧，每种都带有 `op`、整数 `id`（Stream 会在 `ack` 中原样返回）和 `topics` 列表：
+
+```json
+{
+  "op": "subscribe",
+  "id": 1,
+  "topics": [
+    "price.token.8453.0x0000000000000000000000000000000000000000",
+    { "t": "price.token.1.0x0000000000000000000000000000000000000000", "from": "last" },
+    { "t": "heartbeat", "after": "1796774298877-0" }
+  ]
+}
+```
+
+| `op` | `topics` | 效果 |
+| --- | --- | --- |
+| `subscribe` | 主题名称，或 `{ "t", "from" }`、`{ "t", "after" }` 对象；对象会指定开始位置 | 加入这些主题。纯名称从下一条消息开始；`from` 和 `after` 会先重放历史记录（[历史记录与重放](/docs/ecosystem/stream/concepts/history-and-replay)）。 |
+| `unsubscribe` | 主题名称 | 退出这些主题 |
+
+请遵守[消息限制](/docs/ecosystem/stream/overview#limits)。如果帧不是 JSON、使用其他 `op` 或属于二进制帧，连接会以 `error` 帧关闭（[连接生命周期](/docs/ecosystem/stream/concepts/connection-lifecycle#errors)）。
+
+## Stream 发送的帧
+
+| 帧 | 发送时机 | 详情 |
+| --- | --- | --- |
+| `welcome` | 首条消息，在连接打开时发送。`auth` 表示接受的凭据：API 密钥对应 `key`，未提供密钥对应 `anon`。`limits` 包含每个连接可订阅的主题数和连接生命周期（秒）。 | [概览](/docs/ecosystem/stream/overview#connect-and-subscribe) |
+| `ack` | 你发送的每个帧都会收到一次回复，并带有对应的 `id`。`ok` 列出已接受的主题，`err` 列出以 `{ "t", "code", "msg" }` 格式拒绝的主题；对于请求读取历史记录的主题，`replay` 列出后续会发送的历史消息数。 | [错误](/docs/ecosystem/stream/concepts/connection-lifecycle#errors)、[重放的消息](/docs/ecosystem/stream/concepts/history-and-replay#replayed-messages) |
+| 数据帧（没有 `op`） | 你已订阅的主题有消息时 | 下文的[数据帧](#data-frames) |
+| `hb`、`reconnect`、`dropped`、`revoked`、`error` | 与连接本身有关 | [控制帧](/docs/ecosystem/stream/concepts/connection-lifecycle#control-frames) |
+
+```json
+{ "op": "welcome", "conn": "c0ffee-1", "proto": 1, "auth": "key", "limits": { "topics": 500, "maxLifetimeS": 3600 } }
+{
+  "op": "ack",
+  "id": 1,
+  "ok": ["price.token.8453.0x0000000000000000000000000000000000000000", "price.token.1.0x0000000000000000000000000000000000000000", "heartbeat"],
+  "err": [],
+  "replay": [{ "t": "price.token.1.0x0000000000000000000000000000000000000000", "n": 1 }, { "t": "heartbeat", "n": 37 }]
+}
+```
+
+在同一个连接上，某个主题的消息会按版本顺序到达，且不会重复：先重放历史记录，再发送新消息。
+
+## 数据帧
+
+主题上的每条消息都会作为数据帧发送给你。数据帧没有 `op`，因此可以将其与 Stream 的其他帧区分开来。
+
+```json
+{
+  "t": "heartbeat",
+  "v": "1796774162806-0",
+  "pv": "1796774162707-0",
+  "pt": 1796774162806314,
+  "d": { "seq": 1080710, "sent_at_us": 1796774162806314, "clock_error": { "max_us": 55092, "estimated_us": 9 } }
+}
+```
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `t` | string | 主题名称，与你订阅时使用的名称完全一致，包括任何 `@1s` 后缀 |
+| `v` | string | 消息版本，即消息在主题中的位置 |
+| `pv` | string | 该主题上一条消息的版本。对于不保留历史记录的主题，以及主题历史记录过期后的首条消息，此字段为空。 |
+| `pt` | number | 消息发布时间，单位为 Unix 微秒 |
+| `d` | object | 负载。每个主题的负载说明见[所有主题](/docs/ecosystem/stream/all-topics/overview)。 |
+
+## 版本
+
+例如 `1796774162806-0` 这样的版本，表示消息存储时的时间（Unix 毫秒）和该毫秒内的序号。在一个主题中，版本只会递增，Stream 会按版本顺序发送该主题的消息。请将收到的版本作为字符串保存，并在恢复订阅时将你处理的最后一个版本作为 `after` 传入。要比较同一主题的两个版本（例如跳过两个连接都发送的消息），请先把毫秒部分、再把序号部分分别当作整数比较（比较方法见[历史记录与重放](/docs/ecosystem/stream/concepts/history-and-replay#resume-after-a-reconnect)）。
+
+负载也可能带有自己的时间。代币价格的 `d.priceTime` 表示代币定价时间，它可能在相邻消息之间倒退；因此，要获取最新价格的客户端应比较该时间，而不能只依赖消息到达顺序。
+
+## 检测缺口
+
+对于保留历史记录的主题，每条消息都会通过 `pv` 标明前一条消息。如果某条消息的 `pv` 与你在该主题上看到的上一条消息的 `v` 不一致，说明中间有消息丢失，例如重连后、收到 `dropped` 帧后，或历史记录重放不完整时。要[修复缺口](/docs/ecosystem/stream/concepts/history-and-replay#repair-a-gap)，请在你上次收到的 `v` 之后重新订阅。
+
+订阅后收到的第一条消息，其 `pv` 尚未被你看到，这是正常情况。不保留历史记录的主题会发送空 `pv`，而且无法修复，因为只有最新消息可用。请将空 `pv` 视为未知，而不是缺口；主题历史记录过期后的第一条消息也会出现空 `pv`。
+
+不要在 `@1s` 主题上检测缺口。其 `pv` 是该主题所发送底层消息的 `pv`，因此会跳过每秒内被限流的消息。

@@ -1,0 +1,57 @@
+---
+description: 了解 Uniswap v4 SDK 的概念、指南和集成资源，快速上手。
+title: Uniswap v4 SDK 概览
+sidebarTitle: 概览
+---
+
+Uniswap v4 SDK 提供了一组抽象，可帮助你在 TypeScript/JavaScript 环境（例如网站和 Node 脚本）中与 Uniswap v4 智能合约交互。
+
+它使用 [**Core SDK**](https://github.com/Uniswap/sdk-core)，为各 Uniswap SDK 提供共享的基础组件。
+
+## 安装
+
+如需使用 v4 SDK，请通过 npm 安装这些软件包：
+
+```bash
+npm i --save @uniswap/v4-sdk
+npm i --save @uniswap/sdk-core
+```
+
+<div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+  <a href="https://www.npmjs.com/package/@uniswap/v4-sdk/v/latest" target="_blank" rel="noopener noreferrer">
+    <img src="https://img.shields.io/npm/v/@uniswap/v4-sdk/latest.svg" alt="npm 版本" />
+  </a>
+  <a href="https://bundlephobia.com/result?p=@uniswap/v4-sdk@latest" target="_blank" rel="noopener noreferrer">
+    <img src="https://img.shields.io/bundlephobia/minzip/@uniswap/v4-sdk/latest.svg" alt="npm 软件包大小" />
+  </a>
+  <a href="https://discord.com/channels/597638925346930701/607978109089611786" target="_blank" rel="noopener noreferrer">
+    <img src="https://img.shields.io/badge/discord-join%20chat-blue.svg" alt="Discord" />
+  </a>
+</div>
+
+## 开发者链接
+- [**v4 SDK GitHub 仓库**](https://github.com/Uniswap/sdks/tree/main/sdks/v4-sdk)
+- [**Core SDK GitHub 仓库**](https://github.com/Uniswap/sdk-core)
+- [**v4 SDK NPM 软件包**](https://www.npmjs.com/package/@uniswap/v4-sdk)
+
+## 指南
+
+使用以下指南实现常见的 SDK 工作流。
+
+### 兑换
+
+- [使用 `v4Planner` 获取报价](/docs/sdks/v4/guides/swapping/quoting)
+- [执行单跳兑换](/docs/sdks/v4/guides/swapping/single-hop-swapping)
+- [执行多跳兑换](/docs/sdks/v4/guides/swapping/multi-hop-swapping)
+
+### 管理流动性
+
+- [铸造头寸](/docs/sdks/v4/guides/managing-liquidity/position-minting)
+- [获取头寸](/docs/sdks/v4/guides/managing-liquidity/position-fetching)
+- [收取费用](/docs/sdks/v4/guides/managing-liquidity/collect-fees)
+- [修改头寸](/docs/sdks/v4/guides/managing-liquidity/modifying-position)
+
+### 资金池与数据
+
+- [创建资金池](/docs/sdks/v4/guides/create-pool)
+- [获取资金池数据](/docs/sdks/v4/guides/pool-data)

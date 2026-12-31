@@ -1,0 +1,263 @@
+---
+description: 通过生成并提交用于费用收取的 SDK calldata，从 Uniswap v4 头寸中收取费用。
+title: 收取费用
+---
+
+本指南将介绍：
+
+1. **设置费用收取流程** - 准备从 v4 头寸收取费用，包括获取头寸详情、计算 `poolId`、使用 `StateView` 读取费用增长数据，以及在链下计算未领取的费用。
+2. **提交费用收取交易** - 使用 v4 SDK 创建交易 calldata（通过 `collectCallParameters`），并执行调用（通过对 PositionManager 进行 multicall）。
+
+本指南使用以下 Uniswap 软件包：
+
+- [`@uniswap/v4-sdk`](https://www.npmjs.com/package/@uniswap/v4-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+
+## 费用计算原理
+
+在 Uniswap v4 中，费用不会直接存储。相反，必须根据名为 `feeGrowthInside` 的累计值，通过**差值计算**得出费用。
+
+### `feeGrowthInside` 概念
+
+```text
+feeGrowthInside = Cumulative fees generated in pool ÷ Active liquidity at that time
+```
+
+### 未领取费用（当前可收取的费用）
+
+```typescript
+const Q128 = 2n ** 128n
+unclaimedFees = ((feeGrowthCurrent - feeGrowthLast) * liquidity) / Q128
+```
+
+**使用 v4 公式在链下计算未领取的费用：**
+
+- `feeGrowthInsideCurrentX128`（适用于 token0 和 token1）：截至当前，范围内的总费用增长量。
+- `feeGrowthInsideLastX128`（适用于 token0 和 token1）：上次更新头寸状态时，范围内的费用增长量（记录在头寸信息中）。
+- `liquidity`：头寸中的流动性数量。
+
+**实现：**
+
+```typescript
+function calculateUnclaimedFeesV4(
+  liquidity: bigint,
+  feeGrowthInside0Current: bigint,
+  feeGrowthInside1Current: bigint,
+  feeGrowthInside0Last: bigint,
+  feeGrowthInside1Last: bigint
+): UnclaimedFees {
+  const Q128 = 2n ** 128n
+
+  // Overflow protection: return 0 if current is less than last
+  const feeGrowthDelta0 =
+    feeGrowthInside0Current >= feeGrowthInside0Last ? feeGrowthInside0Current - feeGrowthInside0Last : 0n
+
+  const feeGrowthDelta1 =
+    feeGrowthInside1Current >= feeGrowthInside1Last ? feeGrowthInside1Current - feeGrowthInside1Last : 0n
+
+  return {
+    token0Fees: (feeGrowthDelta0 * liquidity) / Q128,
+    token1Fees: (feeGrowthDelta1 * liquidity) / Q128,
+  }
+}
+```
+
+### 生命周期费用（自创建头寸以来的总费用）
+
+```typescript
+lifetimeFees = (feeGrowthCurrent * liquidity) / Q128
+```
+
+**实现：**
+
+```typescript
+function calculateLifetimeFeesV4(
+  liquidity: bigint,
+  feeGrowthInside0Current: bigint,
+  feeGrowthInside1Current: bigint
+): LifetimeFees {
+  const Q128 = 2n ** 128n
+
+  return {
+    token0LifetimeFees: (feeGrowthInside0Current * liquidity) / Q128,
+    token1LifetimeFees: (feeGrowthInside1Current * liquidity) / Q128,
+  }
+}
+```
+
+### 3. 已收取费用估算
+
+**计算依据：**
+
+```text
+Total fees = Collected + Unclaimed
+∴ Collected = Total fees - Unclaimed
+```
+
+## v4 架构及所需变更
+
+### 费用累计和抵扣方式的变化
+
+**费用累计和抵扣：** Uniswap v4 修改流动性时处理费用累计的方式有所变化。在 v3 中，增加或移除流动性不会自动领取费用——必须单独调用 `collect` 函数提取已累计的费用。在 v4 中，**已累计费用会作为抵扣额**，并根据流动性变更自动应用或要求处理。增加头寸流动性时，任何未领取费用都会**并入头寸流动性**；减少流动性时，该头寸按比例对应的未领取费用会**自动提取**。这意味着，在 v4 中只移除部分流动性也会强制领取该部分流动性所赚取的费用。不过，如果想在不改变流动性的情况下领取费用，可以将流动性变更量设为零（本指南将这样做）。
+
+### 为什么需要 `StateView`
+
+在 v4 中，所有资金池都由单个 `PoolManager` 管理，因此无法直接访问资金池合约。必须通过 `StateView` 合约读取数据。
+
+```typescript
+// v4 approach (required)
+await StateView.getPositionInfo(poolId, owner, tickLower, tickUpper, salt)
+```
+
+### `salt`
+
+在 v4 中，同一所有者可以在相同 tick 范围内拥有多个头寸。`salt` 用于单独标识这些头寸。
+
+**为头寸推导 salt：** 如前所述，v4 头寸包含一个 `salt`，用于区分同一所有者拥有的范围相同的头寸。对于通过 `PositionManager` 创建的头寸（由它在资金池中持有所有权），salt **就是 NFT token ID 编码为 32 字节后的值**。
+
+```typescript
+// Use tokenId as salt (PositionManager standard)
+const salt = `0x${tokenId.toString(16).padStart(64, '0')}`
+```
+
+## 代码实现流程
+
+### 阶段 1：获取头寸信息
+
+### 步骤 1：获取头寸列表
+
+从 Subgraph 获取特定地址拥有的 v4 头寸 tokenId。
+
+### 步骤 2：获取头寸详情
+
+```typescript
+async function getPositionDetails(tokenId: bigint): Promise<PositionDetails> {
+  const [poolKey, infoValue] = await publicClient.readContract({
+    address: POSITION_MANAGER_ADDRESS,
+    functionName: 'getPoolAndPositionInfo',
+    args: [tokenId],
+  })
+
+  // poolId calculation
+  const poolId = Pool.getPoolId(currency0, currency1, poolKey.fee, poolKey.tickSpacing, poolKey.hooks)
+}
+```
+
+### 步骤 3：获取已存储的费用状态
+
+```typescript
+async function getStoredPositionInfoV4(positionDetails, tokenId, owner) {
+  const salt = `0x${tokenId.toString(16).padStart(64, '0')}`
+  const [liquidity, feeGrowthInside0Last, feeGrowthInside1Last] = await publicClient.readContract({
+    address: STATE_VIEW_ADDRESS,
+    functionName: 'getPositionInfo',
+    args: [poolId, POSITION_MANAGER_ADDRESS, tickLower, tickUpper, salt],
+  })
+}
+```
+
+### 步骤 4：获取当前费用增长值
+
+**读取资金池中该头寸范围的当前费用增长量：** 要计算未领取的费用，需要获取范围内的**当前**费用增长量，并将其与上次快照进行比较。我们可以手动获取全局费用增长量并减去范围外的部分；不过，`StateView` 提供了一个便捷方法：`getFeeGrowthInside(poolId, tickLower, tickUpper)` 会计算该 tick 范围内每种代币的最新费用增长量。此函数会读取最新资金池状态（包括全局费用增长量），并减去范围外的部分。它会计入上次快照之后发生的任何新交易。
+
+```typescript
+async function getCurrentFeeGrowthV4(positionDetails) {
+  const [feeGrowthInside0X128, feeGrowthInside1X128] = await publicClient.readContract({
+    address: STATE_VIEW_ADDRESS,
+    functionName: 'getFeeGrowthInside',
+    args: [poolId, tickLower, tickUpper],
+  })
+}
+```
+
+### 阶段 2：提交费用收取交易
+
+在 v4 中，通过 `PositionManager` 合约的 `modifyLiquidities` 函数和一组特定操作来收取费用。我们将使用 Uniswap v4 SDK 构造所需的 calldata，然后发送交易。
+
+### 使用 `collectCallParameters` 构建费用收取 calldata
+
+Uniswap v4 SDK 提供了辅助方法 `V4PositionManager.collectCallParameters(...)`，可生成收取费用所需 multicall 的 calldata。此方法内部会编码两个操作：`liquidity = 0`（且最小金额为 0）的 `DECREASE_LIQUIDITY`，以及将两种代币转给接收方的 `TAKE_PAIR`。我们需要向 SDK 提供头寸详情和所需选项。首先，创建一个表示该头寸的 `Position` 对象（需要使用已获取的资金池信息和头寸信息）：
+
+```typescript
+async function collectFeesViaMulticall(tokenId, userAddress) {
+  // Create Position object using pool and position parameters
+  const position = new Position({
+    pool,
+    tickLower: positionDetails.tickLower,
+    tickUpper: positionDetails.tickUpper,
+    liquidity: positionDetails.liquidity.toString(),
+  })
+
+  // Specify collect options
+  const collectOptions = {
+    tokenId: tokenId,
+    recipient: userAddress,
+    slippageTolerance,
+    deadline,
+    hookData,
+  }
+
+  // Generate command with v4 SDK
+  const { calldata, value } = V4PositionManager.collectCallParameters(position, collectOptions)
+
+  // Execute with multicall
+  const txHash = await walletClient.writeContract({
+    account,
+    chain: unichain,
+    address: POSITION_MANAGER_ADDRESS,
+    abi: POSITION_MANAGER_ABI,
+    functionName: 'multicall',
+    args: [[calldata]],
+    value: BigInt(value),
+  })
+}
+```
+
+具体来说，我们使用资金池参数和头寸参数创建了一个 `Position` 对象。随后指定 `collectOptions`，其中包含 NFT `tokenId`、`recipient` 地址（费用将发送到此地址）和 `deadline`。由于收取费用基本不受价格滑点影响，可以将滑点容差设为 0，并直接收取当前可用的费用。SDK 的 `collectCallParameters` 会返回一个包含 `calldata`（发送给 PositionManager 的编码字节）和 `value`（如有需要，随交易发送的 ETH 数量）的对象。在此示例中，`value` 通常为 `0`，因为我们没有额外提供 ETH，只是提取费用。（如果某个操作需要向合约发送 ETH，例如向 ETH 交易对添加流动性，则 `value` 会非零。）
+
+**底层机制：** 生成的 `calldata` 会在 `modifyLiquidities` 中准确编码两个操作：先执行 `Actions.DECREASE_LIQUIDITY`，再执行 `Actions.TAKE_PAIR`。第一个操作包含我们的 `tokenId`，并将流动性和最小金额设为零；第二个操作包含两种代币的 currency 以及接收方地址。将流动性减少量设为零，可以触发资金池计算应付费用，同时不实际改变流动性。随后，`TAKE_PAIR` 会指示合约将 token0 和 token1 的费用金额转给我们。（如果资金池涉及原生 ETH，此参数中的一个 `Currency` 条目会是 `Currency.wrap(0)`，表示合约应发送 ETH。无需手动取消 WETH 包装——v4 会原生处理。）
+
+### 阶段 3：确认费用已收取
+
+交易上链后，应确认费用已发送给 `recipient`。可以通过以下几种方式进行验证：
+
+### 检查交易回执日志
+
+对于 ERC-20 代币，已提取的费用金额会显示为资金池合约或 PositionManager 合约向你的地址发出的 `Transfer` 事件。PositionManager 向你转移费用时，代币合约会发出这些事件。你可以解析回执，查找 `token0` 和 `token1` 的 `Transfer` 日志。事件中的金额应与我们计算的费用相符（考虑舍入误差后可能略有差异）。
+
+```typescript
+async function verifyFeeCollection(receipt, userAddress, positionDetails, ethBalanceBefore) {
+  // Search for ERC-20 Transfer events
+  const transferSignature = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef'
+  const erc20Transfers = receipt.logs
+    .filter(
+      (log) =>
+        log.topics[0] === transferSignature && log.topics[2]?.toLowerCase().includes(userAddress.slice(2).toLowerCase())
+    )
+    .map((log) => ({
+      token: log.address as Address,
+      amount: BigInt(log.data),
+    }))
+}
+```
+
+### 检查代币余额
+
+你可以简单地比较调用前后的钱包余额变化。例如，在调用前读取代币余额（以及 ETH 余额），然后在交易后确认余额增加。由于 v4 可能会自动包装或解包 ETH，如果其中一种代币是 ETH，应检查 ETH 余额变化。在 ETH 资金池中，ETH 不会触发 ERC-20 转账事件——ETH 会直接发送给你（作为内部转账），因此需要检查余额或交易的内部调用轨迹来确认金额。
+
+```typescript
+// Check native ETH balance changes
+const hasNativeETH = isNativeETH(positionDetails.poolKey.currency0)
+
+if (hasNativeETH) {
+  const ethBalanceAfter = await publicClient.getBalance({ address: userAddress })
+  const ethChange = ethBalanceAfter - ethBalanceBefore
+
+  if (ethChange > 0n) {
+    collectedFees.push({
+      token: '0x0000000000000000000000000000000000000000',
+      amount: ethChange,
+    })
+  }
+}
+```

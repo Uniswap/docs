@@ -1,0 +1,109 @@
+---
+title: 在 Permissioned Pools 中提供流动性
+sidebarTitle: 提供流动性
+description: 通过 Permissioned Position Manager 向 Uniswap v4 permissioned pool 添加流动性，包括铸造和查看头寸，以及发行方召回机制。
+---
+
+本指南将介绍许可列表中的流动性提供者如何向 Uniswap v4 permissioned pool 添加流动性。本文假定你熟悉标准 Uniswap v4 流动性提供流程，重点说明 permissioned Hook 带来的技术和运维差异。有关合约细节，请先参阅[架构](/docs/protocols/uniswap-labs-hooks/permissioned-pools/architecture)。
+
+<Callout type="warn">
+你必须拥有该代币的 `LIQUIDITY_ALLOWED` 权限。此权限与 `SWAP_ALLOWED` 分开：允许某个钱包兑换，并不代表它也有权提供流动性。
+</Callout>
+
+## 前置条件
+
+- 已连接的钱包在该权限代币的许可列表中具有 `LIQUIDITY_ALLOWED` 权限。
+- 使用 `PermissionedPositionManager`，而不是标准 `PositionManager`。参见[部署地址](/docs/protocols/uniswap-labs-hooks/permissioned-pools/deploy-a-permissioned-pool#deployment-addresses)。
+- 知道代币经过验证的 **Permissions Adapter** 地址。资金池使用 Adapter 作为货币，而不是底层代币。
+- Adapter 管理员已通过 `updateAllowedHook` 允许 `PermissionedHooks` 合约使用该 Adapter，详见[接入流程第 5 步](/docs/protocols/uniswap-labs-hooks/permissioned-pools/deploy-a-permissioned-pool#step-5-approve-virtual-token-contracts)。否则，铸造头寸和增加流动性会因 `InvalidHook` 而回滚。
+
+## 流动性操作与标准 v4 的区别
+
+- 你通过 `PermissionedPositionManager` 进行操作；它会先通过 Permissions Adapter 将代币转换为虚拟版本，再访问资金池。
+- 资金池货币是 Adapter 地址，而不是底层代币。
+- 铸造和增加流动性时会检查两次 `LIQUIDITY_ALLOWED`：头寸管理器检查接收方，Hook 的 `beforeAddLiquidity` 检查调用者。
+- 头寸 NFT 不可转让。调用 `transferFrom` 和 `safeTransferFrom` 会因 `TransferDisabled` 而回滚。
+- 减少流动性和销毁头寸不会受到权限限制，因此即使失去权限也始终可以退出。
+- Adapter 管理员可以通过 `unwindPosition` 强制关闭你的全部或部分头寸。
+
+## 第 1 步：授权头寸管理器
+
+头寸管理器会通过 Permit2 提取底层代币，因此应在**底层权限代币**上设置授权，而不是在 Adapter 上设置。先在代币上授权 Permit2，再将头寸管理器设为 Permit2 的支出方。
+
+```solidity
+// 1. Approve Permit2 to move the underlying permissioned token.
+IERC20(permissionedToken).approve(address(permit2), type(uint256).max);
+
+// 2. Approve the Permissioned Position Manager as a Permit2 spender.
+permit2.approve(permissionedToken, address(permissionedPositionManager), type(uint160).max, type(uint48).max);
+```
+
+头寸管理器结算时，会将底层代币提取到 Permissions Adapter，由 Adapter 为资金池创建虚拟版本，因此你无需自行处理虚拟代币。
+
+## 第 2 步：构建资金池 key
+
+将 **Adapter 地址**用作货币，并将 `PermissionedHooks` 用作 Hook。所用 key 必须与创建资金池时使用的 key 相同。
+
+```solidity
+PoolKey memory key = PoolKey({
+    currency0: Currency.wrap(adapter),   // the Permissions Adapter, not the underlying token
+    currency1: Currency.wrap(weth),
+    fee: 3000,
+    tickSpacing: 60,
+    hooks: IHooks(permissionedHooks)
+});
+```
+
+## 第 3 步：铸造头寸
+
+铸造使用标准 `modifyLiquidities` 批处理流程。对 `MINT_POSITION` 操作进行编码，随后添加 `SETTLE_PAIR` 以支付铸造所需的金额。接收方必须拥有 `LIQUIDITY_ALLOWED` 权限，否则调用会回滚。
+
+```solidity
+bytes memory actions = abi.encodePacked(uint8(Actions.MINT_POSITION), uint8(Actions.SETTLE_PAIR));
+
+bytes[] memory params = new bytes[](2);
+params[0] = abi.encode(key, tickLower, tickUpper, liquidity, amount0Max, amount1Max, recipient, hookData);
+params[1] = abi.encode(key.currency0, key.currency1);
+
+PermissionedPositionManager(permissionedPositionManager).modifyLiquidities(
+    abi.encode(actions, params),
+    block.timestamp + 60
+);
+```
+
+结算时，头寸管理器会通过 Permit2 从你的钱包提取底层代币，将其存入 Permissions Adapter，再由 Adapter 将虚拟代币铸造给 `PoolManager`。头寸 NFT 会铸造给 `recipient`。
+
+## 第 4 步：增加或减少流动性
+
+与标准 v4 一样，在同一头寸上使用 `INCREASE_LIQUIDITY` 和 `DECREASE_LIQUIDITY`。增加流动性时会检查头寸所有者是否拥有 `LIQUIDITY_ALLOWED`。减少流动性和销毁头寸不会受到权限限制，因此即使钱包之后失去权限或 Hook 被撤销，也始终可以提取流动性。
+
+## 第 5 步：查看头寸
+
+通过继承自 `PositionManager` 的访问器读取头寸。
+
+```solidity
+(PoolKey memory poolKey, PositionInfo info) =
+    PermissionedPositionManager(permissionedPositionManager).getPoolAndPositionInfo(tokenId);
+
+uint128 liquidity = PermissionedPositionManager(permissionedPositionManager).getPositionLiquidity(tokenId);
+address owner = PermissionedPositionManager(permissionedPositionManager).ownerOf(tokenId);
+```
+
+与其他 v4 资金池一样，使用 `StateView` 读取原始资金池状态。
+
+## 头寸不可转让
+
+头寸 NFT 无法转移。调用 `transferFrom` 和两个 `safeTransferFrom` 重载都会因 `TransferDisabled` 而回滚。这可以防止许可列表中的持有人将头寸交给未获许可的地址，从而绕过许可列表。
+
+## 发行方召回
+
+资金池中任一 Permissions Adapter 的所有者都可以调用 `unwindPosition`，强制关闭全部或部分头寸。每次调用都会收取头寸费用、移除调用者指定数量的流动性，并将每项资产路由回持有人。移除全部流动性时会销毁 NFT；部分调用会保留 NFT 和你对其设置的任何授权。每次调用也会移除该头寸的 subscriber（如果存在）。持有人已无法接收的资产会回退给该资产自身的 Adapter 所有者（以代币形式交付；交付失败时则作为 ERC-6909 claim），不受由哪一方发行方发起调用的影响。召回不会限制你自行退出：你仍可以自行减少或销毁头寸。唯一例外是未收取费用在任一货币中单独超过 `int128.max` 的头寸；你和发行方都无法修改它。有关发行方侧操作，请参阅[解除头寸](/docs/protocols/uniswap-labs-hooks/permissioned-pools/deploy-a-permissioned-pool#unwind-a-position)。
+
+![许可列表中的持有人铸造不可转让的头寸 NFT；发行方管理员可以解除该头寸、移除流动性并将资产返还给持有人](./images/permissioned-pools-liquidity.png)
+
+## 后续阅读
+
+- 在[架构](/docs/protocols/uniswap-labs-hooks/permissioned-pools/architecture)中了解合约。
+- 在[部署 Permissioned Pool](/docs/protocols/uniswap-labs-hooks/permissioned-pools/deploy-a-permissioned-pool)中接入代币。
+- 通过[使用 Permissioned Pools 进行兑换](/docs/trading/swapping-api/swapping-permissioned-pools)在应用中集成兑换。
+- 想将权限资产引入链上？[向我们介绍你的资产](/uniswap-labs-hooks)，Uniswap Labs 团队会审核你的提交。

@@ -1,0 +1,26 @@
+---
+title: '停止支持 Universal Router 2.0 和 2.1.1'
+description: '发布于：2026 年 9 月 21 日 | 生效日期：2026 年 10 月 21 日'
+type: changelog
+datePublished: '2026-09-21'
+---
+
+我们将于 2026 年 9 月 21 日推出 Universal Router 2.1.2，并于 2026 年 10 月 21 日停止支持 Universal Router 2.0 和 2.1.1。
+
+**有哪些变化？**
+
+Universal Router 2.1.2 已部署到[支持的链](/docs/trading/swapping-api/supported-chains)上，API 也已默认将请求路由到该版本。Universal Router 2.1.2 是所有 API 集成方的新推荐版本。从 2026 年 10 月 21 日起，通过 `x-universal-router-version` 标头指定 2.0 或 2.1.1 的请求会导致 API 返回错误响应。
+
+**为什么要做这些更改？**
+
+新版本的 Universal Router 包含重要改进和修复，其中包括 Universal Router 2.1.1 的所有变更。为降低运维复杂度并简化集成体验，我们将停止支持旧版 Universal Router。
+
+**我需要做什么？**
+
+如果你通过 `x-universal-router-version` 标头指定路由器版本，请将其设为 `2.1.2`，或移除该标头以使用 API 默认版本。如果你在钱包或合约中将路由器地址加入允许列表，请为你使用的每条链添加 2.1.2 地址。
+
+从 2.1.1 迁移到 2.1.2 时，除了接受新的 Universal Router 2.1.2 地址外，无需进行其他更改。calldata 或 ABI 均无变化，因此 2.1.1 集成可以直接改用 2.1.2 地址，无需更改 SDK、解析逻辑或其他 calldata 处理方式。
+
+如果你会解析 calldata，从 2.0 迁移到 2.1.2 除了接受新的 Universal Router 地址外，还需要进行其他更改。新增参数和命令会实质性地改变 calldata；如果你会解析 calldata，可能需要更新所用的 SDK。有关应使用的 SDK 版本和 `UniversalRouterVersion`，请参阅[用于解码 calldata 的 SDK 兼容性](/docs/trading/swapping-api/supported-chains#sdk-compatibility-for-decoding-calldata)。
+
+如果你没有设置 `x-universal-router-version` 标头，就会自动使用 Universal Router 2.1.2。

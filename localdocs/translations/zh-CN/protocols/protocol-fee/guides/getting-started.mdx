@@ -1,0 +1,114 @@
+---
+title: 开始使用协议手续费系统
+sidebarTitle: 开始使用
+description: 按照完整的分步流程，在 Uniswap 协议手续费系统中调用 `Firepit.release()`。
+---
+
+在当前版本的 Uniswap 协议手续费系统中，当可释放资产的价值超过所需 UNI 数量时，参与者可以调用 `Firepit.release()`。
+
+与系统交互最简单的方式是从钱包调用 [`Firepit.release()`](/docs/protocols/protocol-fee/overview#release)。
+
+<Callout type="note">
+可以通过自定义智能合约与 `Firepit` 合约交互，以支持：
+* 滑点 / 余额检查
+* 收取 Uniswap v3 手续费
+* Uniswap v2 LP 代币[赎回](/docs/protocols/protocol-fee/guides/read-asset-balances#uniswap-v2-pool-protocol-fees)
+* UNI 代币闪电贷
+</Callout>
+
+<Callout type="error">
+Nonce 机制可防止抢跑攻击；如果抢跑成功，受害者可能会销毁大量 UNI，却只换得很少甚至没有资产。
+
+集成的*合约* **绝不能**在交易执行时读取 `nonce`。安全做法是由调用方负责在链下读取 `Firepit.nonce()`，将其与可释放资产关联，并将其作为 **calldata** 参数传入。
+</Callout>
+
+## 第 1 步：获取足量 UNI
+`Firepit` 合约要求集成方持有最低数量的 UNI 才能调用 `release()`。
+参与者可以通过调用 [`Firepit.threshold()`](/docs/protocols/protocol-fee/overview#threshold) 查看 `threshold`。
+
+<Callout type="note">
+在 X Layer 上，治理提案 103 执行后，`DecayingThresholdSetter` 会控制释放器的阈值。只有在有人调用 `poke()` 时，释放器的 `threshold()` 才会改变，因此它可能高于设置器实时的 `currentThreshold()`。若要支付实时值，请在与 `release()` 相同的交易中调用 `poke()`。请参阅 [X Layer 递减释放阈值](/docs/protocols/protocol-fee/guides/x-layer-decaying-threshold)。
+</Callout>
+
+```solidity
+uint256 threshold = IFirepit(address(0x0D5Cd355e2aBEB8fb1552F56c965B867346d6721)).threshold();
+```
+
+```bash
+cast call 0x0D5Cd355e2aBEB8fb1552F56c965B867346d6721 "threshold()(uint256)" --rpc-url <RPC_URL>
+```
+
+## 第 2 步：授权 Firepit 使用 UNI
+由于 `Firepit` 合约会将 UNI 转至 `address(0xdead)`，集成地址**必须先授权**该合约使用其 UNI。
+
+<Callout type="warning">
+集成方应评估对 `Firepit` 合约进行最大额度授权的风险。
+</Callout>
+
+```solidity
+IERC20(0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984).approve(
+    0x0D5Cd355e2aBEB8fb1552F56c965B867346d6721,
+    type(uint256).max
+);
+```
+
+```bash
+cast send 0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984 \
+    "approve(address,uint256)(bool)" \
+    --rpc-url <RPC_URL> \
+    0x0D5Cd355e2aBEB8fb1552F56c965B867346d6721 \
+    115792089237316195423570985008687907853269984665640564039457584007913129639935
+```
+
+## 第 3 步：读取 Nonce
+
+`Firepit` 合约使用 `nonce` 作为安全机制，以避免恶意抢跑。传给 `release(...)` 的值必须等于合约存储中的值。
+
+```solidity [solidity]
+uint256 nonce = IFirepit(address(0x0D5Cd355e2aBEB8fb1552F56c965B867346d6721)).nonce();
+```
+
+```bash
+cast call 0x0D5Cd355e2aBEB8fb1552F56c965B867346d6721 "nonce()(uint256)" --rpc-url <RPC_URL>
+```
+
+## 第 4 步：调用 `Firepit.release()`
+
+当资产价值超过 UNI 代币价值时，集成方应调用 [`Firepit.release()`](/docs/protocols/protocol-fee/overview#release)。
+
+```solidity
+uint256 _nonce = IFirepit(address(0x0D5Cd355e2aBEB8fb1552F56c965B867346d6721)).nonce();
+
+Currency[] memory _assets = new Currency[](3);
+_assets[0] = Currency.wrap(address(0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48)); // USDC
+_assets[1] = Currency.wrap(address(0xdAC17F958D2ee523a2206206994597C13D831ec7)); // USDT
+_assets[2] = Currency.wrap(address(0x0000000000000000000000000000000000000000)); // ETH
+
+IFirepit(address(0x0D5Cd355e2aBEB8fb1552F56c965B867346d6721)).release(_nonce, _assets, 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045);
+```
+
+```bash
+cast send 0x0D5Cd355e2aBEB8fb1552F56c965B867346d6721 "release(uint256,address[],address)" --rpc-url <RPC_URL> \
+    <CURRENT_NONCE> <ASSET_ADDRESSES> <RECEIVER_ADDRESS>
+
+# example: release USDC, USDT, and ETH to vitalik.eth
+cast send 0x0D5Cd355e2aBEB8fb1552F56c965B867346d6721 "release(uint256,address[],address)" --rpc-url <RPC_URL> \
+    0 \
+    0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48,0xdAC17F958D2ee523a2206206994597C13D831ec7,0x0000000000000000000000000000000000000000 \
+    0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045
+```
+
+## 验证
+
+确认 `release` 交易成功，并检查代币转账，以验证 UNI 已销毁，且资产已释放给配置的接收方。
+
+## 获取最新信息
+
+<Callout type="info" title="Telegram 上的 Searcher 更新">
+Uniswap Foundation 会在 Telegram 的 [Searcher 更新频道](https://t.me/uniswapsearcherupdates)中公布新的 Searcher 机会。[Searcher](/docs/ecosystem/searchers)页面列出了 Uniswap 上的其他机会。
+</Callout>
+
+## 后续阅读
+
+- [读取资产余额](/docs/protocols/protocol-fee/guides/read-asset-balances)
+- [部署](/docs/protocols/protocol-fee/deployments)

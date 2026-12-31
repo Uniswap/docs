@@ -1,0 +1,853 @@
+---
+title: LP API 集成指南
+description: 使用 Uniswap API 构建流动性提供功能的实用指南
+---
+
+### 基础 URL
+
+所有 LP 端点均由 `https://liquidity.api.uniswap.org` 提供。路径中没有版本前缀。完整 URL 由主机和端点组成，例如 `https://liquidity.api.uniswap.org/lp/create`。
+
+### 身份验证
+
+所有请求都需要 API 密钥：
+
+```bash
+curl -X POST https://liquidity.api.uniswap.org/lp/create \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -d '{"protocol":"V4","walletAddress":"0x...","chainId":1,...}'
+```
+
+### 创建头寸的基本请求
+
+```ts
+const response = await fetch('https://liquidity.api.uniswap.org/lp/create', {
+  method: 'POST',
+  headers: {
+    'x-api-key': 'YOUR_API_KEY',
+    'Content-Type': 'application/json',
+    'Accept': 'application/json'
+  },
+  body: JSON.stringify({
+    walletAddress: '0x...',
+    protocol: 'V3',
+    chainId: 1,
+    existingPool: {
+      token0Address: '0x1f9840a85d5af5bf1d1762f925bdaddc4201f984',
+      token1Address: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+      poolReference: '0x3470447f3cecffac709d3e783a307790b0208d60'
+    },
+    independentToken: {
+      tokenAddress: '0x1f9840a85d5af5bf1d1762f925bdaddc4201f984',
+      amount: '198251669183062942'
+    },
+    priceBounds: {
+      minPrice: '0.000000000003248988534520805528430529',
+      maxPrice: '0.000000000003936665827581813550758959'
+    },
+    simulateTransaction: false
+  })
+});
+
+const result = await response.json();
+```
+
+完整代码示例请参阅 [LP 代码示例](/docs/api-reference/create_position)。
+
+## 架构
+
+### 客户端职责
+
+Uniswap API 的 lp 端点是一项用于构建流动性提供操作交易的服务。API 负责：
+
+- **获取池状态**：获取当前储备、ticks、sqrtRatioX96 和头寸数据（链上）
+- **计算相关代币数量**：给定一种代币的数量后，使用 Uniswap SDK 计算另一种代币所需的数量
+- **创建交易**：为每项 LP 操作生成经过验证、完整构造且可供签名的 calldata
+- **计算手续费**：对于领取手续费的交易，从 Data API 获取尚未领取的手续费金额
+- **估算 Gas**：可选择模拟交易以提供 Gas 费用估算
+
+你的应用负责：
+
+- **广播交易**：通过你的 RPC 提供商签署并提交交易
+- **支付 Gas**：承担实际 Gas 费用
+- **处理交易错误**：处理回滚并向用户显示错误
+
+### 所需基础设施
+
+你的集成必须包含：
+
+- **RPC 提供商**：连接到区块链节点（例如 Infura、Alchemy，或自托管节点）
+- **Web3 库**：用于交易签名的 ethers.js、viem 或 web3.js
+- **钱包集成**：用于用户签名的 Uniswap Wallet、MetaMask 或类似钱包
+- **API 密钥处理**：在服务器端保存 Uniswap API 密钥，并通过 HTTPS 将其附加到请求中。不要将密钥放入前端代码；应通过你自己的后端代理调用，确保用户无法看到密钥。
+
+### 数据流
+
+```
+User Request (Create / Increase / Decrease / Claim)
+    |
+Your Application
+    |-- Check & request token approvals (/lp/check_approval)
+    |-- Get permit signature (if permit data returned) (Wallet)
+    |-- Request LP transaction (/lp/create, /lp/increase, etc.)
+    |-- Validate returned transaction payload
+    |-- Get user signature for transaction (Wallet)
+    +-- Broadcast transaction (via your RPC)
+         |
+    Blockchain
+```
+
+## 可用端点
+
+| 端点 | 描述 |
+| --- | --- |
+| [POST /lp/check_approval](/docs/api-reference/check_lp_approval) | 检查代币授权并返回授权交易 |
+| [POST /lp/create](/docs/api-reference/create_position) | 创建新的 Uniswap v3 或 Uniswap v4 流动性头寸 |
+| [POST /lp/create_classic](/docs/api-reference/create_classic_position) | 创建新的 Uniswap v2 流动性头寸 |
+| [POST /lp/increase](/docs/api-reference/increase_position) | 向现有 Uniswap v2、v3 或 v4 头寸添加流动性 |
+| [POST /lp/decrease](/docs/api-reference/decrease_position) | 从现有 Uniswap v2、v3 或 v4 头寸中移除流动性 |
+| [POST /lp/claim_fees](/docs/api-reference/claim_fees) | 领取 Uniswap v3 或 Uniswap v4 头寸中累积的手续费 |
+| [POST /lp/pool_info](/docs/api-reference/pool_info) | 获取代币对的当前池状态 |
+
+## 协议版本
+
+LP API 支持三个 Uniswap 协议版本。请在每个请求中传入相应的 `protocol` 字段：
+
+| 协议 | 头寸 | 领取手续费 | 仅支持全范围 |
+| --- | --- | --- | --- |
+| `V2` | ✓（通过 `/create_classic`） | ✗（通过 LP 代币 - `/decrease`） | ✓ |
+| `V3` | ✓（通过 `/create`） | ✓（通过 `/claim_fees`） | ✗ |
+| `V4` | ✓（通过 `/create`） | ✓（通过 `/claim_fees`） | ✗ |
+
+> **注意**：Uniswap v2 手续费包含在 LP 代币价值中，并在移除流动性时一并收回。使用 `protocol: "V2"` 调用 `/lp/claim_fees` 会返回验证错误。
+
+## 授权流程
+
+执行任何 LP 交易之前，必须先授权代币以供支出。请务必先调用 `/lp/check_approval`，并在继续操作前执行该端点返回的所有交易。
+
+### 检查授权
+
+```ts
+const approvalResponse = await fetch('https://liquidity.api.uniswap.org/lp/check_approval', {
+  method: 'POST',
+  headers: {
+    'x-api-key': API_KEY,
+    'Content-Type': 'application/json',
+    'Accept': 'application/json'
+  },
+  body: JSON.stringify({
+    walletAddress: '0x...',
+    protocol: 'V4',
+    chainId: 1,
+    lpTokens: [
+      { tokenAddress: '0x...', amount: '1000000000000000000' },
+      { tokenAddress: '0x...', amount: '500000000' }
+    ],
+    action: 'CREATE'
+  })
+});
+
+const { transactions } = await approvalResponse.json();
+```
+
+### 执行授权交易
+
+```ts
+// transactions is a list of ApprovalTransactionRequest objects.
+// If empty, all approvals are already in place. Proceed to the LP action.
+for (const item of transactions) {
+  validateTransaction(item.transaction);
+  const signedTx = await wallet.signTransaction(item.transaction);
+  await provider.sendTransaction(signedTx);
+}
+```
+
+### 基于 Permit 的授权（Uniswap v4） {#permit-based-approvals-uniswap-v4}
+
+对于 Uniswap v4 头寸，`/lp/check_approval` 可能会返回 `v4BatchPermitData`（一个 permit2 消息对象），而不是链上交易，从而支持免 Gas 授权流程。
+
+```ts
+const { v4BatchPermitData } = await approvalResponse.json();
+let permitSignature: string | undefined;
+
+if (v4BatchPermitData) {
+  permitSignature = await wallet._signTypedData(
+    v4BatchPermitData.domain,
+    v4BatchPermitData.types,
+    v4BatchPermitData.values
+  );
+}
+
+// Pass the signature into the subsequent /lp/create or /lp/increase call:
+const createBody = {
+  ...positionParams,
+  batchPermitData: v4BatchPermitData,
+  signature: permitSignature
+};
+```
+
+如果向 `/lp/check_approval` 传入 `generatePermitAsTransaction: true`，Permit 数据会作为标准的可执行交易返回，而不是作为类型化数据返回。
+
+### Uniswap v3 NFT Permit
+
+对于 Uniswap v3 头寸，`/lp/check_approval` 可能会为 `NonfungiblePositionManager` 返回 `v3NftPermitData`。请按照上文处理 Uniswap v4 Permit 数据的相同方式签名并传入该数据。
+
+### 授权关键参数
+
+| 参数 | 描述 |
+| --- | --- |
+| `protocol` | `V2`、`V3` 或 `V4` |
+| `chainId` | 区块链网络 |
+| `lpTokens` | `{ tokenAddress, amount }` 对象数组 |
+| `action` | `CREATE`、`INCREASE`、`DECREASE` 或 `MIGRATE` |
+| `generatePermitAsTransaction` | 如果为 `true`，则将 Permit 作为交易返回，而不是类型化数据 |
+
+## 创建头寸
+
+### Uniswap v3 和 Uniswap v4：`/lp/create`
+
+调用方指定价格范围和一种代币的数量。API 根据当前池状态计算对应的另一种代币数量。
+
+#### 池规格
+
+请且仅提供以下其中一项：
+
+- **`existingPool`**：用于现有池。包含 `token0address`、`token1address` 和 `poolReference`（Uniswap v3 的池地址，或 Uniswap v4 的池 ID）。API 会获取实时池状态，以计算相关代币的数量。
+- **`newPool`**：用于初始化新池。包含代币地址、`fee`、`tickSpacing`、可选的 `hooks`（仅限 Uniswap v4），以及以 `sqrtRatioX96` 字符串表示的 `initialPrice`。API 会使用初始价格计算相关代币的数量。
+
+#### 价格范围
+
+请且仅提供以下其中一项：
+
+- **`priceBounds`**：人类可读的十进制价格字符串（`minPrice`、`maxPrice`）。API 会将其转换为 ticks、调整到有效的 tick 间隔，并在响应中返回调整后的价格。
+- **`tickBounds`**：原始 tick 整数（`tickLower`、`tickUpper`）。此方式会跳过价格转换。API 会在响应中计算对应的十进制价格。
+
+#### 请求示例
+
+```bash
+curl --location 'https://liquidity.api.uniswap.org/lp/create' \
+--header 'Content-Type: application/json' \
+--header 'Accept: application/json' \
+--header 'x-api-key: XXXXX' \
+--data '{
+    "walletAddress": "XXXX",
+    "existingPool": {
+        "token0Address": "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984",
+        "token1Address": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+        "poolReference": "0x3470447f3cecffac709d3e783a307790b0208d60"
+    },
+    "chainId": 1,
+    "protocol": "V3",
+    "independentToken": {
+        "tokenAddress": "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984",
+        "amount": "198251669183062942"
+    },
+    "priceBounds": {
+        "minPrice": "0.000000000003248988534520805528430529",
+        "maxPrice": "0.000000000003936665827581813550758959"
+    },
+    "simulateTransaction": false
+}'
+```
+
+#### 响应
+
+```ts
+interface CreatePositionResponse {
+  requestId: string;
+  token0: LPToken;
+  token1: LPToken;
+  tickLower: number;
+  tickUpper: number;
+  adjustedMinPrice: string; // actual min price after tick adjustment
+  adjustedMaxPrice: string; // actual max price after tick adjustment
+  create: TransactionRequest;
+  gasFee?: string; // total estimated gas cost (string), present when simulateTransaction: true
+}
+```
+
+### Uniswap v2：`/lp/create_classic`
+
+Uniswap v2 头寸始终覆盖完整价格范围（0 到 ∞）。调用方提供 `independentToken` 数量；API 根据当前交易对储备计算 `dependentToken` 数量。若要创建新池，必须同时提供 `independentToken` 和 `dependentToken` 字段。
+
+```bash
+curl --location 'https://liquidity.api.uniswap.org/lp/create_classic' \
+--header 'Content-Type: application/json' \
+--header 'Accept: application/json' \
+--header 'x-api-key: XXXXX' \
+--data '{
+    "walletAddress": "XXXX",
+    "poolParameters": {
+        "token0Address": "0xc02fe7317d4eb8753a02c35fe019786854a92001",
+        "token1Address": "0x0000000000000000000000000000000000000000",
+        "chainId": 130
+    },
+    "independentToken": {
+        "tokenAddress": "0xc02fe7317d4eb8753a02c35fe019786854a92001",
+        "amount": "1000000000000000"
+    },
+    "dependentToken": {
+        "tokenAddress": "0x0000000000000000000000000000000000000000",
+        "amount": "1227700073369630"
+    },
+    "simulateTransaction": false
+}'
+```
+
+如果省略 `dependentToken`，API 会根据当前池储备计算最优数量。
+
+## 增加流动性：`/lp/increase`
+
+向现有 Uniswap v2、v3 或 v4 头寸添加流动性。提供一种代币的数量；API 会计算另一种代币的数量。
+
+```bash
+curl --location 'https://liquidity.api.uniswap.org/lp/increase' \
+--header 'Content-Type: application/json' \
+--header 'Accept: application/json' \
+--header 'x-api-key: XXXXX' \
+--data '{
+    "walletAddress": "XXXX",
+    "chainId": 130,
+    "protocol": "V4",
+    "token0Address": "0x0000000000000000000000000000000000000000",
+    "token1Address": "0x078D782b760474a361dDA0AF3839290b0EF57AD6",
+    "nftTokenId": "1833079",
+    "independentToken": {
+        "tokenAddress": "0x078D782b760474a361dDA0AF3839290b0EF57AD6",
+        "amount": "8223"
+    },
+    "simulateTransaction": false
+}'
+```
+
+> **原生 ETH**：原生 ETH 代币地址请使用 `0x0000000000000000000000000000000000000000`。API 会生成一个包含 `refundETH` 的 multicall，将多余的 ETH 退还给调用方。
+
+对于基于 Permit 的 Uniswap v4 授权，请在请求中包含 [授权流程](#permit-based-approvals-uniswap-v4) 返回的 `v4BatchPermitData` 和 `signature`。
+
+#### 关键参数
+
+| 参数 | 描述 |
+| --- | --- |
+| `protocol` | `V2`、`V3` 或 `V4` |
+| `chainId` | 区块链网络 |
+| `token0Address` / `token1Address` | 代币对地址 |
+| `nftTokenId` | Uniswap v3 和 Uniswap v4 必填。用于标识头寸的 NFT 代币 ID。 |
+| `independentToken` | 用户希望添加的代币地址和数量 |
+| `slippageTolerance` | 可选。十进制滑点容差（例如，`0.5` 表示 0.5%） |
+
+## 减少流动性：`/lp/decrease`
+
+从 Uniswap v2、v3 或 v4 头寸中移除指定比例的流动性。API 会计算要返还的代币数量并生成提取交易。
+
+```bash
+curl --location 'https://liquidity.api.uniswap.org/lp/decrease' \
+--header 'Content-Type: application/json' \
+--header 'x-api-key: XXXXX' \
+--data '{
+    "walletAddress": "XXXX",
+    "chainId": 130,
+    "protocol": "V4",
+    "token0Address": "0x0000000000000000000000000000000000000000",
+    "token1Address": "0x078D782b760474a361dDA0AF3839290b0EF57AD6",
+    "nftTokenId": "1833079",
+    "liquidityPercentageToDecrease": 25,
+    "simulateTransaction": false
+}'
+```
+
+#### 关键参数
+
+| 参数 | 描述 |
+| --- | --- |
+| `liquidityPercentageToDecrease` | 1–100 的整数。要提取的头寸比例。 |
+| `withdrawAsWeth` | 仅限 Uniswap v3。如果为 `false`，提取时会将 WETH 解包为原生 ETH。不适用于 Uniswap v4。 |
+| `slippageTolerance` | 可选。十进制滑点容差。 |
+
+> **v3 手续费收取**：对于 Uniswap v3，未领取的手续费会通过 SDK 的 `removeCallParameters` 自动包含在提取操作中。你无需另行调用 `/lp/claim_fees`。
+
+## 领取手续费：`/lp/claim_fees`
+
+领取 Uniswap v3 或 Uniswap v4 头寸中累积的交易手续费。Uniswap v2 不支持此操作；Uniswap v2 手续费包含在 LP 代币价值中，并在移除流动性时一并收回。
+
+```bash
+curl --location 'https://liquidity.api.uniswap.org/lp/claim_fees' \
+--header 'Content-Type: application/json' \
+--header 'x-api-key: XXXXX' \
+--data '{
+    "protocol": "V4",
+    "walletAddress": "XXXX",
+    "chainId": 130,
+    "tokenId": "1833079",
+    "simulateTransaction": false
+}'
+```
+
+#### 工作原理
+
+- **Uniswap v3**：通过 `NonfungiblePositionManager` 生成 `collect` 调用。对于涉及原生 ETH 的头寸（当 `collectAsWeth` 为 `false` 时），会生成由 `collect`、`unwrapWETH9` 和 `sweepToken` 组成的 multicall。Data API 返回的未领取手续费金额会用作最低金额，以防范三明治攻击。
+- **Uniswap v4**：通过 v4 的 `PositionManager` 生成一笔减少流动性数量为零的操作，随后调用 `TAKE_PAIR` 取出所有已收集的手续费。
+
+#### 关键参数
+
+| 参数 | 描述 |
+| --- | --- |
+| `protocol` | `V3` 或 `V4`。传入 `V2` 会返回验证错误。 |
+| `tokenId` | 用于标识 Uniswap v3 或 Uniswap v4 头寸的 NFT 代币 ID。 |
+| `collectAsWeth` | 仅限 Uniswap v3。如果为 `false`，则将 WETH 解包为原生 ETH。不适用于 Uniswap v4。 |
+| `simulateTransaction` | 如果为 `true`，则在响应中包含 Gas 费用估算。 |
+
+#### 响应
+
+```ts
+interface ClaimFeesResponse {
+  requestId: string;
+  token0: LPToken;
+  token1: LPToken;
+  claim: TransactionRequest;
+  gasFee?: string; // total estimated gas cost (string), present when simulateTransaction: true
+}
+```
+
+## Schema 参考
+
+### TransactionRequest
+
+所有 LP 端点都会返回完整构造、可供签名和广播的 `TransactionRequest` 对象：
+
+```ts
+interface TransactionRequest {
+  to: string;                    // Contract address to call
+  from: string;                  // User's wallet address
+  data: string;                  // Encoded calldata (hex string)
+  value: string;                 // Native token amount (wei)
+  chainId: number;
+  gasLimit?: string;
+  maxFeePerGas?: string;
+  maxPriorityFeePerGas?: string;
+  gasPrice?: string;             // Legacy gas price
+}
+```
+
+#### 关键字段：`data`
+
+`data` 字段包含编码后的合约调用，且 LP 交易中**必须始终提供此字段**。
+
+- **不得为空**：`data` 字段必须是非空的十六进制字符串（不能是 `""` 或 `"0x"`）。
+- **不得修改**：API 返回的是预先验证过的 calldata。修改它可能导致资金损失或链上回滚。
+- **务必验证**：广播前检查 `data` 是否存在。
+
+### LPToken
+
+```ts
+interface LPToken {
+  tokenAddress: string;
+  amount: string; // in wei / smallest token unit
+}
+```
+
+### ApprovalTransactionRequest
+
+`/lp/check_approval` 返回的 `transactions` 数组中的每一项：
+
+```ts
+interface ApprovalTransactionRequest {
+  transaction: TransactionRequest; // sign and broadcast this field, not the object itself
+  cancelApproval: boolean;         // whether this transaction cancels a previous approval
+  action: 'CREATE' | 'INCREASE' | 'DECREASE' | 'MIGRATE';
+  gasFee?: string;                 // estimated gas cost (string)
+}
+```
+
+### Permit 数据（Uniswap v3 / v4）
+
+在 `v4BatchPermitData` 或 `v3NftPermitData` 中返回的 Permit2 消息对象：
+
+```ts
+interface PermitData {
+  domain: Record<string, unknown>;
+  types: Record<string, unknown>;
+  values: Record<string, unknown>;
+}
+```
+
+## 错误处理
+
+### HTTP 状态码
+
+| 代码 | 含义 |
+| --- | --- |
+| 200 | 请求成功 |
+| 400 | 请求无效（验证错误） |
+| 401 | API 密钥无效 |
+| 429 | 超出速率限制 |
+| 500 | API 错误（采用退避策略重试） |
+| 503 | 暂时不可用（重试） |
+
+### 错误响应格式
+
+```ts
+interface ErrorResponse {
+  error: string;
+  message: string;
+  details?: Record<string, any>;
+}
+```
+
+### 常见错误
+
+#### 尝试领取 v2 手续费
+
+**原因**：使用 `protocol: "V2"` 调用 `/lp/claim_fees`
+
+**解决方案**：调用 `/lp/decrease` 移除流动性时可一并收回 Uniswap v2 手续费。`/lp/claim_fees` 仅用于 Uniswap v3 和 Uniswap v4 头寸。
+
+#### 未找到池
+
+**原因**：指定的代币对、手续费等级和链上不存在该池
+
+**解决方案**：
+- 验证代币地址是否正确且采用校验和格式
+- 确认 `poolReference`（池地址或池 ID）对于目标协议是否正确
+- 使用 `newPool` 而不是 `existingPool` 来初始化新池
+
+#### 流动性不足
+
+**原因**：计算出的相关代币数量超出可用余额或头寸范围
+
+**解决方案**：
+- 调用 LP 端点前验证代币余额
+- 调整 `independentToken` 数量
+- 扩大集中流动性头寸的价格范围
+
+#### 验证错误
+
+**原因**：请求参数无效或缺失
+
+**解决方案**：
+- 确保所选 `protocol` 对应的所有必填字段均已提供
+- 验证地址是否为有效的校验和格式十六进制字符串
+- 确认数量使用正确单位（wei，而非 ether）
+- 确保 `liquidityPercentageToDecrease` 是 1 到 100 之间的整数
+
+#### 身份验证错误
+
+**原因**：`x-api-key` 请求头无效或缺失
+
+**解决方案**：
+- 在每个请求中包含 `x-api-key` 请求头
+- 确认 API 密钥复制正确（区分大小写）
+
+### 交易回滚情形
+
+如果交易在链上回滚：
+
+1. **检查 `data` 字段**：广播前确认该字段不为空
+2. **验证代币余额**：广播时用户有足够的代币余额
+3. **检查授权**：再次运行 `/lp/check_approval`，因为此前的授权可能已被使用或撤销
+4. **检查滑点**：报价生成至交易广播期间，池价格的变动超出了滑点容差
+5. **检查截止时间**：交易未在 calldata 编码的截止时间之前广播
+6. **Nonce 冲突**：另一笔交易使用了相同的 nonce
+
+#### 建议的广播前验证
+
+```ts
+async function validateBeforeBroadcast(
+  tx: TransactionRequest,
+  provider: Provider,
+  token: string,
+  amount: string
+): Promise<void> {
+  // 1. Validate transaction structure
+  if (!tx.data || tx.data === '' || tx.data === '0x') {
+    throw new Error('Invalid transaction: empty data field');
+  }
+
+  // 2. Check native balance
+  const balance = await provider.getBalance(tx.from);
+  if (balance.lt(tx.value)) {
+    throw new Error('Insufficient native token balance');
+  }
+
+  // 3. Check ERC-20 balance (if applicable)
+  if (token !== NATIVE_TOKEN_ADDRESS) {
+    const tokenContract = new Contract(token, ERC20_ABI, provider);
+    const tokenBalance = await tokenContract.balanceOf(tx.from);
+    if (tokenBalance.lt(amount)) {
+      throw new Error('Insufficient token balance');
+    }
+  }
+
+  // 4. Simulate transaction (recommended)
+  try {
+    await provider.call(tx);
+  } catch (error) {
+    throw new Error(`Transaction simulation failed: ${error.message}`);
+  }
+}
+```
+
+## 最佳实践
+
+### 始终先检查授权
+
+每次执行 LP 操作前都调用 `/lp/check_approval`，即使此前已为该头寸授予授权也不例外，因为授权额度可能已被撤销或使用。
+
+```ts
+async function approveAndExecute(
+  approvalParams: ApprovalRequest,
+  lpAction: () => Promise<TransactionRequest>
+): Promise<string> {
+  const { transactions, v4BatchPermitData } = await fetchApprovals(approvalParams);
+
+  // Execute any onchain approval transactions
+  for (const item of transactions) {
+    const signedApproval = await wallet.signTransaction(item.transaction);
+    await provider.sendTransaction(signedApproval);
+  }
+
+  // Sign permit offchain if returned
+  let permitSignature: string | undefined;
+  if (v4BatchPermitData) {
+    permitSignature = await wallet._signTypedData(
+      v4BatchPermitData.domain, v4BatchPermitData.types, v4BatchPermitData.values
+    );
+  }
+
+  const lpTx = await lpAction(); // e.g. /lp/create with permitSignature included
+  validateTransaction(lpTx);
+  const signedTx = await wallet.signTransaction(lpTx);
+  return provider.sendTransaction(signedTx);
+}
+```
+
+### 价格范围指南
+
+使用 `priceBounds` 时，请注意 API 会将价格调整到有效的 tick 间隔边界。务必向用户显示响应中返回的**调整后价格**，而不是原始输入值。
+
+```ts
+const { adjustedMinPrice, adjustedMaxPrice, tickLower, tickUpper } = createResponse;
+// Show adjustedMinPrice / adjustedMaxPrice to the user, not the original priceBounds input
+```
+
+### 滑点配置
+
+| 设置 | 容差 | 使用场景 |
+| --- | --- | --- |
+| 保守 | 0.05–0.5% | 稳定币对、低波动性 |
+| 适中 | 0.5–1% | 大多数 LP 操作 |
+| 激进 | 1–5% | 高波动性代币对、较宽的价格范围、大额头寸 |
+
+### 交易时效
+
+由于池价格会变动，LP 交易具有时效性：
+
+```ts
+const TX_EXPIRY_MS = 30_000; // 30 seconds
+
+const txTimestamp = Date.now();
+// ... user reviews amounts ...
+if (Date.now() - txTimestamp > TX_EXPIRY_MS) {
+  lpTx = await refetchLpTransaction(params); // Fetch a fresh transaction
+}
+```
+
+### Gas 管理
+
+在 `/lp/create`、`/lp/increase`、`/lp/decrease` 和 `/lp/claim_fees` 上使用 `simulateTransaction: true`，即可从 API 获取 `gasFee` 估算值（字符串）。此外：
+
+- **更新 Gas 价格**：广播前从你的 RPC 获取最新 Gas 价格
+- **处理 Gas 飙升**：Gas 异常高时提醒用户
+- **EIP-1559 与 Legacy**：在受支持的链上优先使用 EIP-1559（`maxFeePerGas` / `maxPriorityFeePerGas`）
+
+### 交易验证
+
+广播前务必验证交易负载：
+
+```ts
+function validateLpTransaction(tx: TransactionRequest): void {
+  if (!tx.data || tx.data === '' || tx.data === '0x') {
+    throw new Error('Transaction data is empty');
+  }
+  if (!tx.to || !isAddress(tx.to)) {
+    throw new Error('Invalid recipient address');
+  }
+  if (!tx.from || !isAddress(tx.from)) {
+    throw new Error('Invalid sender address');
+  }
+  if (tx.maxFeePerGas && tx.gasPrice) {
+    throw new Error('Cannot set both maxFeePerGas and gasPrice');
+  }
+}
+```
+
+### 错误恢复
+
+对暂时性故障采用指数退避策略实现重试逻辑：
+
+```ts
+async function fetchLpTxWithRetry(
+  endpoint: string,
+  params: object,
+  maxRetries = 3
+): Promise<any> {
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      const response = await fetch(`https://liquidity.api.uniswap.org${endpoint}`, {
+        method: 'POST',
+        headers: {
+          'x-api-key': API_KEY,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify(params)
+      });
+
+      if (!response.ok) {
+        if (response.status === 429) {
+          await sleep(Math.pow(2, attempt) * 1000);
+          continue;
+        }
+        throw new Error(`API error: ${response.status}`);
+      }
+
+      return await response.json();
+    } catch (error) {
+      if (attempt === maxRetries - 1) throw error;
+      await sleep(Math.pow(2, attempt) * 1000);
+    }
+  }
+  throw new Error('Max retries exceeded');
+}
+```
+
+### 监控与日志记录
+
+跟踪关键指标以维持生产环境的可靠性：
+
+```ts
+function logLpAttempt(
+  endpoint: string,
+  params: object,
+  response: object,
+  txHash?: string,
+  error?: Error
+): void {
+  analytics.track('lp_attempt', {
+    timestamp: Date.now(),
+    endpoint,
+    protocol: (params as any).protocol,
+    chainId: (params as any).chainId,
+    txHash,
+    success: !!txHash && !error,
+    error: error?.message
+  });
+}
+```
+
+## 故障排查
+
+### 创建头寸问题
+
+**问题**：API 返回的代币数量不符合预期
+
+- 验证数量使用的单位是否正确（wei，而非 ether）
+- 确认代币的小数位数与链上合约一致
+- 如果使用 `priceBounds`，请检查响应中的 `adjustedMinPrice` / `adjustedMaxPrice`。服务器调整到的 tick 边界可能与预期不同
+- 对于新池，确认 `initialPrice` 是有效的 `sqrtRatioX96` 值
+
+**问题**：创建请求成功返回后，交易仍然回滚
+
+- 通过 `/lp/check_approval` 重新检查代币授权。另一笔交易可能已使用该授权额度
+- 确认报价尚未过期（自交易构建以来价格可能已大幅变动）
+- 验证滑点容差是否适合该代币对的波动性
+
+### 流动性管理问题
+
+**问题**：`/lp/increase` 返回的相关代币数量不匹配
+
+- 确认 `nftTokenId` 正确且属于指定钱包
+- 验证从报价生成到向用户显示数量期间，池状态没有发生显著变化
+- 确保 `token0Address` / `token1Address` 与现有头寸中的顺序一致
+
+**问题**：`/lp/decrease` 返回的数量不符合预期
+
+- 确认 `liquidityPercentageToDecrease` 在 1 到 100 之间
+- 对于 Uniswap v3，请注意未领取的手续费会一并计入提取金额。返回的数量可能高于单纯按比例计算的流动性数量
+
+### 手续费收取问题
+
+**问题**：`/lp/claim_fees` 返回的数量为零
+
+- 确认该头寸自上次收取手续费后已累积手续费
+- 验证 `tokenId` 对应有效的 Uniswap v3 或 Uniswap v4 头寸
+- 检查 Data API 是否已为该头寸编入最新的链上状态
+
+**问题**：尝试领取 Uniswap v2 手续费时返回验证错误
+
+- 这是预期行为。Uniswap v2 手续费不能单独领取。使用 `/lp/decrease` 可在移除流动性时一并收回累积手续费。
+
+### 授权问题
+
+**问题**：Permit 签名在链上被拒绝
+
+- 某些签名库要求在 types 对象中显式指定 `EIP712Domain` 类型。如果你的库不会自动添加，请将其加入：
+
+```ts
+const typesWithDomain = {
+  EIP712Domain: [
+    { name: 'name', type: 'string' },
+    { name: 'version', type: 'string' },
+    { name: 'chainId', type: 'uint256' },
+    { name: 'verifyingContract', type: 'address' }
+  ],
+  ...permitData.types
+};
+
+signature = await wallet._signTypedData(
+  permitData.domain,
+  typesWithDomain,
+  permitData.values
+);
+```
+
+**问题**：链上授权交易回滚
+
+- 检查 `gasLimit` 是否足以完成授权
+- 确认代币合约支持标准 ERC-20 `approve` 接口
+- 对于转账收手续费的代币，验证 spender 合约是否能正确处理此类代币
+
+### API 问题
+
+**问题**：429 超出速率限制
+
+对同一头寸的重复查询实施请求缓存：
+
+```ts
+const cache = new Map<string, { data: any; timestamp: number }>();
+
+async function fetchWithCache(
+  endpoint: string,
+  params: object,
+  cacheDuration = 15_000
+): Promise<any> {
+  const key = `${endpoint}:${JSON.stringify(params)}`;
+  const cached = cache.get(key);
+  if (cached && Date.now() - cached.timestamp < cacheDuration) {
+    return cached.data;
+  }
+  const data = await fetchLpTxWithRetry(endpoint, params);
+  cache.set(key, { data, timestamp: Date.now() });
+  return data;
+}
+```
+
+## 限制
+
+- **不支持单独领取 Uniswap v2 手续费**：手续费包含在 LP 代币中，并在通过 `/lp/decrease` 移除流动性时一并收回。
+- **Uniswap v4 hooks**：可在 `/lp/create` 中通过 `newPool` 的 `hooks` 字段使用。调用方负责确保 Hook 兼容性。
+- **UniswapX**：不适用。LP API 仅支持 AMM 头寸。
+- **迁移操作**：`MIGRATE` 是 `/lp/check_approval` 支持的 `action` 值之一，该操作会返回迁移头寸所需的授权（例如 Uniswap v3 NFT 的授权）。没有独立的 `/lp/migrate` 端点。
+- **链支持**：各协议版本支持的网络完整列表，请参阅[支持的链](/docs/trading/swapping-api/supported-chains)。
+
+如需开发者支持，请通过 <HelpCenter topic="uniswap-api">帮助表单</HelpCenter> 联系我们的团队。

@@ -1,0 +1,27 @@
+---
+title: Uniswap 上的搜索者
+sidebarTitle: 概览
+description: Uniswap 上的搜索者、MEV 和 keeper 机器人机会，涵盖协议费用释放、Token Jar、启动费用和 UniswapX 订单填充。
+keywords: ["searcher", "MEV", "keeper", "bot", "filler", "permissionless", "Firepit", "TokenJar", "TJAR", "UniswapX", "buyback and burn"]
+---
+
+搜索者运行机器人：当某项无需许可的链上操作带来的收益高于成本时，机器人便会提交交易。Uniswap 提供六种此类操作，均不需要加入许可名单。
+
+每一行都链接到介绍具体机制的指南。操作是否有利可图取决于资产价格、Gas 费用和其他搜索者的竞争，无法保证获利。
+
+## 机会
+
+| 机会 | 操作 | 所在网络 | 入门指南 |
+|---|---|---|---|
+| **协议费用释放（Firepit）** | 支付释放者的 UNI `threshold`，然后通过 `release()` 提取你指定的 TokenJar 资产。 | [协议费用部署](/docs/protocols/protocol-fee/deployments)页面列出的 Ethereum 和其他链 | [开始使用](/docs/protocols/protocol-fee/guides/getting-started) |
+| **X Layer 递减门槛** | 跟踪不断降低的 UNI 门槛，然后调用 `poke()` 和 `release()`。 | X Layer | [X Layer 递减门槛](/docs/protocols/protocol-fee/guides/x-layer-decaying-threshold) |
+| **TJAR Token Jar** | 使用 Jar 的资源代币支付其 `threshold`，然后提取你指定的资产。 | [TJAR 部署](/docs/protocols/tjar/deployments)页面列出的链 | [搜索 Token Jar](/docs/protocols/tjar/guides/search-token-jars) |
+| **启动费用收取与复投** | 在 FeeSplitter 上调用 `collectFees`，然后由会将费用重新作为流动性加入的执行器调用 `CompoundingClaimRecipient` 上的 `claim`。涵盖 FeeSplitter 仓位，包括 pools.trade 启动的项目。 | Robinhood Chain | [收取并复投费用](/docs/liquidity/liquidity-launchpad/guides/collect-and-compound-fees) |
+| **启动项目回购与销毁** | 领取 `BuybackAndBurnClaimRecipient` 累积的费用，并在同一笔交易中销毁池中固定数量的代币。 | Arc、Robinhood Chain | [回购与销毁](/docs/liquidity/liquidity-launchpad/guides/buyback-and-burn) |
+| **UniswapX 无许可填充** | 在报价方的独占窗口结束后、没有报价方拥有独占权时，或在窗口期间支付覆盖费用后，填充开放的 UniswapX 订单。 | Ethereum 和 DutchV3 链 | [UniswapX 订单填充](/docs/ecosystem/searchers/uniswapx-permissionless-filling) |
+
+## 获取最新消息
+
+<Callout type="info" title="Telegram 上的搜索者动态">
+Uniswap Foundation 会在 Telegram 的[搜索者动态频道](https://t.me/uniswapsearcherupdates)中发布新的搜索者机会。
+</Callout>

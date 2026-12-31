@@ -1,0 +1,285 @@
+---
+description: 使用 Uniswap v3 SDK 基础功能读取并建模价格预言机数据，以供集成使用。
+title: 将 Uniswap 用作价格预言机
+---
+
+本指南将介绍如何从 Uniswap v3 资金池获取价格观测值，以获得链上资产价格。
+内容基于[价格预言机示例](https://github.com/Uniswap/examples/tree/main/v3-sdk/oracle)，该示例位于 Uniswap 代码示例[仓库](https://github.com/Uniswap/examples)中。
+要运行此示例，请查看本指南的 [README](https://github.com/Uniswap/examples/blob/main/v3-sdk/oracle/README.md)，并按照其中的设置说明操作。
+
+<Callout type="note">
+> 初次阅读本节？请先从[本地开发](/docs/sdks/v3/guides/getting-started)开始。
+</Callout>
+
+在此示例中，我们将使用 **ethers JS**，观察某个 Pool 的当前 tick 在多个区块中的变化。
+随后，我们会计算观测时间段内的时间加权平均价格（**TWAP**）和时间加权平均流动性（**TWAL**）。
+
+本指南将**介绍**：
+
+1. 了解观测值
+2. 获取观测值
+3. 计算 TWAP
+4. 计算 TWAL
+5. 为什么优先使用 observe 而不是 observations
+
+开始阅读本指南前，可以先阅读将 Uniswap v3 用作[链上预言机](/docs/protocols/v3/concepts/price-oracles)的理论背景。
+
+本指南使用以下 Uniswap 软件包：
+  
+- [`@uniswap/v3-sdk`](https://www.npmjs.com/package/@uniswap/v3-sdk)
+
+本指南的核心代码位于 [`oracle.ts`](https://github.com/Uniswap/examples/tree/main/v3-sdk/oracle/src/libs/oracle.ts)
+
+## 了解观测值
+
+首先，我们需要创建一个 Pool 合约，以便从区块链获取数据。请查看[资金池数据指南](/docs/sdks/v3/guides/pool-data)，了解如何计算地址并创建用于交互的 **ethers Contract**。
+
+```typescript
+const poolContract = new ethers.Contract(
+    poolAddress,
+    IUniswapV3PoolABI.abi,
+    provider
+)
+```
+
+所有 Uniswap v3 资金池都会存储当前 tick 和区块时间戳的观测值。
+为了降低资金池的部署成本，Pool 创建时合约中只存储一个 Observation。
+任何愿意支付 gas 费用的人都可以通过 `increaseObservationCardinalityNext` 将存储的观测值数量增加到最多 `65535`。
+如果 Pool 无法存储新的 Observation，就会覆盖最旧的一个。
+
+我们创建一个接口来映射数据：
+
+```typescript
+interface Observation {
+    secondsAgo: number
+    tickCumulative: bigint
+    secondsPerLiquidityCumulativeX128: bigint
+}
+```
+
+要从资金池合约获取 `Observations`，我们将使用 `observe` 函数：
+
+```solidity
+function observe(
+    uint32[] secondsAgos
+) external view override noDelegateCall returns (
+    int56[] tickCumulatives, 
+    uint160[] secondsPerLiquidityCumulativeX128s
+)
+```
+
+我们先调用 `slot0` 函数，检查 Pool 中存储了多少个观测值。
+
+```typescript
+const slot0 = await poolContract.slot0()
+
+const observationCount = slot0.observationCardinality
+const maxObservationCount = slot0.observationCardinalityNext
+```
+
+`observationCardinalityNext` 是 Pool 当前**最多可以存储**的观测值数量。
+`observationCardinality` 是 Pool **当前实际存储**的观测值数量。
+
+只有在资金池上调用 `swap()` 函数或**头寸被修改**时才会存储观测值，因此在 `observationCardinalityNext` 增加后，可能需要一段时间才会写入观测值。
+如果资金池中的观测值数量不足，我们需要调用 `increaseObservationCardinalityNext()` 函数，并将其设为所需的值。
+
+这是一个写入函数，因为合约需要在区块链上存储更多数据。
+我们需要一个 **wallet** 或 **signer** 来支付相应的 gas 费用。
+
+在本例中，我们要获取 10 个观测值。
+
+```typescript
+import { ethers } from 'ethers'
+
+let provider = new ethers.providers.WebSocketProvider('rpcUrl...')
+let wallet = new ethers.Wallet('private_key', provider)
+
+const poolContract = new ethers.Contract(
+    poolAddress,
+    IUniswapV3PoolABI.abi,
+    wallet
+)
+
+const txRes = await poolContract.increaseObservationCardinalityNext(10)
+```
+
+现在 Pool 会填充空闲的 Observation 存储槽。
+由于必须有人支付 gas 才能写入观测值，因此向观测值数组写入数据的操作属于 Pool 的 `swap()` 和 `modifyPosition()` 函数的一部分。
+
+<Callout type="note">
+保存 Observation 是区块链上的写入操作，因此需要支付 gas。
+这意味着资金池只能保存那些在资金池合约上执行了写入调用的区块的观测值。
+如果某个区块没有存储 Observation，就会根据距离最近的两个 Observation，以时间加权算术平均值计算该区块的观测值。
+因此，我们可以确定最旧的 Observation **至少**早于当前 10 个区块。
+它覆盖的区块数很可能超过 10 个。
+</Callout>
+
+## 获取观测值
+
+现在我们可以确认至少存在 10 个观测值，因此可以安全地获取最近 10 个区块的观测值。
+我们调用 `observe` 函数，并传入一个数字数组，表示各 Observation 的时间戳距现在的秒数。
+
+在此示例中，我们计算最近十个区块的平均值，因此获取两个观测值，它们之间相隔 9 个区块时间。
+由于观测值每个区块最多写入一次，因此获取 `0s` 前的 Observation 会返回插值到当前时间戳的**最新 Observation**。
+
+```typescript
+const timestamps = [
+    0, 108
+]
+
+const [tickCumulatives, secondsPerLiquidityCumulatives] = await poolContract.observe(timestamps)
+
+const observations: Observation[] = timestamps.map((time, i) => {
+    return {
+        secondsAgo: time
+        tickCumulative: BigInt(tickCumulatives[i])
+        secondsPerLiquidityCumulativeX128: BigInt(secondsPerLiquidityCumulatives[i]) 
+    }
+})
+```
+
+我们将 RPC provider 返回的结果映射为符合 Observations 接口的格式。
+
+## 计算平均价格
+
+要计算所获取时间段内的时间加权平均价格（TWAP），我们首先需要理解获取到的值表示什么。
+
+`tickCumulative` 值是在所获取时间戳处的 `tick accumulator` 快照。Tick Accumulator 存储自 Pool 初始化以来每一秒当前 tick 的总和。因此，该值会随着每一秒的经过而增加。
+
+单个 Observation 的值无法直接用于有意义的计算。我们需要比较两个 Observation 之间的**差值**，并计算**时间加权算术平均值**。
+
+```typescript
+const diffTickCumulative = observations[0].tickCumulative - observations[1].tickCumulative
+const secondsBetween = 108
+
+const averageTick = diffTickCumulative / secondsBetween
+```
+
+现在我们知道了最近 10 个区块内的平均活跃 Tick，可以使用 `tickToPrice` 函数计算价格；该函数会返回一个 `Price` 对象。请查看[资金池数据](/docs/sdks/v3/guides/pool-data)指南，了解如何构造 Pool 对象并访问其属性。本指南不需要完整的 Tick 数据。
+
+```typescript
+import { tickToPrice, Pool } from '@uniswap/v3-sdk'
+
+const pool = new Pool(...)
+
+const TWAP = tickToPrice(pool.token0, pool.token1, averageTick)
+```
+
+现在，我们已经计算出最近 108 秒内的**时间加权平均价格**。
+
+接下来计算平均流动性。
+
+## 计算平均流动性
+
+要了解**活跃流动性**一词，请查看[上一指南](/docs/sdks/v3/guides/managing-liquidity/active-liquidity)。
+与 `tick accumulator` 类似，`liquidity accumulator` 存储 Pool 初始化以来每一秒的数值总和，并且每秒递增。
+由于活跃流动性的数值较大，直接累加活跃流动性并不实用。因此，累加的是**每单位流动性的秒数**。
+
+`secondsPerLiquidityX128` 的计算方式是：将自上一个 Observation 以来经过的秒数左移 128 位，再除以活跃流动性。然后将结果加到累加器中。
+
+```solidity
+uint32 delta = blockTimestamp - last.blockTimestamp;
+
+uint128 secondsPerLiquidityX128 = (uint160(delta) << 128) / liquidity
+uint160 secondsPerLiquidityCumulativeX128 = last.secondsPerLiquidityCumulativeX128 + secondsPerLiquidityX128
+```
+
+在这个说明性代码片段中，`last` 是最近的 Observation。可以查看 [Solidity Oracle 库](https://github.com/Uniswap/v3-core/blob/main/contracts/libraries/Oracle.sol)，了解实际实现。
+
+我们来反推这个计算，求出观测时间段内的平均活跃流动性。
+
+```typescript
+const diffSecondsPerLiquidityX128 = observations[0].secondsPerLiquidityCumulativeX128 -
+                    observations[1].secondsPerLiquidityCumulativeX128
+const secondsBetweenX128 = BigInt(108) << 128
+
+const TWAL =  secondsBetweenX128 / diffSecondsPerLiquidityX128
+```
+
+这个**时间加权平均流动性**是所观测时间段内的调和平均值。
+
+<Callout type="note">
+操纵或更改 Pool 流动性所需的成本，比操纵资产价格的成本**低几个数量级**，因为对于**有多个市场**的资产，其**价格**会受到套利影响。
+向资金池中添加大量流动性，并在一个区块经过后将其取出，成本大致只有 gas 费用。
+
+谨慎使用 **TWAP**，并考虑处理异常值。
+</Callout>
+
+## 为什么优先使用 Observe 而不是 Observations？
+
+如前所述，`observe` 函数会根据资金池中存储的最近观测值，计算所请求时间戳对应的观测值。
+也可以直接调用 `observations` 函数，并传入目标 Observation 的索引，以获取已存储的观测值。
+
+我们来获取 Pool 中存储的所有观测值。我们已经确认 observationCardinality 为 10。
+Solidity 结构体 `Observation` 如下所示：
+
+```solidity
+struct Observation {
+    // the block timestamp of the observation
+    uint32 blockTimestamp;
+    // the tick accumulator, i.e. tick * time elapsed since the pool was first initialized
+    int56 tickCumulative;
+    // the seconds per liquidity, i.e. seconds elapsed / max(1, liquidity) since the pool was first initialized
+    uint160 secondsPerLiquidityCumulativeX128;
+    // whether or not the observation is initialized
+    bool initialized;
+}
+```
+
+可以请求索引小于 `65535` 的任意 Observation，但索引大于或等于 `observationCardinality` 时会返回未初始化的 Observation。
+
+以下代码片段的完整代码位于 [`oracle.ts`](https://github.com/uniswap/examples/blob/main/v3-sdk/oracle/src/libs/oracle.ts)
+
+```typescript
+let requests = []
+for (let i = 0; i < 10; i++) {
+    requests.push(poolContract.observations(i))
+}
+
+const results = await Promise.all(requests)
+```
+
+一次只能请求一个 Observation，因此我们创建一个 Promise 数组，以获取一个 Observation 数组。
+
+这里可以看到它与使用 `observe` 函数的一个区别。
+`observe` 会在智能合约中于链上创建一个数组并将其返回，而调用 `observations` 则需要我们发起多次 RPC 调用。
+
+<Callout type="note">
+根据我们的配置和所用 Node 的不同，两种方式都可能更快，但多次 RPC 调用始终面临一个风险：多次调用之间区块链状态可能发生变化。
+虽然这种情况极不可能发生，但仍有可能 Node 在我们的调用之间更新到新区块，并写入新的 Observation。
+由于我们访问的是数组索引，这会导致结果与预期不符，因此实现时需要将其作为边缘情况处理。
+</Callout>
+
+处理此行为的一种方式是部署或[使用](https://github.com/mds1/multicall)具备 [multicall](https://solidity-by-example.org/app/multi-call/) 功能的合约，通过一次请求获取所有观测值。
+你也可以在[资金池数据指南](/docs/sdks/v3/guides/pool-data)中找到 JS multicall 示例。
+
+我们将 RPC 结果映射为之前创建的 Typescript 接口：
+
+```typescript
+const utcNow = Math.floor(Date.now() / 1000)
+const observations = results.map((result) => {
+    const secondsAgo = utcNow - Number(result.blockTimeStamp)
+    return {
+        secondsAgo,
+        tickCumulative: BigInt(result.tickCumulative),
+        secondsPerLiquidityCumulativeX128: BigInt(result.secondsPerLiquidityCumulativeX128) 
+    }
+}).sort((a, b) => a.secondsAgo - b.secondsAgo)
+```
+
+现在，我们得到了一个熟悉格式的观测值数组。
+
+<Callout type="note">
+由于 Observations 存储在**固定大小的数组**中，且每次存入新 Observation 时总是覆盖最旧的 Observation，因此它们**不会按顺序排列**。
+我们需要按时间戳对结果排序。
+</Callout>
+
+我们获取的 Observations 时间戳对应于 Pool 上发生 **Swap 或头寸变更**的区块。
+因此，要计算特定时间间隔的观测值，我们需要根据**前后相邻的 Observations**手动计算。
+
+总之，使用 `observations` 比使用 `observe` 困难得多，而且需要考虑多个边缘情况。
+因此，建议使用 `observe` 函数。
+
+## 接下来
+
+现在你已经熟悉 Uniswap 的 Oracle 功能，可以查看关于**区间订单**的[下一篇指南](/docs/sdks/v3/guides/managing-liquidity/range-orders)。

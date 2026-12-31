@@ -1,0 +1,17 @@
+---
+title: 概览
+description: 这是 Uniswap Labs 设计和维护的、可用于生产环境的 v4 hooks 技术仓库。所有 hook 均为开源项目，可直接部署。
+keywords: ["Uniswap Labs Hooks", "v4 hooks", "可用于生产环境的 hooks"]
+---
+
+| Hook | 核心机制 | 主要技术 | 开始使用 |
+| :--- | :--- | :--- | :--- |
+| **Aggregator Hooks** | 在 hook 中通过外部流动性来源路由兑换。 | 外部流动性聚合 | [链接](https://github.com/Uniswap/v4-hooks-public/tree/main/src/aggregator-hooks) |
+| **Permissioned Pools** | 仅允许许可列表中的地址进行兑换和提供流动性。 | ERC6909 Wrapped Token Proxy | [链接](/docs/protocols/uniswap-labs-hooks/permissioned-pools/overview) |
+| **StablePair Hook** | 将流动性集中在参考价格附近，适用于应按固定汇率交易的资产。 | 自定义定价逻辑 | [链接](/docs/protocols/uniswap-labs-hooks/stable-pair/overview) |
+| **VolatilePair Hook** | 根据近期价格变动，为波动性交易对的每个兑换方向分别设置费用。 | 自定义定价逻辑 | [链接](/docs/protocols/uniswap-labs-hooks/volatile-pair/overview) |
+| **Wrapper Hook** | 在 hook 中按照金库自身的汇率，将 ERC-4626 金库份额与其底层资产进行包装和解包。 | 包装核心转换合约 | [链接](/docs/protocols/uniswap-labs-hooks/erc4626-wrapper/overview) |
+| **WETH &lt;&gt; ETH** | 在 hook 中转换 WETH &lt;&gt; ETH。 | 包装核心转换合约 | [链接](https://github.com/Uniswap/v4-hooks-public/blob/main/src/WETHHook.sol) |
+| **wstETH &lt;&gt; stETH** | 在 hook 中转换 wstETH &lt;&gt; stETH。 | 包装核心转换合约 | [链接](https://github.com/Uniswap/v4-hooks-public/blob/main/src/WstETHHook.sol) |
+
+如需定制基础设施或支持自定义资产类别，请[联系我们](/uniswap-labs-hooks)。

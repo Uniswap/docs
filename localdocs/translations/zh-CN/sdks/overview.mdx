@@ -1,0 +1,153 @@
+---
+description: 了解 Uniswap SDK 系列，并为你的集成工作流选择合适的版本。
+title: Uniswap SDK 概览
+sidebarTitle: 概览
+keywords:
+  - Uniswap SDK
+  - SDK 版本管理
+  - Trading API
+  - Quoter callStatic
+  - CurrencyAmount
+  - BigInt 精度
+faqs:
+  - question: 我应该使用哪个 Uniswap SDK 版本：v2、v3 还是 v4？
+    answer: |-
+      根据你要集成的资金池所使用的协议版本选择 SDK。对于依赖 Hook、闪电记账和单例资金池的新集成，请使用 v4 SDK。对于 v3 资金池上的集中流动性工作流，请使用 v3 SDK。对于旧版恒定乘积资金池和较早的路由流程，请使用 v2 SDK。这些版本不能互换，因为每个版本面向不同的一组链上合约。三个版本都基于 Core SDK，以共用代币、金额和价格基础类型。
+  - question: 什么时候应该使用 Uniswap SDK，什么时候应该使用 Trading API？
+    answer: |-
+      如果你希望在客户端进行计算并自行构造 calldata，请使用 SDK。SDK 提供用于构建资金池键、计算报价和编码兑换参数的实用类，但不会执行交易或发送交易。你需要自行管理 RPC 连接、代币定义和资金池配置。如果你更希望使用托管服务来处理路由、报价和交易构建，请使用 Trading API。API 会返回编码后的交易数据，由你的应用签名并提交，因此你无需自行管理资金池状态或路由逻辑。
+  - question: 为什么像调用普通读取函数一样调用 Quoter 时会失败？
+    answer: |-
+      Uniswap Quoter 函数不是 view 函数。它们依赖会主动回滚的状态变更调用来返回报价数据，因此如果将其作为交易执行，就会消耗 gas。要读取报价，请改为模拟调用：ethers v5 使用 callStatic，ethers v6 使用 staticCall。这样会让节点模拟状态变更并返回结果，而不是实际执行调用。v3 和 v4 Quoter 合约都适用这一点。
+  - question: 如何处理代币金额而不损失精度？
+    answer: |-
+      请用链上最小单位表示金额，不要使用 JavaScript 浮点数，因为浮点数处理较大的整数时会损失精度。Core SDK 提供 CurrencyAmount；你可以通过 CurrencyAmount.fromRawAmount，传入 Token 和原始整数金额来创建它。将人类可读的金额转换为原始单位时，需乘以 10 的代币 decimals 次方。SDK 使用 JSBI 表示这些整数，因此在传入 SDK 构造函数之前，先将字符串或原生 BigInt 值转换为 JSBI。关键是所有计算都使用代币基本单位的整数金额。
+  - question: 什么是 Core SDK？我需要它吗？
+    answer: |-
+      Core SDK 以 @uniswap/sdk-core 名称发布，为 v2、v3 和 v4 SDK 提供共用的代币、金额和价格基础类型。Token、CurrencyAmount 和 Price 等类型都在其中。你几乎总是需要将它与某个版本的 SDK 一起安装，因为各版本 SDK 都要求将这些基础类型作为输入，并将它们作为输出返回。
+  - question: SDK 能替我执行兑换或发送交易吗？
+    answer: |-
+      不能。SDK 会计算并编码与 Uniswap 安全交互所需的数据，但不会为交易签名或广播交易。你的应用需要负责连接签名者、通过 RPC 提供方提交交易，以及处理授权。如果你希望使用能返回可供签名的交易数据的服务，请使用 Trading API。
+---
+
+此页面可帮助你为集成选择合适的 Uniswap SDK 版本，并继续查看实现指南。
+
+## 选择 SDK 版本
+
+| SDK | 适用场景 |
+|---|---|
+| [Uniswap v4 SDK](/docs/sdks/v4/overview) | 使用 Hook、闪电记账和单例资金池的新集成 |
+| [Uniswap v3 SDK](/docs/sdks/v3/overview) | Uniswap v3 资金池上的集中流动性工作流 |
+| [Uniswap v2 SDK](/docs/sdks/v2/overview) | 旧版恒定乘积集成和路由流程 |
+
+## Core SDK
+
+Core SDK `@uniswap/sdk-core` 为 v2、v3 和 v4 SDK 提供共用的代币、金额和价格基础类型。
+
+- [SDK Core GitHub 仓库](https://github.com/Uniswap/sdk-core)
+- [Core SDK NPM 包](https://www.npmjs.com/package/@uniswap/sdk-core)
+
+## 常见问题
+
+<details>
+  <summary>我应该使用哪个 Uniswap SDK 版本：v2、v3 还是 v4？</summary>
+
+  <FaqAnswer>
+
+  根据你要集成的资金池所使用的协议版本选择 SDK：
+
+  * 对于依赖 Hook、闪电记账和单例资金池的新集成，请使用 [Uniswap v4 SDK](/docs/sdks/v4/overview)。
+  * 对于 v3 资金池上的集中流动性工作流，请使用 [Uniswap v3 SDK](/docs/sdks/v3/overview)。
+  * 对于旧版恒定乘积资金池和较早的路由流程，请使用 [Uniswap v2 SDK](/docs/sdks/v2/overview)。
+
+  这些版本不能互换，因为每个版本面向不同的一组链上合约。三个版本都基于 Core SDK，以共用代币、金额和价格基础类型。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>什么时候应该使用 Uniswap SDK，什么时候应该使用 Trading API？</summary>
+
+  <FaqAnswer>
+
+  如果你希望在客户端进行计算并自行构造 calldata，请使用 SDK。SDK 提供用于构建资金池键、计算报价和编码兑换参数的实用类，但不会执行交易或发送交易。你需要自行管理 RPC 连接、代币定义和资金池配置。
+
+  如果你更希望使用托管服务来处理路由、报价和交易构建，请使用 [Trading API](/docs/trading/overview)。API 会返回编码后的交易数据，由你的应用签名并提交，因此你无需自行管理资金池状态或路由逻辑。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>为什么像调用普通读取函数一样调用 Quoter 时会失败？</summary>
+
+  <FaqAnswer>
+
+  Uniswap Quoter 函数不是 `view` 函数。它们依赖会主动回滚的状态变更调用来返回报价数据，因此如果将其作为交易执行，就会消耗 gas。
+
+  要读取报价，请改为模拟调用：ethers v5 使用 `callStatic`，ethers v6 使用 `staticCall`。这样会让节点模拟状态变更并返回结果，而不是实际执行调用：
+
+  ```typescript
+  const quotedAmountOut = await quoterContract.callStatic.quoteExactInputSingle(
+    tokenIn,
+    tokenOut,
+    fee,
+    amountIn,
+    0
+  )
+  ```
+
+  此代码片段展示的是 v3 Quoter；v4 Quoter 接收一个结构体参数，而不是位置参数。模拟调用的要求同时适用于 [v3 Quoter](/docs/sdks/v3/guides/swapping/quoting) 和 [v4 Quoter](/docs/sdks/v4/guides/swapping/quoting)。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>如何处理代币金额而不损失精度？</summary>
+
+  <FaqAnswer>
+
+  请用链上最小单位表示金额，不要使用 JavaScript 浮点数，因为浮点数处理较大的整数时会损失精度。Core SDK 提供 `CurrencyAmount`，你可以通过 `CurrencyAmount.fromRawAmount`，传入 `Token` 和原始整数金额来创建它：
+
+  ```typescript
+  import { CurrencyAmount } from '@uniswap/sdk-core'
+
+  // amountIn is already scaled to the token's base units (e.g. 1000 * 10 ** decimals)
+  const inputAmount = CurrencyAmount.fromRawAmount(USDC_TOKEN, amountIn)
+  ```
+
+  SDK 使用 `JSBI` 表示这些整数，因此在传入 SDK 构造函数之前，先将字符串或原生 `BigInt` 值转换为 `JSBI`。关键是所有计算都使用代币基本单位的整数金额。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>什么是 Core SDK？我需要它吗？</summary>
+
+  <FaqAnswer>
+
+  Core SDK 以 [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core) 名称发布，为 v2、v3 和 v4 SDK 提供共用的代币、金额和价格基础类型。`Token`、`CurrencyAmount` 和 `Price` 等类型都在其中。
+
+  你几乎总是需要将它与某个版本的 SDK 一起安装，因为各版本 SDK 都要求将这些基础类型作为输入，并将它们作为输出返回。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>SDK 能替我执行兑换或发送交易吗？</summary>
+
+  <FaqAnswer>
+
+  不能。SDK 会计算并编码与 Uniswap 安全交互所需的数据，但不会为交易签名或广播交易。你的应用需要负责连接签名者、通过 RPC 提供方提交交易，以及处理授权。
+
+  如果你希望使用能返回可供签名的交易数据的服务，请使用 [Trading API](/docs/trading/overview)。
+
+  </FaqAnswer>
+
+</details>
+
+如需开发者支持，请通过 <HelpCenter topic="sdk">帮助表单</HelpCenter> 联系我们的团队。

@@ -1,0 +1,26 @@
+---
+title: 区块内费用
+description: 了解价格在区块开始后进一步变动时，VolatilePair 如何在区块内提高费用。
+---
+
+偏离量指从区块开始价到兑换前价格之间的变动。Hook 会根据偏离量，在兑换起始费用上增加一笔附加费用。
+
+## 回跑与延续变动的兑换
+
+| 兑换 | 费用 |
+| :--- | :--- |
+| 方向与偏离相反（回跑） | `startingFee + backrunCaptureFraction × displacement` |
+| 方向与偏离一致（延续变动） | `startingFee + min(midFadeRate × displacement, maxMidFade)` |
+
+区块中的第一笔兑换偏离量为零，因此只支付起始费用。同一区块中的后续兑换在同一方向上支付的费用至少与第一笔相同。
+
+这也会降低三明治攻击的盈利空间。攻击者的第二笔兑换会逆着第一笔兑换造成的价格变动，因此需要支付回跑附加费用。只有最高费用会限制回跑附加费用；`maxMidFadeE6` 会限制延续变动的附加费用。
+
+## 拆分兑换
+
+每笔兑换开始时都会设置附加费用，并应用于整笔兑换。如果将一次回跑拆成同一区块内的多笔小额兑换，每笔都会根据开始时剩余的偏离量计费。拆分后的总费用约为一笔大额兑换附加费用的一半。拆分段数增加时，LP 获得的回跑价值约为 `backrunCaptureFractionE6`。
+
+## 后续阅读
+
+- [在 VolatilePair 资金池中兑换](/docs/protocols/uniswap-labs-hooks/volatile-pair/guides/swap)
+- [动态费用](/docs/protocols/uniswap-labs-hooks/volatile-pair/concepts/dynamic-fees)

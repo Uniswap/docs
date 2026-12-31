@@ -1,0 +1,267 @@
+---
+description: 使用 SDK 辅助函数执行增加和减少流动性的操作，以修改 Uniswap v3 头寸。
+title: 添加和移除流动性
+---
+
+本指南将介绍如何通过在 Uniswap v3 协议中添加或移除流动性来修改流动性头寸。本指南基于[修改头寸代码示例](https://github.com/Uniswap/examples/tree/main/v3-sdk/modifying-position)，该示例位于 Uniswap 代码示例[仓库](https://github.com/Uniswap/examples)中。要运行此示例，请查看示例的[自述文件（README）](https://github.com/Uniswap/examples/blob/main/v3-sdk/modifying-position/README.md)，并按照其中的设置说明操作。
+
+<Callout type="note">
+> 初次阅读本节？请从[管理流动性入门指南](/docs/sdks/v3/guides/managing-liquidity/getting-started)开始。
+</Callout>
+
+在 Uniswap v3 协议中，流动性头寸以非同质化代币表示。本指南将使用 `NonfungiblePositionManager` 类，帮助我们为 **USDC - DAI** 交易对铸造流动性头寸，然后修改其中已提供的流动性。本指南的输入包括我们要放入资金池中的**两种代币**、每种代币的**数量**、资金池的**手续费**，以及用于从头寸中**添加和移除**流动性的**比例**。
+
+本指南将**介绍**：
+
+1. 向头寸添加流动性
+2. 从头寸移除流动性
+
+完成本指南后，给定上述输入，我们应该能够通过点击按钮向已铸造的头寸添加或移除流动性，并看到头寸和代币余额中的变化。
+
+本指南使用以下 Uniswap 软件包：
+
+- [`@uniswap/v3-sdk`](https://www.npmjs.com/package/@uniswap/v3-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+
+本指南的核心代码位于 [`addLiquidity()`](https://github.com/Uniswap/examples/blob/d34a53412dbf905802da2249391788a225719bb8/v3-sdk/modifying-position/src/example/Example.tsx#L33) 和 [`removeLiquidity()`](https://github.com/Uniswap/examples/blob/733d586070afe2c8cceb35d557a77eac7a19a656/v3-sdk/modifying-position/src/example/Example.tsx#L83) 中。
+
+<Callout type="note">
+本指南假定你熟悉[铸造头寸](/docs/sdks/v3/guides/managing-liquidity/position-minting)指南。要向头寸添加或移除流动性，必须先铸造该头寸，因此在铸造头寸之前，这些按钮会处于禁用状态。
+
+另请注意，我们无需授权 `NonfungiblePositionManager` 转移代币，因为在铸造头寸时我们已经完成了授权。
+</Callout>
+
+## 配置和工具函数
+
+可以在 [`config.ts`](https://github.com/Uniswap/examples/blob/d34a53412dbf905802da2249391788a225719bb8/v3-sdk/modifying-position/src/config.ts) 文件中配置此示例。
+`CurrentConfig` 对象的结构如下：
+
+```typescript
+export const CurrentConfig: ExampleConfig = {
+  env: Environment.LOCAL,
+  rpc: {
+    local: 'http://localhost:8545',
+    mainnet: 'https://mainnet.infura.io/v3/0ac57a06f2994538829c14745750d721',
+  },
+  wallet: {
+    address: '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266',
+    privateKey:
+      '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80',
+  },
+  tokens: {
+    token0: USDC_TOKEN,
+    token0Amount: 1000,
+    token1: DAI_TOKEN,
+    token1Amount: 1000,
+    poolFee: FeeAmount.LOW,
+    fractionToRemove: 1,
+    fractionToAdd: 0.5,
+  },
+}
+```
+
+你应该已经熟悉 `rpc`、`wallet` 和代币参数；它们的用法与 v3-sdk 系列前面指南中的相同。
+`fractionToAdd` 变量表示我们增加头寸的倍数。比例为 **0.5** 表示流动性增加 **50%**。
+`fractionToRemove` 变量表示本指南后续要从头寸中移除的比例。比例为 **1** 表示移除 **100%** 的流动性。
+
+## 向头寸添加流动性
+
+假设我们已经铸造了一个头寸，第一步是使用原有头寸构造修改后的头寸，以计算我们要增加当前头寸的数量：
+
+```typescript
+const fractionToAdd: number = ...
+
+const amount0Increased: JSBI = fromReadableAmount(
+    readableAmount0 * fractionToAdd, 
+    token0.decimals
+)
+const amount1Increase: JSBI = fromReadableAmount(
+    readableAmount1 * fractionToAdd, 
+    token1.decimals
+)
+
+const positionToIncreaseBy = constructPosition(
+    amount0Increased,
+    amount1Increase
+  )
+)
+```
+
+`fromReadableAmount()` 函数会计算以最小单位表示的代币数量。例如，由于 ETH 有 18 位小数，1 ETH 就是 `1000000000000000000` Wei。
+
+另一种更好的获取数量的方式，可能是直接通过 positionId 从区块链获取。
+我们已在本系列的[第一篇指南](/docs/sdks/v3/guides/managing-liquidity/getting-started#fetching-positions)中演示了如何执行此操作。
+
+```typescript
+import { Pool, Position } from '@uniswap/v3-sdk'
+import JSBI from 'jsbi'
+
+function constructPosition(
+    amount0: JSBI,
+    amount1: JSBI
+): Position {
+    // create Pool same as in the previous guide
+    const pool = new Pool(...)
+
+    // create position using the maximum liquidity from input amounts
+    return Position.fromAmounts({
+        pool,
+        tickLower:
+            nearestUsableTick(pool.tickCurrent, pool.tickSpacing) -
+            pool.tickSpacing * 2,
+        tickUpper:
+            nearestUsableTick(pool.tickCurrent, pool.tickSpacing) +
+            pool.tickSpacing * 2,
+        amount0,
+        amount1,
+        useFullPrecision: true,
+    })
+}
+```
+
+该函数接收两个参数，它们是用于构造 Position 实例的数量。在此示例中，两个参数都遵循相同逻辑：将参数化的 `tokenAmount` 乘以参数化的 `fractionToAdd`，因为新的流动性头寸会添加到已铸造的流动性头寸之上。
+
+接下来，我们需要构造一个 [`AddLiquidityOptions`](https://github.com/Uniswap/v3-sdk/blob/08a7c050cba00377843497030f502c05982b1c43/src/nonfungiblePositionManager.ts#L77) 类型的选项对象，做法与铸造头寸时类似。此处我们将使用 [`IncreaseOptions`](https://github.com/Uniswap/v3-sdk/blob/08a7c050cba00377843497030f502c05982b1c43/src/nonfungiblePositionManager.ts#L75)：
+
+```typescript
+import { AddLiquidityOptions } from '@uniswap/v3-sdk'
+
+const addLiquidityOptions: AddLiquidityOptions = {
+  deadline: Math.floor(Date.now() / 1000) + 60 * 20,
+  slippageTolerance: new Percent(50, 10_000),
+  tokenId,
+}
+```
+
+与铸造头寸相比，这里省略了 `recipient` 参数，改为传入先前铸造头寸的 `tokenId`。
+由于该头寸已经存在，接收方不会改变；`NonfungiblePositionManager` 合约可以通过头寸 ID 访问并修改现有头寸。
+
+tokenId 可以通过 `NonfungiblePositionManager` 合约的 tokenOfOwnerByIndex 函数获取，具体说明见[此处](/docs/sdks/v3/guides/managing-liquidity/getting-started#fetching-positions)。
+
+然后，将新创建的头寸和选项对象传递给 `NonfungiblePositionManager` 的 `addCallParameters`：
+
+```typescript
+import { NonfungiblePositionManager } from '@uniswap/v3-sdk'
+
+const positionToIncreaseBy = constructPosition(CurrentConfig.tokens.amount0, CurrentConfig.tokens.amount1)
+
+const { calldata, value } = NonfungiblePositionManager.addCallParameters(
+  positionToIncreaseBy,
+  addLiquidityOptions
+)
+```
+
+`addCallParameters` 的返回值是 calldata 和 value，它们是我们为增加头寸流动性而需要提交的交易参数。现在可以构建并执行该交易：
+
+```typescript
+import { ethers } from 'ethers'
+
+const transaction = {
+  data: calldata,
+  to: NONFUNGIBLE_POSITION_MANAGER_CONTRACT_ADDRESS,
+  value: value,
+  from: address,
+  maxFeePerGas: MAX_FEE_PER_GAS,
+  maxPriorityFeePerGas: MAX_PRIORITY_FEE_PER_GAS,
+}
+
+const wallet = new ethers.Wallet(privateKey, provider)
+
+const txRes = await wallet.sendTransaction(transaction)
+```
+
+可以从 [GitHub](https://github.com/Uniswap/v3-periphery/blob/main/deploys.md) 获取 NonfungiblePositionManager 的合约地址。
+
+点击按钮后，请注意 USDC 和 DAI 的余额会减少，而头寸的流动性会增加。
+
+## 从头寸移除流动性
+
+`removeLiquidity` 函数与添加流动性的操作相反，因此两者有些类似；同样需要先铸造一个头寸。
+
+首先，创建一个与已铸造头寸相同的头寸：
+
+```typescript
+const amount0: JSBI = fromReadableAmount(
+    readableAmount0 * fractionToAdd, 
+    token0.decimals
+)
+const amount1: JSBI = fromReadableAmount(
+    readableAmount1 * fractionToAdd, 
+    token1.decimals
+)
+
+const currentPosition = constructPosition(
+  amount0,
+  amount1
+)
+```
+
+接下来，我们需要构造一个 [`RemoveLiquidityOptions`](https://github.com/Uniswap/v3-sdk/blob/08a7c050cba00377843497030f502c05982b1c43/src/nonfungiblePositionManager.ts#L138) 类型的选项对象：
+
+```typescript
+import { RemoveLiquidityOptions } from '@uniswap/v3-sdk'
+import { Percent } from '@uniswap/sdk-core'
+
+const removeLiquidityOptions: RemoveLiquidityOptions = {
+  deadline: Math.floor(Date.now() / 1000) + 60 * 20,
+  slippageTolerance: new Percent(50, 10_000),
+  tokenId: positionId,
+  // percentage of liquidity to remove
+  liquidityPercentage: new Percent(0.5),
+  collectOptions,
+}
+```
+
+与添加流动性时一样，这里省略了 `recipient` 参数，改为传入先前铸造头寸的 `tokenId`。
+
+此外，我们还提供了两个参数：
+
+- `liquidityPercentage` 决定从初始头寸中移除多少流动性（以 `Percentage` 表示），并将移除的流动性转回我们的地址。我们在本指南的配置中将此比例设为 0（0%）到 1（100%）之间的值。在此示例中，我们将移除 50% 的流动性。
+- [`collectOptions`](https://github.com/Uniswap/v3-sdk/blob/08a7c050cba00377843497030f502c05982b1c43/src/nonfungiblePositionManager.ts#L105) 用于选择是否收取此头寸累积的费用（如果有）。在此示例中，我们不会收取任何费用，因此会传入零值。若要了解如何在不修改头寸的情况下收取费用，请查看[收取费用](/docs/sdks/v3/guides/managing-liquidity/collect-fees)指南！
+
+```typescript
+import { CurrencyAmount } from '@uniswap/sdk-core'
+import { CollectOptions } from '@uniswap/v3-sdk'
+
+const collectOptions: Omit<CollectOptions, 'tokenId'> = {
+  expectedCurrencyOwed0: CurrencyAmount.fromRawAmount(
+    token0,
+    0
+  ),
+  expectedCurrencyOwed1: CurrencyAmount.fromRawAmount(
+    token1,
+    0
+  ),
+  recipient: address,
+}
+```
+
+与添加流动性的情况类似，将头寸对象和选项对象传递给 `NonfungiblePositionManager` 的 `removeCallParameters`：
+
+```typescript
+const { calldata, value } = NonfungiblePositionManager.removeCallParameters(
+  currentPosition,
+  removeLiquidityOptions
+)
+```
+
+`removeCallParameters` 的返回值是 calldata 和 value，可用于构造从头寸移除流动性的交易。我们可以构建交易并发送以执行：
+
+```typescript
+const transaction = {
+  data: calldata,
+  to: NONFUNGIBLE_POSITION_MANAGER_CONTRACT_ADDRESS,
+  value: value,
+  from: address,
+  maxFeePerGas: MAX_FEE_PER_GAS,
+  maxPriorityFeePerGas: MAX_PRIORITY_FEE_PER_GAS,
+}
+
+const txRes = await wallet.sendTransaction(transaction)
+```
+
+点击按钮后，请注意 USDC 和 DAI 的余额会增加，而头寸的流动性会减少。
+
+## 后续步骤
+
+现在你已经了解如何铸造和修改头寸，请查看如何从头寸中[收取费用](/docs/sdks/v3/guides/managing-liquidity/collect-fees)！

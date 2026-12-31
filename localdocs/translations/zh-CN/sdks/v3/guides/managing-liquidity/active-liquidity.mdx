@@ -1,0 +1,305 @@
+---
+description: 使用 SDK 数据模型跟踪 Uniswap v3 的活跃流动性范围和头寸行为。
+title: 活跃流动性
+---
+
+本指南将介绍如何获取并计算资金池中特定 Tick 范围内的活跃流动性。本指南基于[流动性密度示例](https://github.com/Uniswap/examples/tree/main/v3-sdk/pool-data)，也可以在 [Uniswap Analytics](https://info.uniswap.org/#/pools) 网站中看到该功能以更完善的方式用于生产环境。
+
+<Callout type="note">
+> 如果你刚开始了解本节内容，请先阅读[管理流动性入门](/docs/sdks/v3/guides/managing-liquidity/getting-started)。
+</Callout>
+
+在本指南中，我们将使用 Uniswap v3 子图从 **theGraph** 获取所有 Tick，并计算资金池在每个 Tick 可使用的活跃流动性。然后，我们使用 `recharts` 绘制图表，以可视化资金池的流动性密度。
+
+本指南将介绍：
+
+1. 从资金池中获取 tickSpacing 和当前活跃 Tick
+2. 根据净流动性计算活跃流动性
+3. 根据 Tick 数据绘制图表
+
+本指南不会介绍：
+
+- 使用 recharts 库的具体方法。你可以[在此](https://recharts.org/en-US/)了解更多信息。
+
+读完本指南后，我们应该能够可视化任意 v3 资金池的流动性。
+
+## 了解活跃流动性
+
+为了可视化资金池中活跃流动性的分布，我们希望围绕当前活跃 Tick 绘制图表。为此，我们首先需要了解：
+
+- 什么是已初始化的 Tick？
+- 什么是当前 Tick？
+
+### 已初始化的 Tick
+
+为资金池提供流动性时，LP 会决定应在哪个**价格范围**内提供流动性，以及要提供多少流动性。
+资金池将头寸理解为**下限 Tick 与上限 Tick 之间的流动性**。在此语境中，Tick 索引表示资金池中资产之间的价格。
+
+查看这个展示 v3 资金池中多个头寸的[可视化图](https://www.desmos.com/calculator/oduetjzfp4)，可以看到，可用于兑换的流动性在头寸内部不会变化，但进入下一个头寸时会发生变化。
+这就是资金池的**已初始化 Tick**所表示的内容：它们表示一个或多个头寸的起点或终点。
+
+![净流动性变化](./images/liquidityNetComparison.png)
+
+进入或退出某个头寸时，该头寸的流动性会从**可用活跃流动性**中加入或扣除。
+已初始化的 Tick 会在 `liquidityNet` 字段中存储**可用流动性的变化量**。
+该变化量始终以当前活跃 Tick（即当前价格）为基准存储。
+当价格越过一个已初始化的 Tick 时，该 Tick 会更新；之前越过该 Tick 时加入的流动性此时会被移除，反之亦然。
+
+`liquidityGross` 值表示引用该 Tick 的流动性总值。
+这对于一种边缘情况很重要：一个头寸在某个 Tick 结束，而另一个流动性值完全相同的头寸从同一个 Tick 开始。
+在这种情况下，`liquidityNet` 会是 **0**，但 `liquidityGross` 仍会有值，从而确保该 Tick 不会从资金池中删除。
+
+为了在图表中可视化流动性，我们只需要考虑这些变化，因此只需获取 `liquidityNet` 不为 0 的 Tick。
+
+### 获取已初始化的 Tick
+
+要获取资金池中的所有 Tick，我们将使用 [Uniswap v3 图服务](/docs/ecosystem/subgraphs/overview)。
+要可视化活跃流动性，我们需要 **tickIdx**、**liquidityGross** 和 **liquidityNet**。
+
+我们定义 GraphQL 查询，并向 Uniswap v3 子图 API 端点[发送 POST 请求](https://axios-http.com/docs/post_example)：
+
+```typescript
+axios.post(
+        "https://gateway.thegraph.com/api/${api_key}/subgraphs/id/5zvR82QoaXYFyDEKLZ9t6v9adgnptxYpKpSbxtgVENFV",
+        {"query": `{ ticks(
+              where: {poolAddress: "${poolAddress.toLowerCase()}", liquidityNet_not: "0"}
+              first: 1000,
+              skip: ${skip},
+              orderBy: tickIdx,
+              orderDirection: asc
+            ) {
+              tickIdx
+              liquidityGross
+              liquidityNet
+            }
+          }`
+        },
+        {
+            headers: {
+                "Content-Type": "application/json"
+            }
+        }
+    )
+```
+
+我们只获取**具有流动性的** Tick，并将 poolAddress 转换为**小写**，以便子图能够处理。为了确保 Tick 的顺序正确，我们也在查询中指定了**排序方向**。
+
+<Callout type="note">
+GraphQL 每次最多只能获取 1000 条记录。如果一个资金池有超过 1000 个已初始化的 Tick，则需要多次调用才能全部获取。
+</Callout>
+
+我们从 **theGraph** 获取的 Tick 具有以下格式：
+
+```typescript
+interface GraphTick {
+    tickIdx: string
+    liquidityGross: string
+    liquidityNet: string
+}
+```
+
+### 当前 Tick
+
+资金池的当前 Tick 表示上一次兑换后的**当前价格**。
+考虑到已初始化的 Tick 只表示头寸，我们可以看到当前 Tick 不一定是某个已初始化的 Tick，也可能位于两个 Tick 之间的任意位置。
+当前价格下的活跃流动性也存储在智能合约中——我们已在[前一篇指南](/docs/sdks/v3/guides/pool-data)中通过 `liquidity` 函数获取了它。
+
+### Tick 间距
+
+只有索引能够被资金池的 tickSpacing 整除且余数为 0 的 Tick 才能初始化。
+这是协议为节省 gas 而定义的约定。
+资金池的 tickSpacing 取决于费率等级。
+费率较低的资金池旨在用于更稳定的代币对，并允许 LP 更精细地选择流动性头寸所在的位置。
+
+我们可以从 `v3-sdk` 暴露的 `TICK_SPACINGS` 枚举中获取 `tickSpacing`：
+
+```typescript
+import { TICK_SPACINGS }
+
+const tickSpacing = TICK_SPACINGS[fee]
+```
+
+或者，如果我们已经构造了一个 `Pool` 对象，也可以直接调用 `Pool.tickSpacing()`。
+
+### 综合运用
+
+为了可视化资金池的流动性密度，通常没有必要显示资金池的完整 Tick 范围，因为绝大多数流动性都会集中在较窄的价格范围内。
+
+我们会改为显示当前价格附近数量合理的 Tick。
+
+## 计算活跃流动性
+
+我们已经知道 Tick 之间的间距，以及活跃流动性发生变化的已初始化 Tick。
+我们只需从当前 Tick 开始向外迭代并计算即可。
+
+以下代码片段中提到的代码可以在 [`active-liquidity.ts`](https://github.com/Uniswap/examples/tree/main/v3-sdk/pool-data/src/libs/active-liquidity.ts) 中找到。
+
+为了绘制图表，我们需要一个类似下面的数据结构：
+
+```typescript
+interface TickProcessed {
+    tickIdx: number,
+    liquidityActive: JSBI,
+    liquidityNet: JSBI,
+    price0: string,
+    price1: string,
+    isCurrent: boolean
+}
+```
+
+为了能够直接通过 Tick 索引访问已初始化的 Tick，我们将它们存储在一个 [Record](https://www.typescriptlang.org/docs/handbook/utility-types.html#recordkeys-type) 中：
+
+```typescript
+const tickIdxToTickDictionary: Record<string, GraphTick> = Object.fromEntries(
+    ticks.map((graphTick) => [graphTick.tickIdx, graphTick])
+  ) 
+```
+
+此代码片段中的 `ticks` 变量就是我们之前从 Uniswap v3 子图获取的结果。
+
+我们希望标记最接近当前价格的 Tick，并能够向用户显示某个 Tick 对应的价格。
+我们会计算最接近当前价格的**可初始化 Tick**，并创建作为起点的活跃 Tick：
+
+```typescript
+import { tickToPrice } from '@uniswap/v3-sdk'
+
+const activeTickIdx = Math.floor(pool.tickCurrent / tickSpacing) * tickSpacing
+
+const activeTickProcessed: TickProcessed = {
+    tickIdx: activeTickIdx,
+    liquidityActive: pool.liquidity,
+    liquidityNet: JSBI.BigInt(0),
+    price0: tickToPrice(tokenA, tokenB, activeTickIdx).toFixed(6),
+    price1: tickToPrice(tokenB, tokenA, activeTickIdx).toFixed(6),
+    isCurrent: true
+}
+```
+
+这里我们还会根据 tickIdx 计算代币价格；`v3-sdk` 导出了一个便捷的实用函数 `tickToPrice`，可用于此计算。
+我们将价格存储为字符串，因为本示例中不会再对其进行计算，而是会用它在图表提示框中显示价格。
+请注意，在**指定的 Tick** 上，`price0` 是以 tokenB 计价的 tokenA 价格，而 `price1` 是以 tokenA 计价的 tokenB 价格。
+
+如果**当前 Tick 已初始化**，我们还需要将 **liquidityNet** 设为正确的值，以便正确处理离开该头寸的情况：
+
+```typescript
+const currentTickInitialized = tickIdxToTickDictionary[activeTickIdx]
+if (currentTickInitialized !== undefined) {
+    activeTickProcessed.liquidityNet = JSBI.BigInt(currentTickInitialized.liquidityNet)
+}
+```
+
+现在，我们从活跃 Tick 开始向外迭代，并计算要显示的每个 Tick 的活跃流动性。处理后的 Tick 随后会保存到一个 `TickProcessed` 数组中。
+我们任意选择要显示的 Tick 数量；在本示例中，我们会在每个方向上各计算 100 个 Tick。
+
+```typescript
+import { TickMath, tickToPrice } from '@uniswap/v3-sdk'
+
+let previousTickProcessed = {
+    ...activeTickProcessed
+}
+
+processedTicks: TickProcessed[] = []
+
+for (let i = 0; i < 100; i++) {
+    const currentTickIdx = previousTickProcessed.tickIdx + tickSpacing
+
+    if (currentTickIdx > TickMath.MAX_TICK) {
+        break
+    }
+
+    const currentTickProcessed = {
+        liquidityActive: previousTickProcessed.liquidityActive,
+        tickIdx: currentTickIdx,
+        liquidityNet: JSBI.BigInt(0),
+        price0: tickToPrice(token0, token1, currentTickIdx),
+        price1: tickToPrice(token1, token0, currentTickIdx),
+        isActive: false
+    }
+    
+    ...
+}
+```
+
+我们每次计算一个 Tick，并且需要通过与 `TickMath.MAX_TICK` 比较来确保 Tick 始终处于可能的价格范围内。
+同样，如果当前 Tick 已初始化，我们就重新计算活跃流动性：
+
+```typescript
+for (let i = 0; i < 100; i++) {
+
+    ...
+
+    const currentTickInitialized = tickIdxToTickDictionary[currentTickIdx]
+
+    if (currentTickInitialized !== undefined) {
+        currentTickProcessed.liquidityNet = JSBI.BigInt(currentTickInitialized.liquidityNet)
+        currentTickProcessed.liquidityActive = JSBI.add(
+            previousTickProcessed.liquidityActive,
+            JSBI.BigInt(currentTickInitialized.liquidityNet)
+        )
+    }
+
+    processedTicks.push(currentTickProcessed)
+    previousTickProcessed = currentTickProcessed
+}
+```
+
+完成当前 Tick 之后的 100 个 Tick 的计算后，我们会向相反方向遍历之前的 Tick。向下遍历时，需要在向上遍历时加上净流动性的位置将其减去。
+你可以在 [Uniswap 示例代码库](https://github.com/Uniswap/examples/blob/main/v3-sdk/pool-data/src/libs/active-liquidity.ts)中找到完整代码示例。
+
+最后，我们可以合并之前的、当前活跃的和后续的 Tick：
+
+```typescript
+const allProcessedTicks = previousTicks.concat(activeTickProcessed).concat(subsequentTicks)
+```
+
+## 绘制图表
+
+计算已完成，接下来显示数据。**Recharts** 无法处理 JSBI，因此我们需要将创建的数组转换为它能够处理的格式：
+
+```typescript
+const chartTicks: TicksChart[] = allProcessedTicks.map((tickProcessed) => {
+    return {...processedTick, liquidityActiveChart: parseFloat(tickProcessed.liquidityActive.toString())}
+})
+```
+
+在图表中，精度损失不会从视觉上被察觉；如果需要，我们仍然可以在提示框中显示精确数值。
+流动性在链上以 `uint128` 格式存储，因此精度损失的最大值远小于几乎任何 ERC20 代币的小数位数。
+
+最后，我们绘制图表：
+
+```jsx
+<ResponsiveContainer width="80%" height={400}>
+    <BarChart>
+        <XAxis />
+        <YAxis />
+        <Bar dataKey="liquidityActiveChart" fill="#2172E5">
+            {chartTicks.map((entry, index) => {
+                return (
+                <Cell
+                   key={`cell-${index}`}
+                   fill={entry.isActive ? '#F51E87' : '#2172E5'}
+                />
+                )
+            })}
+        </Bar>
+    </BarChart>
+</ResponsiveContainer>
+```
+
+在实际应用中，你可能需要妥善设置图表格式，并向用户显示更多信息。
+查看本指南的完整[代码示例](https://github.com/Uniswap/examples/blob/main/v3-sdk/pool-data/src/libs/active-liquidity.ts)以及 recharts [文档](https://recharts.org/)。
+
+你还可以查看 [Uniswap Info](https://github.com/Uniswap/v3-info) 代码库，了解生产环境中使用的类似图表。
+
+## 锁定的流动性
+
+运行示例后，你会注意到图表还会显示一个自定义提示框，其中包含本示例未涉及的其他信息。
+提示框中的锁定流动性总量，表示在所选 Tick 锁定的该币种头寸之和。
+该数值的计算方式是：兑换越过下一个 Tick 时可获得的最大代币输出量。
+此处的 Uniswap v3 资金池仅使用当前 Tick 的流动性进行初始化。
+
+根据你的使用场景，显示此数值可能是有意义的。你可以在[代码示例](https://github.com/Uniswap/examples/blob/main/v3-sdk/pool-data/src/libs/active-liquidity.ts)中找到完整代码。
+
+## 后续步骤
+
+现在你已经熟悉流动性数据，可以继续阅读关于将 Uniswap 用作价格预言机的[下一篇指南](/docs/sdks/v3/guides/price-oracle)。

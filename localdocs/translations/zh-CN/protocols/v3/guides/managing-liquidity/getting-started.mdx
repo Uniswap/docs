@@ -1,0 +1,185 @@
+---
+title: 配置合约
+description: 配置 Uniswap v3 流动性管理合约工作流及头寸生命周期所需的前置条件。
+---
+
+## 配置合约
+
+本指南展示了一个托管 Uniswap v3 头寸的合约示例。该合约可通过铸造头寸、向头寸添加流动性、减少流动性和收取手续费来与 Uniswap v3 Periphery 交互。
+
+首先，声明用于编译合约的 Solidity 版本，并启用 `abicoder v2`，以便对 calldata 中任意嵌套的数组和结构体进行编码与解码；与资金池交互时会用到此功能。
+
+```solidity
+// SPDX-License-Identifier: GPL-2.0-or-later
+pragma solidity =0.7.6;
+pragma abicoder v2;
+```
+
+从 npm 安装的包中导入所需合约。
+
+```solidity
+import '@uniswap/v3-core/contracts/interfaces/IUniswapV3Pool.sol';
+import '@uniswap/v3-core/contracts/libraries/TickMath.sol';
+import '@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol';
+import '@uniswap/v3-periphery/contracts/interfaces/ISwapRouter.sol';
+import '@uniswap/v3-periphery/contracts/interfaces/INonfungiblePositionManager.sol';
+import '@uniswap/v3-periphery/contracts/libraries/TransferHelper.sol';
+import '@uniswap/v3-periphery/contracts/base/LiquidityManagement.sol';
+```
+
+创建名为 `LiquidityExamples` 的合约，并继承 `IERC721Receiver` 和 `LiquidityManagement`。
+
+本示例将代币合约地址和资金池费率档位写死。在生产环境中，你通常会将其设为输入参数，以便针对每笔交易更改交互的资金池和代币。
+
+```solidity
+contract LiquidityExamples is IERC721Receiver {
+
+    address public constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
+    address public constant USDC = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
+
+    uint24 public constant poolFee = 3000;
+```
+
+声明一个 `INonfungiblePositionManager` 类型的不可变公共变量 `nonfungiblePositionManager`。
+
+```solidity
+    INonfungiblePositionManager public immutable nonfungiblePositionManager;
+```
+
+## 允许 ERC721 交互
+
+每个 [NFT](https://ethereum.org/en/nft/) 都由 ERC-721 智能合约中的唯一 uint256 ID 标识，该 ID 声明为 `tokenId`。
+
+若要允许存入代表流动性头寸的 ERC721 代币，请创建名为 `Deposit` 的结构体，再创建从 `uint256` 到 `Deposit` 结构体的映射，并将该映射声明为公共变量 `deposits`。
+
+```solidity
+    struct Deposit {
+        address owner;
+        uint128 liquidity;
+        address token0;
+        address token1;
+    }
+
+    mapping(uint256 => Deposit) public deposits;
+```
+
+## 构造函数
+
+在此声明构造函数；它会在合约部署时执行一次。我们的构造函数将非同质化头寸管理器接口和 v3 路由器的地址写死，并调用 Periphery 不可变状态构造函数；该构造函数需要工厂地址和 weth9 地址（ether 的 [ERC-20 封装代币](https://weth.io/)）。
+
+```solidity
+    constructor(
+        INonfungiblePositionManager _nonfungiblePositionManager,
+        address _factory,
+        address _WETH9
+    ) PeripheryImmutableState(_factory, _WETH9) {
+        nonfungiblePositionManager = _nonfungiblePositionManager;
+    }
+```
+
+## 允许托管 ERC721 代币
+
+若要让合约托管 ERC721 代币，请在继承的 `IERC721Receiver.sol` [合约](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/master/contracts/token/ERC721/IERC721Receiver.sol)中实现 `onERC721Received` 函数。
+
+由于未使用 `from` 标识符，因此可以省略它。
+
+```solidity
+    function onERC721Received(
+        address operator,
+        address,
+        uint256 tokenId,
+        bytes calldata
+    ) external override returns (bytes4) {
+        // get position information
+        _createDeposit(operator, tokenId);
+        return this.onERC721Received.selector;
+    }
+```
+
+## 创建存款记录
+
+若要向 `deposits` 映射添加一个 `Deposit` 实例，请创建名为 `_createDeposit` 的内部函数，对 `nonfungiblePositionManager.sol` 中 `positions` 函数返回的 `positions` 结构体进行解构。将相关变量 `token0`、`token1` 和 `liquidity` 传入 `deposits` 映射。
+
+```solidity
+    function _createDeposit(address owner, uint256 tokenId) internal {
+        (, , address token0, address token1, , , , uint128 liquidity, , , , ) =
+            nonfungiblePositionManager.positions(tokenId);
+
+        // set the owner and data for position
+        // operator is msg.sender
+        deposits[tokenId] = Deposit({owner: owner, liquidity: liquidity, token0: token0, token1: token1});
+    }
+
+```
+
+## 完整合约配置
+
+```solidity
+// SPDX-License-Identifier: GPL-2.0-or-later
+pragma solidity =0.7.6;
+pragma abicoder v2;
+
+import '@uniswap/v3-core/contracts/interfaces/IUniswapV3Pool.sol';
+import '@uniswap/v3-core/contracts/libraries/TickMath.sol';
+import '@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol';
+import '../libraries/TransferHelper.sol';
+import '../interfaces/INonfungiblePositionManager.sol';
+import '../base/LiquidityManagement.sol';
+
+contract LiquidityExamples is IERC721Receiver {
+    address public constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
+    address public constant USDC = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
+
+    uint24 public constant poolFee = 3000;
+
+    INonfungiblePositionManager public immutable nonfungiblePositionManager;
+
+    /// @notice Represents the deposit of an NFT
+    struct Deposit {
+        address owner;
+        uint128 liquidity;
+        address token0;
+        address token1;
+    }
+
+    /// @dev deposits[tokenId] => Deposit
+    mapping(uint256 => Deposit) public deposits;
+
+    constructor(
+        INonfungiblePositionManager _nonfungiblePositionManager
+    ) {
+        nonfungiblePositionManager = _nonfungiblePositionManager;
+    }
+
+    // Implementing `onERC721Received` so this contract can receive custody of erc721 tokens
+    function onERC721Received(
+        address operator,
+        address,
+        uint256 tokenId,
+        bytes calldata
+    ) external override returns (bytes4) {
+        // get position information
+
+        _createDeposit(operator, tokenId);
+
+        return this.onERC721Received.selector;
+    }
+
+    function _createDeposit(address owner, uint256 tokenId) internal {
+        (, , address token0, address token1, , , , uint128 liquidity, , , , ) =
+            nonfungiblePositionManager.positions(tokenId);
+
+        // set the owner and data for position
+        // operator is msg.sender
+        deposits[tokenId] = Deposit({owner: owner, liquidity: liquidity, token0: token0, token1: token1});
+    }
+}
+```
+
+## 后续阅读
+
+- [铸造新头寸](/docs/protocols/v3/guides/managing-liquidity/mint-a-position)
+- [增加流动性](/docs/protocols/v3/guides/managing-liquidity/increase-liquidity)
+- [减少流动性](/docs/protocols/v3/guides/managing-liquidity/decrease-liquidity)
+- [收取手续费](/docs/protocols/v3/guides/managing-liquidity/collect-fees)
+- [完整合约](/docs/protocols/v3/guides/managing-liquidity/the-full-contract)

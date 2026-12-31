@@ -1,0 +1,132 @@
+---
+title: AsyncSwap Hook
+description: 使用自定义记账和 Hook 权限，在 Uniswap v4 中实现 AsyncSwap 风格的 Hook 行为。
+---
+
+[自定义记账](/docs/protocols/v4/guides/custom-accounting)支持的一项功能是 AsyncSwap。此功能允许 Hook 开发者替换 v4（v3 风格）的兑换逻辑。
+
+这意味着开发者可以替换 Uniswap 内部处理兑换的核心逻辑。自定义记账可用于以下两种场景：
+
+1. 异步兑换和兑换排序。延迟执行 v4 兑换逻辑，以便稍后完成兑换。
+2. 自定义曲线。用其他兑换逻辑替换 v4 兑换逻辑。自定义逻辑十分灵活，开发者可以实现对称曲线、非对称曲线或自定义报价。
+
+> AsyncSwap 通常指接收全部输入金额来替换内部兑换逻辑；仅接收部分输入金额则更适合称为*自定义记账*。
+
+注意：AsyncSwap 的灵活性意味着 Hook 开发者可能实现有害行为（例如将全部兑换金额据为己有、收取额外费用等）。开发者和用户都应仔细检查具有 AsyncSwap 行为的 Hook。
+
+## 配置 AsyncSwap Hook
+
+要启用 AsyncSwap，开发者需要授予 Hook `BEFORE_SWAP_RETURNS_DELTA_FLAG` 权限。
+
+```solidity
+import {BaseHook} from "v4-periphery/src/utils/BaseHook.sol";
+// ...
+
+contract AsyncSwapHook is BaseHook {
+    // ...
+
+    function getHookPermissions() public pure virtual override returns (Hooks.Permissions memory) {
+        return Hooks.Permissions({
+            beforeInitialize: false,
+            afterInitialize: false,
+            beforeAddLiquidity: false,
+            afterAddLiquidity: false,
+            beforeRemoveLiquidity: false,
+            afterRemoveLiquidity: false,
+            beforeSwap: true,
+            afterSwap: false,
+            beforeDonate: false,
+            afterDonate: false,
+            beforeSwapReturnDelta: true,
+            afterSwapReturnDelta: false,
+            afterAddLiquidityReturnDelta: false,
+            afterRemoveLiquidityReturnDelta: false
+        });
+    }
+
+    // ...
+}
+```
+
+## beforeSwap
+
+AsyncSwap 仅适用于精确输入兑换；*beforeSwap* **必须**接收输入币种并返回 `BeforeSwapDelta`。Hook 应调用 `IPoolManager.mint`，为自身铸造与输入金额（`amountSpecified`）相等的对应代币。然后应返回一个 `BeforeSwapDelta`，其中 `deltaSpecified = -amountSpecified`（正数金额）。
+
+资金流转过程如下：
+
+1. 用户发起兑换，指定 -100 tokenA 作为输入。
+2. Hook 的 beforeSwap 将 100 tokenA 归入自身，并向 PoolManager 返回数值 100。 
+3. PoolManager 将这 100 枚代币计入兑换输入，剩余 0 枚代币。
+4. PoolManager 不会执行兑换逻辑，因为没有剩余代币可供兑换。
+5. PoolManager 将 delta 从 Hook 转给兑换路由器；在第 2 步中，Hook 产生了一笔必须偿还的债务。
+6. 兑换路由器使用用户的代币偿还这笔债务。
+
+```solidity
+contract AsyncSwapHook is BaseHook {
+     // ...
+
+    function _beforeSwap(address, PoolKey calldata key, SwapParams calldata params, bytes calldata)
+        internal
+        override
+        returns (bytes4, BeforeSwapDelta, uint24)
+    {
+        // AsyncSwap only works on exact-input swaps
+        if (params.amountSpecified < 0) {
+            // take the input token so that v3-swap is skipped...
+            Currency input = params.zeroForOne ? key.currency0 : key.currency1;
+            uint256 amountTaken = uint256(-params.amountSpecified);
+            poolManager.mint(address(this), input.toId(), amountTaken);
+
+            // to AsyncSwap the exact input, we return the amount that's taken by the hook
+            return (BaseHook.beforeSwap.selector, toBeforeSwapDelta(amountTaken.toInt128(), 0), 0);
+        }
+        else {
+            return (BaseHook.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
+        }
+
+    }
+}
+```
+
+## 测试
+
+为验证 AsyncSwap 是否按预期运行，开发者应测试兑换，并确认代币余额符合预期。
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.19;
+
+import "forge-std/Test.sol";
+import {Deployers} from "v4-core/test/utils/Deployers.sol";
+// ...
+
+contract AsyncSwapTest is Test, Deployers {
+    // ...
+
+    function setUp() public {
+        // ... 
+    }
+
+    function test_asyncSwap() public {
+        assertEq(hook.beforeSwapCount(poolId), 0);
+
+        uint256 balance0Before = currency0.balanceOfSelf();
+        uint256 balance1Before = currency1.balanceOfSelf();
+
+        // Perform a test swap //
+        int256 amount = -1e18;
+        bool zeroForOne = true;
+        BalanceDelta swapDelta = swap(poolKey, zeroForOne, amount, ZERO_BYTES);
+        // ------------------- //
+
+        uint256 balance0After = currency0.balanceOfSelf();
+        uint256 balance1After = currency1.balanceOfSelf();
+
+        // user paid token0
+        assertEq(balance0Before - balance0After, 1e18);
+
+        // user did not recieve token1 (AsyncSwap)
+        assertEq(balance1Before, balance1After);
+    }
+}
+```

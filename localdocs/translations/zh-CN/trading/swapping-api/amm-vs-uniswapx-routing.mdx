@@ -1,0 +1,192 @@
+---
+title: AMM 与 UniswapX 路由
+sidebarTitle: 路由
+description: 了解 Uniswap API 如何在返回兑换报价时评估 Uniswap AMM 和 UniswapX 路由，以及如何选择使用 Guidestar 路由。
+---
+
+Uniswap API 可以根据请求输入和路由可用性，返回来自 Uniswap AMM 流动性、UniswapX 流动性或两者的路由。本指南介绍路由的工作方式、控制路由选择的请求字段，以及如何选择使用 [Guidestar 路由](#guidestar-routing-beta)。
+
+## Uniswap AMM 路由的工作原理
+
+AMM 路由指使用链上 AMM 流动性的兑换路径。它是 Uniswap API 计算报价时默认使用的路由选项之一。
+
+在 Uniswap API 中，AMM 路由：
+
+- 只依赖链上流动性（例如，根据链的可用情况使用 Uniswap v2、Uniswap v3 和 Uniswap v4 资金池）
+- 在存在受支持流动性时返回 AMM 报价
+- 不涉及求解器
+- 可以使用拆分路由、多跳路由或两者，以改善输出
+
+## UniswapX 路由的工作原理
+
+UniswapX 是一种基于意图的兑换系统，求解器会相互竞争以完成兑换。求解器是第三方，可以使用专有路由策略和代币库存来完成意图。更全面的概览请参阅 [UniswapX 填单概览](/docs/liquidity/uniswapx/filling/overview)。
+
+在 Uniswap API 中，UniswapX 路由的行为如下：
+
+- 兑换符合条件且求解器能够完成兑换时，`/quote` 响应可能会包含 UniswapX 路由
+- API 响应会返回 UniswapX 路径，而不是 AMM 拆分路由详情
+- 求解器会提交链上订单成交交易，兑换方则签署所需的授权或订单签名
+
+UniswapX 报价分两个阶段生成。用户浏览时，API 会返回表示参考价格的软报价。用户签署 Permit2 订单时，API 会请求硬报价，该硬报价随后成为已提交的订单。
+
+如果 `POST /order` 拒绝已签名订单，例如返回 `No quotes available` 或签名格式错误，请参阅 [`POST /order` 错误](/docs/trading/swapping-api/common-errors#post-order)。
+
+## Uniswap API 如何在 Uniswap AMM 和 UniswapX 之间选择
+
+Uniswap API 根据请求配置和实时路由可用性选择路由。
+
+### 路由偏好
+
+使用 `routingPreference` 字段设置路由行为。支持的值为 `BEST_PRICE` 和 `FASTEST`。旧版取值已弃用。
+
+- 使用 `BEST_PRICE`，根据当前输入搜索最高效的路由；搜索范围可以是所有协议，也可以仅限你指定的 `protocols`
+- 使用 `FASTEST` 优先提高报价响应速度；搜索范围可以是所有协议，也可以仅限你指定的 `protocols`
+
+`FASTEST` 控制的是报价响应速度，而不是结算复杂度。当 `routingPreference` 为 `FASTEST` 时，不会考虑 UniswapX 路由。
+
+字段详情请参阅 [POST `/quote` API 参考](/docs/api-reference/aggregator_quote)。
+
+### 协议限制
+
+只有在 `routingPreference` 为 `BEST_PRICE` 时，才会应用 `protocols` 字段。
+
+- 如果省略 `protocols`，API 会同时考虑 Uniswap AMM 和 UniswapX 协议，并根据当前输入返回最高效的路由
+- 如果 `protocols` 只包含 `V2`、`V3` 或 `V4`，路由范围会限制为 Uniswap AMM 路由
+- 如果 `protocols` 包含 `UNISWAPX_LATEST`，还会考虑 UniswapX 路由，并使用请求链支持的最新 UniswapX 协议
+
+### UniswapX 可用性
+
+如果某个请求无法使用 UniswapX，且你的 `protocols` 选择允许，API 会回退到 Uniswap AMM 路由。
+
+如果求解器无法或选择不完成兑换，UniswapX 报价可能不可用。除 Tempo 外，所有支持 UniswapX 的链上，UniswapX 报价的最低兑换金额为等值 300 USD；Tempo 没有最低金额。低于最低金额时，只有当 UniswapX 报价比 AMM 路由至少高出 0.2% 时，才会纳入 UniswapX。
+
+### 链覆盖范围
+
+求解器在不同链上的活跃程度不同，因此 UniswapX 路由频率可能因网络而异。UniswapX 仅在部分链上可用，且限制可能因链而异。
+
+当前支持范围和限制请参阅[支持的链](/docs/trading/swapping-api/supported-chains)。
+
+## Guidestar 路由（Beta）
+
+Guidestar 是用于 AMM 兑换的新 Uniswap 路由引擎。与标准路由相比，它返回报价的延迟更低，执行质量也有所提升。Guidestar 报价与标准报价一样，通过 Universal Router 和 Permit2 合约执行，因此授权和 `/swap` 流程不变。
+
+### 支持的请求
+
+在 Beta 期间，Guidestar 支持以下链上两个不同代币之间的同链 `EXACT_INPUT` 兑换：
+
+| 链 | 链 ID |
+| --- | --- |
+| Ethereum | 1 |
+| Base | 8453 |
+| Robinhood Chain | 4663 |
+
+Guidestar 只返回 `CLASSIC`（AMM）报价，并使用 `BEST_PRICE`（`routingPreference` 的默认值）进行路由。它遵循 AMM `protocols` 限制（`V2`、`V3`、`V4`）、`hooksOptions`、`integratorFees` 和 `x-permit2-disabled` 标头。如果 `protocols` 除 AMM 协议外还包含 `UNISWAPX_LATEST`，则不会考虑 UniswapX。
+
+### 启用 Guidestar
+
+在 `/quote` 请求中添加以下两个标头：
+
+| 标头 | 值 |
+| --- | --- |
+| `x-api-experimental` | `true` |
+| `x-universal-router-swapsteps` | `true` |
+
+请求正文与其他 `/quote` 请求相同：
+
+```bash
+curl -X POST https://trade-api.gateway.uniswap.org/v1/quote \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -H "x-api-experimental: true" \
+  -H "x-universal-router-swapsteps: true" \
+  -d '{
+    "tokenIn": "0x0000000000000000000000000000000000000000",
+    "tokenOut": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "tokenInChainId": 1,
+    "tokenOutChainId": 1,
+    "amount": "1000000000000000000",
+    "type": "EXACT_INPUT",
+    "swapper": "0x...",
+    "slippageTolerance": 0.5
+  }'
+```
+
+`x-api-experimental` 必须与 `x-universal-router-swapsteps` 一起使用。只设置 `x-universal-router-swapsteps` 并不会请求 Guidestar：API 会照常选择路由引擎，且只有报价由 Guidestar 路由时，响应才会包含 `swapSteps`。
+
+`/swap` 请求不变。照常发送 `/quote` 响应中的报价，不需要额外标头；如果报价响应中包含 `swapTransaction`，也可以直接使用它。
+
+### 不受支持的请求和错误
+
+Guidestar 请求不会回退到标准路由。如果请求超出支持范围，或 Guidestar 无法生成报价，API 会返回错误，而不是标准报价：
+
+| 请求 | 响应 |
+| --- | --- |
+| 发送了 `x-api-experimental`，但未发送 `x-universal-router-swapsteps` | HTTP 400，`errorCode` 为 `InputValidationError`，`detail` 为 "x-api-experimental requires the x-universal-router-swapsteps header" |
+| `EXACT_OUTPUT`、不受支持的链、[跨链兑换](/docs/trading/swapping-api/concepts/cross-chain-swaps)、ETH/WETH 包装或解包、`routingPreference` 为 `FASTEST`，或 `protocols` 仅包含 UniswapX | HTTP 400，`errorCode` 为 `InputValidationError`，`detail` 为 "x-api-experimental is only supported for EXACT_INPUT quotes on Ethereum mainnet, Base, and Robinhood" |
+| 请求受支持，但 Guidestar 未找到路由，例如代币未知或金额过小而无法路由 | HTTP 404，`errorCode` 为 `NotFound`，`detail` 为 "No quotes available" |
+
+<Callout title="并行请求标准报价" type="info">
+在 Beta 期间，请在请求 Guidestar 报价的同时，并行请求标准报价（即使用相同请求，但不带 `x-api-experimental` 和 `x-universal-router-swapsteps`），以免 Guidestar 返回错误时错过报价。只对受支持的请求发送 Guidestar 标头。
+</Callout>
+
+### 响应差异
+
+Guidestar 报价与标准 `CLASSIC` 报价使用相同的响应结构：`routing`、`input`、`output`、gas 估算值、`permitData` 和 `swapTransaction` 的工作方式都相同。以下字段有所不同：
+
+| 字段 | Guidestar 报价 |
+| --- | --- |
+| `quote.swapSteps` | 描述 Universal Router 兑换步骤序列的新数组，按执行顺序排列。仅 Guidestar 报价包含此字段，因此可用它判断报价由哪个引擎路由。 |
+| `quote.route` | 空数组（`[]`）。如果要显示或验证路由，请改用 `swapSteps`。 |
+| `quote.routeString` | 用于调试的自由格式摘要文本，不是标准路径格式。不要解析它。 |
+
+例如，Ethereum 上 1 ETH 兑换 USDC 的报价可能返回：
+
+```json
+"swapSteps": [
+  {
+    "type": "WRAP_ETH",
+    "recipient": "0x0000000000000000000000000000000000000002",
+    "amount": "1000000000000000000"
+  },
+  {
+    "type": "V3_SWAP_EXACT_IN",
+    "recipient": "0x...",
+    "amountIn": "57896044618658097711785492504343953926634992332820282019728792003956564819968",
+    "amountOutMin": "2396539110",
+    "path": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2000064a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+  }
+],
+"route": []
+```
+
+每个步骤都有一个 `type`（例如 `WRAP_ETH`、`UNWRAP_WETH`、`V2_SWAP_EXACT_IN`、`V3_SWAP_EXACT_IN` 或带有 `v4Actions` 列表的 `V4_SWAP`）。`recipient` 为 `0x0000000000000000000000000000000000000002` 时表示接收方是 Universal Router 本身；金额为 `57896044618658097711785492504343953926634992332820282019728792003956564819968`（2^255）时，表示花费路由器中该代币的全部余额。完整架构请参阅 [POST `/quote` API 参考](/docs/api-reference/aggregator_quote)中的 `swapSteps`。
+
+## Uniswap API 集成方的路由最佳实践
+
+- **始终检查 `/quote` 响应：**不要预先假设路由类型。使用 API 响应返回的路由。
+- **避免不必要的协议限制：**如果目标是覆盖尽可能多的路由，请不要设置 `protocols`。
+- **为回退到 Uniswap AMM 做好准备：**即使启用了 UniswapX，求解器的可用性也可能变化。
+- **让用户了解路由行为：**如果产品显示路由类型，请说明路由可用性会因链和市场状况而变化。
+
+## 常见集成问题及解决方法
+
+### 已启用 UniswapX 支持，但某些链上没有报价
+
+如果同时支持 Uniswap AMM 和 UniswapX，请将 `routingPreference` 设为 `BEST_PRICE`（或省略该字段，因为默认值为 `BEST_PRICE`），并省略 `protocols`，以尽可能扩大可用流动性来源。
+
+如果在 `protocols` 中指定 `UNISWAPX_LATEST`，请至少同时包含一种 AMM 协议（`V2`、`V3` 或 `V4`）作为回退选项。
+
+### 报价与 app.uniswap.org 不同
+
+根据 `/quote` 请求字段，在某个时间点，相同交易对的 API 报价路由可能与 Uniswap Web 应用不同。
+
+除非用户更改路由选项，Web 应用通常会考虑所有可用协议。`BEST_PRICE` 请求会根据当前输入和市场状况重新搜索路由，因此结果可能与先前报价不同。
+
+### 小额交易只返回 Uniswap AMM 路由
+
+在某些情况下这是预期行为。在某些链上，UniswapX 报价受最低名义金额门槛限制，求解器是否参与也可能因交易金额和市场状况而异。
+
+有关路由行为和配置的详情，请参阅[兑换路由](/docs/trading/swapping-api/concepts/swap-routing)和 [POST `/quote` API 参考](/docs/api-reference/aggregator_quote)。
+
+如需开发者支持，请通过 <HelpCenter topic="uniswap-api">帮助表单</HelpCenter> 联系我们的团队。

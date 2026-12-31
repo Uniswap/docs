@@ -1,0 +1,297 @@
+---
+title: 仲裁者
+description: 了解仲裁者如何验证条件并为 Uniswap The Compact 的单链和多链 compact 提交领取。
+---
+
+仲裁者负责在 The Compact 协议中验证并提交针对资源锁的领取操作。赞助方创建 compact 时，会为每条链指定一名仲裁者。该仲裁者是相应链上唯一能够触发针对该 compact 领取操作的账户，并决定哪些账户以何种数量接收锁定余额。
+
+## 角色与职责
+
+仲裁者在赞助方与领取方之间充当中介，主要负责：
+
+| 职责 | 说明 |
+|---|---|
+| 验证领取 | 在提交前验证领取条件是否已满足。 |
+| 提交领取 | 代表领取方向 The Compact 提交领取。 |
+| 分配接收方 | 决定哪些账户以何种数量接收资金。 |
+| 验证见证数据 | 验证 compact 中包含的见证数据。 |
+| 跨链协调 | 协调多链 compact 在各链上的领取。 |
+
+## 选择仲裁者
+
+仲裁者按 compact 或按元素（在多链 compact 中）指定：
+
+### 单项和批量 compact
+```solidity
+struct Compact {
+    address arbiter;    // The designated arbiter for this compact
+    address sponsor;
+    uint256 nonce;
+    uint256 expires;
+    // ...
+}
+```
+
+### 多链 compact
+```solidity
+struct Element {
+    address arbiter;    // Can be different per chain
+    uint256 chainId;
+    Lock[] commitments;
+    Mandate mandate;    // Required for multichain
+}
+```
+
+## 指定领取方
+
+提交领取时，仲裁者通过 `Component` 结构体指定领取方；该结构体同时编码接收方和目标格式：
+
+```solidity
+struct Component {
+    uint256 claimant;  // Encodes both lockTag and recipient address
+    uint256 amount;    // The amount of tokens to claim
+}
+```
+
+### 领取方编码
+
+`claimant` 字段打包了两项信息：
+
+| 编码值 | 位数 | 说明 |
+|---|---|---|
+| `bytes12 lockTag` | 高 96 位 | 被领取资源的目标格式。 |
+| `address recipient` | 低 160 位 | 接收所领取价值的账户。 |
+
+### 目标选项
+
+仲裁者可以根据 `claimant` 字段中的 `lockTag`，将所领取的资源发往三种不同目标：
+
+#### 1. 直接转账（保留为 ERC6909）
+当 `lockTag` 与原资源锁的标签相同时，ERC6909 代币会直接转给接收方。这样会保留相同的锁属性（分配器、重置期、范围）。
+
+#### 2. 转换为新的资源锁
+当 `lockTag` 非零且与原标签不同时，代币会转换为具有不同属性的新资源锁。这样可以更改分配器、重置期或范围，同时继续锁定资金。
+
+#### 3. 提取为底层代币
+当 `lockTag` 为 `bytes12(0)` 时，ERC6909 代币会被销毁，底层代币（原生代币或 ERC20）会提取给接收方。这会完全退出 The Compact 系统。
+
+<Callout type="warn">
+为防止恶意刁难攻击（例如通过恶意接收钩子或故意提供不足的 gas），The Compact 实现了提款备用机制：
+
+1. 协议首先尝试使用一半的可用 gas 执行提款
+2. 如果失败（且剩余 gas 高于经基准测试确定的补贴量），则回退为直接向接收方转移 ERC6909 代币
+
+此机制可确保无法通过操纵接收钩子恶意阻止领取，同时在正常情况下仍能保留预期的提款功能。
+
+此回退机制所需的 gas 补贴量通过基准测试确定，测试会测量：
+
+- 冷账户访问成本
+- 典型 ERC20 转账所需 gas
+- 原生代币转账所需 gas
+
+可随时通过调用 `__benchmark` 重新运行基准测试。
+</Callout>
+
+### 示例
+```solidity
+// Example: Arbiter specifying three different destinations
+Component[] memory claimants = new Component[](3);
+
+// Direct transfer - keep same lock properties
+claimants[0] = Component({
+    claimant: uint256(uint160(alice)) | (uint256(originalLockTag) << 160),
+    amount: 100e18
+});
+
+// Convert to new lock with different allocator
+claimants[1] = Component({
+    claimant: uint256(uint160(bob)) | (uint256(newLockTag) << 160),
+    amount: 50e18
+});
+
+// Withdraw to underlying token
+claimants[2] = Component({
+    claimant: uint256(uint160(charlie)), // lockTag is 0
+    amount: 25e18
+});
+```
+
+## 提交领取
+
+仲裁者根据以下维度，使用六种可用领取函数之一提交领取：
+
+| 维度 | 选项 | 含义 |
+|---|---|---|
+| 锁范围 | 单项 / 批量 | 针对一条链上的一个或多个资源锁进行领取。 |
+| 链范围 | 单链 / 多链 | 针对一条链或跨多条链的 compact 进行领取。 |
+| 多链路径 | 公证链 / 外部链 | 在主要签名链或非公证链上领取。 |
+
+### 单链领取
+
+#### claim（Compact）
+针对单条链上的单个资源锁：
+```solidity
+function claim(Claim calldata claimPayload) external returns (bytes32 claimHash)
+```
+
+#### batchClaim（BatchCompact）
+针对单条链上的多个资源锁：
+```solidity
+function batchClaim(BatchClaim calldata claimPayload) external returns (bytes32 claimHash)
+```
+
+### 多链领取
+
+#### multichainClaim（MultichainCompact - 公证链）
+针对公证链上的单个资源锁（域与签名匹配）：
+```solidity
+function multichainClaim(
+    MultichainClaim calldata claimPayload
+) external returns (bytes32 claimHash)
+```
+
+#### exogenousClaim（MultichainCompact - 外部链）
+针对外部链（非公证链）上的单个资源锁：
+```solidity
+function exogenousClaim(
+    ExogenousMultichainClaim calldata claimPayload
+) external returns (bytes32 claimHash)
+```
+
+#### batchMultichainClaim（BatchMultichainClaim - 公证链）
+针对公证链上的多个资源锁：
+```solidity
+function batchMultichainClaim(
+    BatchMultichainClaim calldata claimPayload
+) external returns (bytes32 claimHash)
+```
+
+#### exogenousBatchClaim（BatchMultichainClaim - 外部链）
+针对外部链上的多个资源锁：
+```solidity
+function exogenousBatchClaim(
+    ExogenousBatchMultichainClaim calldata claimPayload
+) external returns (bytes32 claimHash)
+```
+
+## 信任模型
+
+### 对赞助方而言
+
+赞助方信任仲裁者会：
+
+| 预期 | 重要性 |
+|---|---|
+| 仅提交有效领取 | 防止未经授权或过早转移资源。 |
+| 避免与领取方串通 | 降低恶意耗尽锁中资金的风险。 |
+| 正确验证见证数据 | 保留 compact 条件和赞助方意图。 |
+
+### 对领取方而言
+
+领取方信任仲裁者会：
+
+| 预期 | 重要性 |
+|---|---|
+| 及时提交领取 | 避免不必要的结算延迟。 |
+| 不审查有效领取 | 确保公平执行领取。 |
+| 按 compact 条款分配资源 | 保留预期的付款行为。 |
+
+## 仲裁者授权
+
+仲裁者提交领取时，The Compact 按以下顺序验证授权：
+
+1. **调用方是仲裁者**：`msg.sender` 必须与 compact 中指定的仲裁者一致
+2. **领取有效性**：领取必须有效（未过期、nonce 正确等）
+3. **赞助方签名**：赞助方签名必须授权该 compact（除非已注册）
+4. **分配器授权**：分配器必须批准该领取
+
+## 最佳实践
+
+### 选择仲裁者
+
+| 做法 | 优点 |
+|---|---|
+| 选择有良好过往记录的仲裁者 | 提高基本可靠性。 |
+| 考虑去中心化仲裁者网络 | 降低对单个可信参与方的依赖。 |
+| 实施仲裁者信誉系统 | 随时间提高问责能力。 |
+
+### 实现仲裁者
+
+| 做法 | 优点 |
+|---|---|
+| 提交前验证所有领取参数 | 在链上执行前发现格式错误的领取。 |
+| 实施可靠的见证数据验证 | 保持受见证数据约束的条件完整。 |
+| 维护领取提交审计日志 | 提高可追溯性和事件响应能力。 |
+| 对仲裁者账户使用安全的密钥管理 | 降低运营层面的密钥泄露风险。 |
+
+## 常见模式
+
+### 自动化仲裁者
+
+智能合约可以充当仲裁者，提供无需信任的领取验证：
+
+| 模式 | 说明 |
+|---|---|
+| 基于预言机的仲裁者 | 通过预言机输入验证外部条件。 |
+| 时间锁仲裁者 | 通过时间锁执行释放计划。 |
+| 多重签名仲裁者 | 提交领取前需要多个批准。 |
+
+### 仲裁者网络
+
+可以通过以下方式协调多个仲裁者：
+
+| 模式 | 说明 |
+|---|---|
+| 基于共识的批准 | 执行领取前需要网络层面达成一致。 |
+| 基于信誉的选择 | 根据过往行为调整仲裁者参与权重。 |
+| 基于质押的安全保障 | 通过经济质押抑制恶意行为。 |
+
+## 错误处理
+
+常见的仲裁者相关错误：
+
+| 错误 | 含义 |
+|---|---|
+| `InvalidArbiter()` | 调用方不是指定的仲裁者。 |
+| `ClaimExpired()` | 领取已超过过期时间。 |
+| `InvalidClaimSignature()` | 赞助方签名无效。 |
+| `UnauthorizedClaim()` | 仲裁者无权处理此领取。 |
+
+## 事件
+
+与仲裁者操作相关的关键事件：
+```solidity
+event Claim(
+    address indexed sponsor,
+    address indexed allocator,
+    address indexed arbiter,
+    bytes32 claimHash,
+    uint256 nonce
+)
+```
+
+## 安全注意事项
+
+### 仲裁者遭到入侵
+
+| 风险或缓解措施 | 详情 |
+|---|---|
+| 密钥泄露风险 | 仲裁者密钥遭到入侵后，可能会提交未经授权的领取。 |
+| 活动监控 | 赞助方应监控可疑的领取活动。 |
+| 纵深防御措施 | 对高价值 compact 使用时间锁或多重签名要求。 |
+
+### 仲裁者审查
+
+| 风险或缓解措施 | 详情 |
+|---|---|
+| 审查风险 | 仲裁者可能拒绝提交有效领取。 |
+| 多个仲裁者 | 降低对单个运营方的依赖。 |
+| 更换机制 | 支持从无响应的仲裁者切换出去。 |
+| 过期时间设计 | 适当设置过期时间可缩短长期锁定。 |
+
+### 抢先交易保护
+
+| 做法 | 优点 |
+|---|---|
+| 使用私有内存池或提交-揭示方案 | 降低从公共内存池提取交易价值的风险。 |
+| 对敏感领取使用 Flashbots bundles | 提高高敏感度领取的纳入控制能力。 |

@@ -1,0 +1,24 @@
+{
+  "name": "uniswap-translation-preview",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "prepare:content": "node scripts/prepare-content.mjs",
+    "check:source": "node scripts/check-source.mjs",
+    "check:source:all": "node ../scripts/check-source.mjs",
+    "check:translations": "node ../scripts/verify-translations.mjs",
+    "build": "npm run prepare:content && docusaurus build",
+    "start": "npm run prepare:content && docusaurus start",
+    "deploy:cloudflare": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "@docusaurus/core": "3.10.2",
+    "@docusaurus/preset-classic": "3.10.2",
+    "@mdx-js/react": "^3.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}

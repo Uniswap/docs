@@ -1,0 +1,310 @@
+---
+description: 使用 Uniswap v3 SDK 生成 calldata 和交易参数，执行兑换流程。
+title: 执行交易
+---
+
+本指南将基于我们的[报价指南](/docs/sdks/v3/guides/swapping/quoting)，介绍如何使用报价来构建并执行 Uniswap v3 协议上的交易。本指南基于[交易代码示例](https://github.com/Uniswap/examples/tree/main/v3-sdk/trading)，该示例位于 Uniswap 代码示例[仓库](https://github.com/Uniswap/examples)中。要运行此示例，请查看本指南的 [README](https://github.com/Uniswap/examples/blob/main/v3-sdk/trading/README.md) 并按照设置说明操作。
+
+<Callout type="note">
+> 初次阅读本节？请从[本地开发](/docs/sdks/v3/guides/getting-started)开始。
+
+要开始本地开发，也请查看[本地开发指南](/docs/sdks/v3/guides/getting-started)。
+</Callout>
+
+在此示例中，我们将在两种 ERC20 代币之间进行交易：**WETH 和 USDC**。可以将代币、输入代币数量和费用等级配置为输入项。
+
+本指南将**介绍**：
+
+1. 根据资金池信息构建路由
+2. 构建未检查的交易
+3. 执行交易
+
+阅读完本指南后，我们应该能够使用示例内置的 UI，在任意两种 ERC20 代币之间创建并执行交易。
+
+<Callout type="note">
+示例应用内置了按需包装/解包 ETH 的功能，因此可以直接使用 `ETH` 余额为示例中的 `WETH` 到 `USDC` 兑换提供资金。
+</Callout>
+
+本指南使用以下 Uniswap 软件包：
+
+- [`@uniswap/v3-sdk`](https://www.npmjs.com/package/@uniswap/v3-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+
+本指南的核心代码位于 [`trading.ts`](https://github.com/Uniswap/examples/blob/main/v3-sdk/trading/src/libs/trading.ts)
+
+## 使用钱包扩展
+
+与上一份指南类似，我们的[示例](https://github.com/Uniswap/examples/blob/main/v3-sdk/trading)使用一个[配置文件](https://github.com/Uniswap/examples/blob/main/v3-sdk/trading/src/config.ts)来配置所用的输入项。
+其结构与报价配置类似，但我们还可以选择运行环境：
+
+```typescript
+export interface ExampleConfig {
+  env: Environment
+  rpc: {
+    local: string
+    mainnet: string
+  }
+  wallet: {
+    address: string
+    privateKey: string
+  }
+  tokens: {
+    in: Token
+    amountIn: number
+    out: Token
+    poolFee: number
+  }
+}
+```
+
+默认情况下，env 字段设置为 `Environment.LOCAL`：
+
+```typescript
+export const CurrentConfig: ExampleConfig = {
+  env: Environment.LOCAL,
+  rpc: {
+    local: 'http://localhost:8545',
+    mainnet: '',
+  },
+  wallet: {
+    address: '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266',
+    privateKey:
+      '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80',
+  },
+  tokens: {
+    in: WETH_TOKEN,
+    amountIn: 1,
+    out: USDC_TOKEN,
+    poolFee: FeeAmount.MEDIUM,
+  },
+}
+```
+
+在此示例中，我们可以使用 MetaMask 等钱包扩展来签署要发送的交易。为此，请将 Environment 改为 `Environment.WALLET_EXTENSION`：
+
+```typescript
+export const CurrentConfig: ExampleConfig = {
+  env: Environment.WALLET_EXTENSION,
+  rpc: {
+    local: 'http://localhost:8545',
+  },
+  wallet: {
+    ...
+  },
+  tokens: {
+    ...
+  },
+}
+```
+
+运行示例，然后将本地网络添加到浏览器钱包扩展。如果使用 MetaMask，请按照[本指南](https://support.metamask.io/hc/en-us/articles/360043227612-How-to-add-a-custom-network-RPC)操作。
+你还应该导入一个私钥，以便在本地网络上使用，例如 Foundry 示例钱包中的 `0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80`。
+
+可以查看此示例的 [README](https://github.com/Uniswap/examples/blob/main/v3-sdk/trading/README.md)。
+
+如果钱包中看不到交易涉及的代币，可能需要[导入这些代币](https://support.metamask.io/hc/en-us/articles/360015489031-How-to-display-tokens-in-MetaMask)。
+
+## 根据资金池信息构建路由
+
+要构建交易，我们首先会创建一个 `Pool` 模型实例。我们会像[上一份指南](/docs/sdks/v3/guides/swapping/quoting#referencing-the-pool-contract-and-fetching-metadata)中一样创建一个 **ethers** 合约。
+首先从相关资金池合约中提取所需的元数据。元数据既包括资金池的常量信息，也包括存储在第一个槽位中的资金池当前状态信息：
+
+```typescript
+async function getPoolInfo() {
+    const [token0, token1, fee, liquidity, slot0] =
+    await Promise.all([
+        poolContract.fee(),
+        poolContract.liquidity(),
+        poolContract.slot0(),
+    ])
+
+    return {
+        fee,
+        liquidity,
+        sqrtPriceX96: slot0[0],
+        tick: slot0[1],
+    } 
+}
+```
+
+继续之前，先来说明这里获取的值及其含义：
+
+- `fee` 是资金池中每笔兑换收取的费用，以百万分之一为单位；如果资金池的 `fee` 值为 500，则会从交易数量中收取 ```500/ 1000000```（即 0.05%）作为费用。该费用归资金池的流动性提供者所有。
+- `liquidity` 是资金池在当前价格下可用于交易的流动性数量。
+- `sqrtPriceX96` 是资金池的当前价格，以 `token0` 和 `token1` 之间的比率编码。
+- `tick` 是资金池当前价格对应的 tick。
+
+请查看[白皮书](https://uniswap.org/whitepaper-v3.pdf)，进一步了解 Uniswap v3 中流动性和 tick 的工作方式。
+  
+完整代码见 [`pool.ts`](https://github.com/Uniswap/examples/blob/main/v3-sdk/trading/src/libs/pool.ts)。
+
+接下来，我们将这些元数据与输入项结合起来，构建一个 `Pool`：
+
+```typescript
+const poolInfo = await getPoolInfo()
+
+const pool = new Pool(
+  CurrentConfig.tokens.in,
+  CurrentConfig.tokens.out,
+  CurrentConfig.tokens.poolFee,
+  poolInfo.sqrtPriceX96.toString(),
+  poolInfo.liquidity.toString(),
+  poolInfo.tick
+)
+```
+
+## 创建路由
+
+现在有了这个 `Pool`，我们可以构建用于交易的路由。路由表示从一种 Token 到另一种 Token、经过一个或多个资金池的路径。假设有三个资金池：
+
+```
+- PoolA: USDC/ WETH
+- PoolB: USDT/ WETH
+- PoolC: USDT/ DAI
+```
+
+我们希望从 USDC 兑换到 DAI，因此通过这 3 个资金池创建路由：
+
+```
+PoolA -> PoolB -> PoolC
+```
+
+`Route` 对象可以根据给定的资金池数组以及输入和输出 Token，找到这条路由。
+
+为了简化本指南，我们只通过一个资金池进行兑换：
+
+```typescript
+import { Route } from '@uniswap/v3-sdk'
+
+const swapRoute = new Route(
+  [pool],
+  CurrentConfig.tokens.in,
+  CurrentConfig.tokens.out
+)
+```
+
+我们的 `Route` 会根据资金池数组 `[pool]`，将 `CurrentConfig.tokens.in` 兑换为 `CurrentConfig.tokens.out`。
+
+
+## 构建未检查的交易
+
+构建好路由对象后，我们现在需要获取示例给定 `inputAmount` 的报价：
+
+```typescript
+const amountOut = await getOutputQuote(swapRoute)
+```
+
+如下所示，此处使用 `v3-sdk` 的 `SwapQuoter` 获取报价；而在[上一份报价指南](/docs/sdks/v3/guides/swapping/quoting)中，我们直接访问了智能合约：
+
+```typescript
+import { SwapQuoter } from '@uniswap/v3-sdk'
+import { CurrencyAmount, TradeType } from '@uniswap/sdk-core'
+
+const { calldata } = await SwapQuoter.quoteCallParameters(
+  swapRoute,
+  CurrencyAmount.fromRawAmount(
+    CurrentConfig.tokens.in,
+    fromReadableAmount(
+      CurrentConfig.tokens.amountIn,
+      CurrentConfig.tokens.in.decimals
+    )
+  ),
+  TradeType.EXACT_INPUT,
+  {
+    useQuoterV2: true,
+  }
+)
+```
+
+`SwapQuoter` 的 `quoteCallParameters` 函数会提供调用 `Quoter` 所需的 calldata；然后我们解码返回的报价：
+
+```typescript
+const quoteCallReturnData = await provider.call({
+  to: QUOTER_CONTRACT_ADDRESS,
+  data: calldata,
+})
+
+return ethers.utils.defaultAbiCoder.decode(['uint256'], quoteCallReturnData)
+```
+
+有了报价和路由后，我们现在可以使用路由和根据输入数量获取的报价输出数量来构建交易。
+由于我们已经知道交易的预期输出，因此无需再次检查。我们可以使用 `uncheckedTrade` 函数创建交易：
+
+```typescript
+import { Trade } from 'uniswap/v3-sdk'
+import { CurrencyAmount, TradeType } from '@uniswap/sdk-core'
+import JSBI from 'jsbi'
+
+const uncheckedTrade = Trade.createUncheckedTrade({
+  route: swapRoute,
+  inputAmount: CurrencyAmount.fromRawAmount(
+    CurrentConfig.tokens.in,
+    fromReadableAmount(
+      CurrentConfig.tokens.amountIn,
+      CurrentConfig.tokens.in.decimals
+    )
+  ),
+  outputAmount: CurrencyAmount.fromRawAmount(
+    CurrentConfig.tokens.out,
+    JSBI.BigInt(amountOut)
+  ),
+  tradeType: TradeType.EXACT_INPUT,
+})
+```
+
+此示例使用精确输入交易，但只要相应调整报价代码，我们也可以构建精确输出交易。
+
+## 执行交易
+
+创建交易后，我们现在可以通过 provider 执行它。首先，必须授权 `SwapRouter` 代我们支出代币：
+
+```typescript
+const tokenApproval = await getTokenTransferApproval(CurrentConfig.tokens.in)
+```
+
+授权函数见[此处](https://github.com/Uniswap/examples/blob/main/v3-sdk/trading/src/libs/trading.ts#L151)。 
+大多数指南都会使用此函数或类似实现。
+
+然后，设置选项，以定义执行时允许的等待时间和滑点，以及要用于钱包的地址：
+
+```typescript
+import { SwapOptions } from '@uniswap/v3-sdk'
+import { Percent } from '@uniswap/sdk-core'
+
+const options: SwapOptions = {
+  slippageTolerance: new Percent(50, 10_000), // 50 bips, or 0.50%
+  deadline: Math.floor(Date.now() / 1000) + 60 * 20, // 20 minutes from the current Unix time
+  recipient: walletAddress,
+}
+```
+
+交易的滑点是指我们愿意接受的、相对于计算所得输出数量的最大降幅。
+截止时间是我们希望交易完成的最晚时间点。 
+如果将此值设得过长，交易可能会等待数天；届时我们需要支付 gas 费来取消交易。
+
+接下来，我们使用 `SwapRouter` 类（它代表 Uniswap [SwapRouter 合约](https://github.com/Uniswap/v3-periphery/blob/v1.0.0/contracts/SwapRouter.sol)）来获取与交易和选项对应的调用参数：
+
+```typescript
+import { SwapRouter } from '@uniswap/v3-sdk'
+
+const methodParameters = SwapRouter.swapCallParameters([uncheckedTrade], options)
+```
+
+最后，我们可以根据方法参数构建交易并发送：
+
+```typescript
+const tx = {
+  data: methodParameters.calldata,
+  to: SWAP_ROUTER_ADDRESS,
+  value: methodParameters.value,
+  from: walletAddress,
+  maxFeePerGas: MAX_FEE_PER_GAS,
+  maxPriorityFeePerGas: MAX_PRIORITY_FEE_PER_GAS,
+}
+
+const res = await wallet.sendTransaction(tx)
+```
+
+## 后续阅读
+
+此示例支持在任意两种 ERC20 代币之间进行交易，但这可能无法获得最优价格和费用。要获得尽可能好的价格，我们会使用 Uniswap 自动路由器经过多个资金池进行路由，以实现最优成本。我们的[路由指南](/docs/sdks/v3/guides/swapping/routing)将介绍如何使用此路由器并执行最优兑换。

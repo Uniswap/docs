@@ -1,0 +1,68 @@
+---
+title: The Compact 概览
+sidebarTitle: 概览
+description: 了解 Uniswap The Compact 如何在单链和多链流程中协调资源锁、compact 与领取操作。
+---
+
+[The Compact](https://github.com/Uniswap/the-compact) 是一个无所有者的 ERC6909 合约，用于促进可复用**资源锁**的自愿创建与调解。它支持以可信方式承诺代币以满足异步条件，并在条件满足后领取代币。
+
+## 关键组成部分
+
+### 资源锁
+当存款人将代币（ERC20 或原生代币）存入 The Compact 时，就会创建资源锁。每个锁都由一个 ERC6909 代币表示，并具有四项关键属性：
+- 底层代币
+- 分配器（防止双重支出）
+- 范围（单链或多链）
+- 重置期（用于强制提款）
+
+### Compact
+compact 是资源锁所有者（赞助方）创建的一项承诺，允许在指定条件下领取代币。Compact 使用 EIP-712 类型化结构化数据进行签名，可分为：
+- **单项**：一条链上的一个资源锁
+- **批量**：一条链上的多个资源锁
+- **多链**：多条链上的资源锁
+
+### 关键参与方
+
+- **赞助方（Sponsors）**：存入代币并创建 compact
+- **分配器（Allocators）**：防止双重支出并验证转账
+- **仲裁者（Arbiters）**：验证条件并处理领取
+- **领取方（Claimants）**：满足条件并接收代币
+- **代理签名者（Emissaries）**：提供备用签名验证
+
+## 工作原理
+
+1. **存入**：赞助方存入代币以创建资源锁（ERC6909 代币）
+2. **创建 Compact**：赞助方签署或注册指定条件的 compact
+3. **满足条件**：领取方满足指定条件
+4. **领取**：仲裁者验证并处理领取，以转移代币
+
+## 信任模型
+
+The Compact 采用最小化信任模型，其中：
+- 赞助方信任分配器不会审查有效请求（但必要时可以强制提款）。
+- 赞助方信任仲裁者只处理有效领取。
+- 领取方信任分配器会维护锁的完整性。
+- 领取方信任仲裁者会处理有效领取。
+
+The Compact V1 已接受 [OpenZeppelin](https://openzeppelin.com) 和 [Spearbit Cantina](https://cantina.xyz) 两次独立安全审查。
+
+## 部署
+
+The Compact 在多条链上部署于同一地址：
+
+| 网络 | 地址 |
+|---------|---------|
+| Ethereum 主网 | `0x00000000000000171ede64904551eeDF3C6C9788` |
+| Base | `0x00000000000000171ede64904551eeDF3C6C9788` |
+| Unichain | `0x00000000000000171ede64904551eeDF3C6C9788` |
+
+The Compact 使用确定性部署，确保其在受支持网络上的地址相同。
+
+The Compact 采用无需许可的部署流程。任何人都可以通过提交 `to` 和 `data` 参数相同的交易，将协议部署到新的 EVM 链上。这可确保其在所有链上的地址相同且具有确定性，并支持创建跨多条链承诺资源锁的 compact。
+
+## 后续阅读
+
+- 在[资源锁](/docs/protocols/the-compact/concepts/resource-locks)中了解核心机制。
+- 在[Compact 与 EIP-712](/docs/protocols/the-compact/concepts/compacts)中了解签名和载荷格式。
+- 在[资源](/docs/protocols/the-compact/resources)中查看审计和代码库。
+

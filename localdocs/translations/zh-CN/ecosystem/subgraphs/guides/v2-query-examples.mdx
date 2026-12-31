@@ -1,0 +1,279 @@
+---
+title: v2 查询示例
+description: 从 Uniswap v2 subgraph 获取分析数据的 GraphQL 查询示例。
+---
+
+本指南介绍如何通过编写 subgraph GraphQL 查询来分析 Uniswap v2。你可以获取以下数据：
+
+- [交易对储备量和价格](#pair-data)
+- [代币流动性和交易量](#token-data)
+- [每日汇总统计数据](#pair-daily-aggregated)
+
+要运行查询，请将其复制并粘贴到 [v2 explorer](https://thegraph.com/explorer/subgraphs/A3Np3RQbaBA6oKJgiwDJeo5T3zrYfGHPWFYayMwtNDum?view=Query&chain=arbitrum-one)，以获取最新数据。
+
+## 全局数据
+
+全局数据是指整个 Uniswap v2 协议的数据点，例如总流动性、总交易量和交易总笔数。
+
+要查询全局数据，请传入 Uniswap v2 Factory 地址 `0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f`，并选择所需字段。
+
+### 当前全局数据
+
+查询交易总量、总流动性和历史交易笔数的示例：
+
+```graphql
+{
+  uniswapFactory(id: "0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f") {
+    totalVolumeUSD
+    totalLiquidityUSD
+    txCount
+  }
+}
+```
+
+### 全局历史数据
+
+可以指定区块号来查询历史数据。更多信息请参阅[时间旅行查询](https://thegraph.com/docs/en/subgraphs/querying/graphql-api/#time-travel-queries-example)。
+
+```graphql
+{
+  uniswapFactory(
+    id: "0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f"
+    block: { number: 10291203 }
+  ) {
+    totalVolumeUSD
+    totalLiquidityUSD
+    txCount
+  }
+}
+```
+
+## 交易对数据
+
+### 交易对概览
+
+获取交易对当前状态的快照。本例查询 DAI/WETH 交易对：
+
+```graphql
+{
+  pair(id: "0xa478c2975ab1ea89e8196811f51a7b7ade33eb11") {
+    token0 {
+      id
+      symbol
+      name
+      derivedETH
+    }
+    token1 {
+      id
+      symbol
+      name
+      derivedETH
+    }
+    reserve0
+    reserve1
+    reserveUSD
+    trackedReserveETH
+    token0Price
+    token1Price
+    volumeUSD
+    txCount
+  }
+}
+```
+
+### 所有交易对
+
+The Graph 将每次查询返回的实体数量限制为 1000。使用带有 `skip` 变量的循环获取所有交易对：
+
+<Callout type="note">
+此查询无法在 Graph Explorer 中运行；它更接近通过 Apollo 等 GraphQL 中间件执行的查询结构。
+</Callout>
+
+```graphql
+query pairs($skip: Int!) {
+  pairs(first: 1000, skip: $skip) {
+    id
+  }
+}
+```
+
+### 流动性最高的交易对
+
+按 `reserveUSD` 排序，以获取流动性最高的交易对：
+
+```graphql
+{
+  pairs(first: 1000, orderBy: reserveUSD, orderDirection: desc) {
+    id
+  }
+}
+```
+
+### 交易对中的近期兑换
+
+按交易对地址筛选，即可获取指定交易对的近期兑换：
+
+```graphql
+{
+  swaps(
+    orderBy: timestamp
+    orderDirection: desc
+    where: { pair: "0xa478c2975ab1ea89e8196811f51a7b7ade33eb11" }
+  ) {
+    pair {
+      token0 { symbol }
+      token1 { symbol }
+    }
+    amount0In
+    amount0Out
+    amount1In
+    amount1Out
+    amountUSD
+    to
+  }
+}
+```
+
+### 交易对每日汇总数据
+
+查询交易对的每日汇总数据。本例获取给定时间戳之后 DAI/WETH 交易对的前 100 天数据：
+
+```graphql
+{
+  pairDayDatas(
+    first: 100
+    orderBy: date
+    orderDirection: asc
+    where: {
+      pairAddress: "0xa478c2975ab1ea89e8196811f51a7b7ade33eb11"
+      date_gt: 1592505859
+    }
+  ) {
+    date
+    dailyVolumeToken0
+    dailyVolumeToken1
+    dailyVolumeUSD
+    reserveUSD
+  }
+}
+```
+
+## 代币数据
+
+代币数据汇总该代币参与的所有交易对。可以查询至少出现在一个 Uniswap v2 交易对中的任意代币。
+
+### 一般代币数据
+
+获取代币的当前统计数据。本例查询 DAI：
+
+```graphql
+{
+  token(id: "0x6b175474e89094c44da98b954eedeac495271d0f") {
+    name
+    symbol
+    decimals
+    derivedETH
+    tradeVolumeUSD
+    totalLiquidity
+  }
+}
+```
+
+### 所有代币
+
+与获取所有交易对类似，使用 `skip` 对所有代币分页查询：
+
+<Callout type="note">
+此查询无法在 Graph Explorer 中运行；它更接近通过 Apollo 等 GraphQL 中间件执行的查询结构。
+</Callout>
+
+```graphql
+query tokens($skip: Int!) {
+  tokens(first: 1000, skip: $skip) {
+    id
+    name
+    symbol
+  }
+}
+```
+
+### 代币交易
+
+要获取涉及特定代币的交易，首先获取包含该代币的交易对，然后按这些交易对筛选交易。本例查询 DAI 的 Mint、Burn 和 Swap 记录：
+
+```graphql
+query($allPairs: [String!]) {
+  mints(first: 30, where: { pair_in: $allPairs }, orderBy: timestamp, orderDirection: desc) {
+    transaction { id, timestamp }
+    to
+    liquidity
+    amount0
+    amount1
+    amountUSD
+  }
+  burns(first: 30, where: { pair_in: $allPairs }, orderBy: timestamp, orderDirection: desc) {
+    transaction { id, timestamp }
+    to
+    liquidity
+    amount0
+    amount1
+    amountUSD
+  }
+  swaps(first: 30, where: { pair_in: $allPairs }, orderBy: timestamp, orderDirection: desc) {
+    transaction { id, timestamp }
+    amount0In
+    amount0Out
+    amount1In
+    amount1Out
+    amountUSD
+    to
+  }
+}
+```
+
+将交易对数组作为变量传入：
+
+```json
+{
+  "allPairs": [
+    "0xa478c2975ab1ea89e8196811f51a7b7ade33eb11",
+    "0xae461ca67b15dc8dc81ce7615e0320da1a9ab8d5"
+  ]
+}
+```
+
+### 代币每日汇总数据
+
+按日期从早到晚查询代币每日信息：
+
+```graphql
+{
+  tokenDayDatas(
+    orderBy: date
+    orderDirection: asc
+    where: { token: "0x6b175474e89094c44da98b954eedeac495271d0f" }
+  ) {
+    id
+    date
+    priceUSD
+    totalLiquidityToken
+    totalLiquidityUSD
+    totalLiquidityETH
+    dailyVolumeETH
+    dailyVolumeToken
+    dailyVolumeUSD
+  }
+}
+```
+
+## ETH 价格
+
+根据稳定币交易对加权平均值，查询当前派生的 ETH 美元价格：
+
+```graphql
+{
+  bundle(id: "1") {
+    ethPrice
+  }
+}
+```

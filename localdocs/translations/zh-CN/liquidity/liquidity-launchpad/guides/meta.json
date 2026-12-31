@@ -1,0 +1,13 @@
+{
+  "title": "指南",
+  "pages": [
+    "setup",
+    "local-deployment",
+    "example-configuration",
+    "submit-bid",
+    "price-discovery",
+    "exit-bid",
+    "collect-and-compound-fees",
+    "buyback-and-burn"
+  ]
+}

@@ -1,0 +1,106 @@
+---
+title: 使用 thirdweb 部署 SuperchainERC20
+description: 使用 thirdweb 在 Unichain 上部署 SuperchainERC20 代币，并为其在 Uniswap 上交易做好准备。
+---
+
+模块化合约是一种框架，可用于创建高度可定制且可升级的智能合约。它旨在覆盖广泛的使用场景，同时让使用 thirdweb 创建智能合约保持简单和安全。
+
+![模块化合约概览](https://portal.thirdweb.com/_next/image?url=%2F_next%2Fstatic%2Fmedia%2Foverview-image.92535d7a.png&w=3840&q=75)
+
+模块化合约由两个部分组成：
+
+- **核心合约**：作为模块化合约基础的智能合约
+- **模块合约**：安装在核心合约之上的智能合约
+
+可以把模块化合约想象成积木。选择一个核心合约，安装模块，再替换模块以启用不同的功能。
+
+使用本指南部署支持 SuperchainERC20 的代币合约。
+
+## 前置条件
+
+- **thirdweb 账户**：你可以[在此处](https://thirdweb.com/login)创建账户
+- **thirdweb Project**：按照[此处的指南](https://portal.thirdweb.com/account/api-keys/create)创建 Project
+
+## 部署步骤
+
+### 1. 前往 thirdweb Explore 页面
+
+![Explore 页面](/unichain/Explore.png)
+
+- **登录 thirdweb 账户**：使用创建账户时所用的登录方式登录 thirdweb 控制面板
+- **访问 thirdweb Explore 页面**：可以通过以下方式进入合约部署页面
+    - 进入你的项目 -> 选择 Contracts 选项卡 -> 选择右上角的 Deploy Contract
+    - 直接访问[此链接](https://thirdweb.com/explore)
+
+### 2. 选择模块化 Superchain 代币合约
+
+- **在 Explore 中查找合约**：你可以在此处部署 Modular Token Drop 或 Modular Token。若列表中没有你想要的合约，请点击查看全部
+
+![Explore 模块化合约](/unichain/explore-modular.png)
+
+- **了解 Token 和 Token Drop 的区别**：使用 thirdweb 在 Unichain 上部署代币，就像部署智能合约一样简单。可以根据代币的分发方式选择以下两种方案之一
+
+- 在以下情况下使用 **Token** 合约：
+    1. 你需要完全控制代币的铸造和分发
+    2. 你希望针对特定操作向用户奖励代币
+
+如果你不需要预定义的领取条件或公开分发机制，Token 合约会很适合。
+
+- 在以下情况下使用 **Token Drop** 合约：
+    1. 你已有明确的分发计划
+    2. 你希望用户自行领取分配给他们的代币
+
+Token Drop 合约提供了更有条理、可控性更高的代币分发方式，支持设置复杂的释放策略。
+
+### 3. 配置合约元数据
+
+- 设置合约元数据和所有者信息：
+    1. 合约元数据可以设置为你需要的任意内容
+    2. 所有者信息应填写你有权访问的钱包，因为该钱包将成为此合约的管理员。默认情况下，此处会预填当前登录的钱包地址
+    3. 一级销售款项会将销售所得扣除费用后发送给相应接收方
+
+![合约元数据](/unichain/contract-metadata.png)
+
+- 选择要将此合约添加到的 Project：
+
+![添加 Project](/unichain/project-add.png)
+
+### 4. 选择部署网络
+
+- 选择要部署到的 Unichain 网络：
+	- 点击链名称，打开 Chain Search Modal
+	- 搜索 "Unichain"
+
+![搜索 Unichain](/unichain/unichain-search.png)
+
+- 选择要部署到的网络
+
+![部署到 Unichain](/unichain/deploy-unichain.png)
+
+### 5. 部署合约
+
+- **开始部署**：点击 "Deploy Now" 部署合约
+- **签署交易（适用于 EOA 钱包）**：如果你使用 EOA 钱包登录 thirdweb，系统会提示你在钱包中签署部署交易。批准后，合约就会部署
+- 完成后，你可以查看合约，页面应与下图类似
+
+![合约概览](/unichain/contract-overview.png)
+
+### 6. 铸造代币
+
+- **打开 Modules 视图**：点击左侧的 "Modules" 部分
+
+![Modules 视图](/unichain/modules-view.png)
+
+- **铸造代币**：
+
+1. 点击 "Mint NFT" 下拉菜单
+
+2. 输入要铸造的代币数量和接收方地址
+
+![铸造代币](/unichain/mint-tokens.png)
+
+3. 点击 "Mint" 按钮铸造代币
+
+现在，你已经成功设置了支持 SuperchainERC20 功能的合约。
+
+![最终设置](/unichain/final-setup.png)

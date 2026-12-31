@@ -1,0 +1,175 @@
+---
+title: Uniswap 协议概览
+sidebarTitle: 概览
+description: 浏览 Uniswap 协议文档，了解核心 AMM 版本及配套基础设施合约。
+keywords:
+  - Uniswap protocols
+  - AMM versions
+  - Universal Router
+  - Permit2
+  - The Compact
+  - protocol fees
+faqs:
+  - question: 新集成应该使用哪个 Uniswap 协议版本？
+    answer: |-
+      Uniswap v4 是当前版本，也是新集成的推荐版本。它将所有资金池整合到一个 PoolManager 合约中，支持可通过 hooks 定制资金池生命周期内行为，并使用闪电记账将代币转账延迟到交易结束，从而降低多步操作的 gas 成本。对于现有的集中流动性集成，请使用 v3；对于旧版恒定乘积工作流，请使用 v2。
+  - question: Uniswap AMM 与其配套协议有什么区别？
+    answer: |-
+      AMM 合约是持有流动性并执行兑换的资金池合约，分为 Uniswap v2、v3 和 v4。配套协议是跨版本使用的基础设施合约：Universal Router 可在一笔交易中组合跨 v2、v3 和 v4 的兑换；Permit2 处理基于签名的代币转账和有时限的额度授权；Fee Adapter 和 TokenJar 合约收取协议费用；The Compact 提供用于跨链协调的 ERC-6909 资源锁；Calibur 则通过 EIP-7702 支持智能钱包委托。
+  - question: 以编程方式执行 Uniswap 兑换应该使用哪个合约？
+    answer: |-
+      Universal Router 是以编程方式执行兑换的推荐入口。它是无所有者且不可升级的合约，可通过基于命令的编码在一笔交易中组合 Uniswap v2、v3 和 v4 的兑换，并集成 Permit2 以支持由签名控制的代币授权。
+  - question: Uniswap 协议合约经过审计吗？
+    answer: |-
+      是。Uniswap v4 core 和 periphery 仓库发布了审计报告；Uniswap Labs 还在 Cantina 上为符合条件的漏洞披露维护一个持续开放的漏洞赏金计划。
+  - question: 在哪里可以找到 Uniswap 合约的部署地址？
+    answer: |-
+      developers.uniswap.org/deployments 上的统一部署页面列出了各协议和链上的 Uniswap 合约地址。文档中的每个协议章节也有自己的部署页面；例如，Uniswap v4 地址位于 v4 部署页面，智能钱包部署页面则列出了受支持网络上的 Calibur 地址。
+---
+
+## 协议
+
+Uniswap 是一套链上协议。其中的核心是自动做市商（AMM）合约，也就是持有流动性并执行兑换的资金池合约。周边还有一些配套协议，用于处理路由、代币授权、资源锁定、智能钱包委托和费用分配。
+
+本页帮助你了解协议文档的结构，并找到适合集成工作的起点。
+
+### AMM 协议
+
+AMM 是 Uniswap 的核心。每个版本都引入了架构改进，以提升资本效率、可组合性并降低 gas 成本。**Uniswap v4 是当前版本，也是新集成的推荐版本。**
+
+### Uniswap v4
+
+v4 将所有资金池整合到一个 `PoolManager` 合约中，并引入了 [hooks](/docs/get-started/concepts/hooks)。Hooks 是可在资金池生命周期各阶段（初始化、兑换、流动性更改、费用逻辑）定制资金池行为的外部合约。v4 使用[闪电记账](/docs/protocols/v4/concepts/flash-accounting)，将代币转账延迟到交易结束，从而大幅降低多步操作的 gas 成本。
+
+v4 是协议中灵活性最高且 gas 效率最高的版本。如果你正在构建新的集成，请从此版本开始。
+
+| 资源 | 链接 |
+| :--- | :--- |
+| 概念 | [Hooks](/docs/protocols/v4/concepts/hooks)、[闪电记账](/docs/protocols/v4/concepts/flash-accounting)、[动态费用](/docs/protocols/v4/concepts/dynamic-fees) |
+| 指南 | [设置环境](/docs/protocols/v4/guides/hooks/getting-started)、[构建你的第一个 Hook](/docs/protocols/v4/guides/hooks/your-first-hook)、[安全框架](/docs/protocols/v4/security) |
+| SDK | [Uniswap v4 SDK 文档](/docs/sdks/v4/overview) |
+| 部署 | [Uniswap v4 地址](/docs/protocols/v4/deployments) |
+| 仓库 | [v4-core](https://github.com/Uniswap/v4-core)、[v4-periphery](https://github.com/Uniswap/v4-periphery) |
+| 审计 | [Core 审计](https://github.com/Uniswap/v4-core/tree/main/docs/security/audits)、[Periphery 审计](https://github.com/Uniswap/v4-periphery/tree/main/audits) |
+
+### 其他 AMM 版本
+
+<Cards>
+  <Card
+    title="Uniswap v3"
+    href="/docs/protocols/v3/overview"
+    description="采用 NFT 头寸的集中流动性。适用于现有集成和 v3 专属工作流。"
+  />
+  <Card
+    title="Uniswap v2"
+    href="/docs/protocols/v2/overview"
+    description="原始恒定乘积 AMM。适合学习基础知识和处理旧版集成。"
+  />
+</Cards>
+
+## 配套协议
+
+除了 AMM 外，Uniswap 还依赖一系列基础设施合约，用于处理路由、授权、费用分配等工作。这些协议会跨多个 AMM 版本使用，对生产环境中的集成至关重要。
+
+### Universal Router
+
+Universal Router 是一个无所有者且不可升级的合约，可在一笔交易中组合 Uniswap v2、Uniswap v3 和 Uniswap v4 的兑换。它采用基于命令的编码系统，并集成 Permit2 以支持由签名控制的代币授权。
+
+如果你要以编程方式执行兑换，Universal Router 是推荐的入口。
+
+[Universal Router 文档](/docs/protocols/universal-router/overview)
+
+### Permit2
+
+Permit2 将基于签名的代币转账和有时限的额度授权整合到一个合约中。Universal Router、`PositionManager` 和其他 Uniswap 合约都会使用它，以减少重复授权交易并提升安全性。
+
+[Permit2 文档](/docs/protocols/permit2/overview)
+
+#### 协议费用
+
+所有 Uniswap 协议版本的[费用](/docs/get-started/concepts/fees#protocol-fees)都会通过 Fee Adapter 合约流入每条链上的 TokenJar。Releaser 合约定义如何访问已收取的费用；例如，Firepit Releaser 会销毁 UNI，以换取已收集的资产。
+
+[协议费用文档](/docs/protocols/protocol-fee/overview)
+
+### The Compact
+
+The Compact 是一个无所有者的 ERC-6909 合约，支持[资源锁](/docs/protocols/the-compact/concepts/resource-locks)：为异步条件进行可信承诺，并在条件满足后领取的代币。它支持单链和多链流程，可用于跨链协调。
+
+[The Compact 文档](/docs/protocols/the-compact/overview)
+
+### 智能钱包（Calibur）
+
+Uniswap 智能钱包功能由 Calibur 提供支持。Calibur 是用于 EIP-7702 委托的不可升级合约实现。用户在保留现有 EOA 地址的同时，将操作委托给该实现。
+
+[智能钱包文档](/docs/protocols/smart-wallet/overview)
+
+## 安全
+
+Uniswap Labs 在 Cantina 上为符合条件的漏洞披露维护一个持续开放的漏洞赏金计划。
+
+[Uniswap 漏洞赏金计划](https://cantina.xyz/bounties/f9df94db-c7b1-434b-bb06-d1360abdd1be)
+
+## 常见问题
+
+<details>
+  <summary>新集成应该使用哪个 Uniswap 协议版本？</summary>
+
+  <FaqAnswer>
+
+  Uniswap v4 是当前版本，也是新集成的推荐版本。它将所有资金池整合到一个 `PoolManager` 合约中，支持可定制资金池生命周期内行为的 [hooks](/docs/protocols/v4/concepts/hooks)，并使用[闪电记账](/docs/protocols/v4/concepts/flash-accounting)将代币转账延迟到交易结束，从而降低多步操作的 gas 成本。
+
+  对于现有的集中流动性集成，请使用 [Uniswap v3](/docs/protocols/v3/overview)；对于旧版恒定乘积工作流，请使用 [Uniswap v2](/docs/protocols/v2/overview)。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>Uniswap AMM 与其配套协议有什么区别？</summary>
+
+  <FaqAnswer>
+
+  AMM 合约是持有流动性并执行兑换的资金池合约，分为 Uniswap v2、v3 和 v4。配套协议是跨版本使用的基础设施：
+
+  * [Universal Router](/docs/protocols/universal-router/overview)：在一笔交易中组合 v2、v3 和 v4 的兑换。
+  * [Permit2](/docs/protocols/permit2/overview)：处理基于签名的代币转账和有时限的额度授权。
+  * [Protocol Fees](/docs/protocols/protocol-fee/overview)：通过 Fee Adapter 和 TokenJar 合约收取协议费用。
+  * [The Compact](/docs/protocols/the-compact/overview)：提供用于跨链协调的 ERC-6909 资源锁。
+  * [智能钱包（Calibur）](/docs/protocols/smart-wallet/overview)：通过 EIP-7702 支持智能钱包功能委托。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>以编程方式执行 Uniswap 兑换应该使用哪个合约？</summary>
+
+  <FaqAnswer>
+
+  [Universal Router](/docs/protocols/universal-router/overview) 是以编程方式执行兑换的推荐入口。它是无所有者且不可升级的合约，可通过基于命令的编码在一笔交易中组合 Uniswap v2、v3 和 v4 的兑换，并集成 [Permit2](/docs/protocols/permit2/overview) 以支持由签名控制的代币授权。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>Uniswap 协议合约经过审计吗？</summary>
+
+  <FaqAnswer>
+
+  是。Uniswap v4 [core 审计](https://github.com/Uniswap/v4-core/tree/main/docs/security/audits)和 [periphery 审计](https://github.com/Uniswap/v4-periphery/tree/main/audits)已发布在各自的仓库中；Uniswap Labs 还在 Cantina 上为符合条件的漏洞披露维护一个持续开放的[漏洞赏金计划](https://cantina.xyz/bounties/f9df94db-c7b1-434b-bb06-d1360abdd1be)。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>在哪里可以找到 Uniswap 合约的部署地址？</summary>
+
+  <FaqAnswer>
+
+  [统一部署页面](/deployments)列出了各协议和链上的 Uniswap 合约地址。文档中的每个协议章节也有自己的部署页面；例如，[Uniswap v4 地址](/docs/protocols/v4/deployments)位于 v4 部署页面，[智能钱包部署页面](/docs/protocols/smart-wallet/deployments)则列出了受支持网络上的 Calibur 地址。
+
+  </FaqAnswer>
+
+</details>

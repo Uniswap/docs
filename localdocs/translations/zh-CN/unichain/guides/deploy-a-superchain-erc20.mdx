@@ -1,0 +1,162 @@
+---
+title: 部署 SuperchainERC20 代币
+description: 在 Unichain 上部署 SuperchainERC20 合约，并为在 Uniswap v4 上交易做好准备。
+---
+
+在 Unichain 上部署 `SuperchainERC20` 代币，就像部署智能合约一样简单。如需了解更多内容，请参阅[部署智能合约](/docs/unichain/guides/deploy-a-smart-contract)。
+
+Unichain 的跨链互操作标准基于 `SuperchainERC20`。这是一种代币实现，在传统 ERC20 功能的基础上扩展了跨链能力。它在保持完整 ERC20 兼容性的同时，支持代币在 OP Stack 生态系统中无缝转移。
+
+## 概要
+
+部署 SuperchainERC20 代币合约，并向部署者铸造 1,000,000 枚代币。
+
+<Callout type="info">
+
+`SuperchainERC20` 是一种以最小化信任的方式为代币提供 Superchain 互操作能力的方案。其他代币实现也可以使用 Superchain 互操作功能。如果你选择了此处介绍的 `SuperchainERC20` 以外的代币标准，请考虑以下事项：
+
+- **xERC20 (ERC-7281)**：支持桥接授权和速率限制的跨链 ERC-20
+- **OFT**：LayerZero 的跨链代币标准
+- **NTT**：Wormhole 的跨链代币标准
+
+这些替代方案也可以通过向 `SuperchainTokenBridge` 或 `L2ToL2CrossDomainMessenger` 授予跨链铸造/销毁权限来使用 Superchain 互操作功能。
+
+如需了解兼容代币和实现的更多信息，请参阅<a href="https://docs.optimism.io/op-stack/interop/explainer" target="_"> Superchain 兼容代币文档</a>。
+</Callout>
+
+## 要求
+
+<Callout type="info">
+需要在 Unichain 上持有 ETH。请参阅[在 Unichain 上获取资金](/docs/unichain/getting-started/get-funds-on-unichain)。
+</Callout>
+
+1. 本指南使用 [foundry](https://www.getfoundry.sh) 进行部署。运行以下命令安装：
+
+    ```bash
+    curl -L https://foundry.paradigm.xyz | bash
+    ```
+
+2. 初始化一个新的 forge 项目：
+
+    ```bash
+    forge init superchain_erc20
+    ```
+
+3. 将 Unichain 添加到你的 `foundry.toml`
+
+    ```toml
+    [rpc_endpoints]
+    unichain = "https://sepolia.unichain.org"
+    ```
+
+4. 从 [Optimism 的 Interop-lib](https://github.com/ethereum-optimism/interop-lib) 安装 SuperchainERC20 实现
+
+    ```bash
+    forge install ethereum-optimism/interop-lib
+    ```
+
+也可以使用其他社区提供的 ERC20 实现，例如：
+
+- [Solmate](https://github.com/transmissions11/solmate)
+- [OpenZeppelin](https://github.com/OpenZeppelin/openzeppelin-contracts)
+- [Solady](https://github.com/Vectorized/solady)
+
+## 步骤
+
+### 1. 定义代币合约
+
+大多数代币会_继承_现有 ERC-20 实现。本指南使用 Optimism 的 SuperchainERC20 实现来部署具有跨链互操作能力的代币。
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+import {SuperchainERC20} from "interop-lib/src/SuperchainERC20.sol";
+
+contract ExampleToken is SuperchainERC20 {
+
+    constructor(address owner_, uint256 initialSupplyChainId_) {
+        if (initialSupplyChainId_ == block.chainid) {
+            _mint(owner_, 1_000_000e18);
+        }
+    }
+
+    function name() public pure override returns (string memory) {
+        return "MyExampleToken";
+    }
+
+    function symbol() public pure override returns (string memory) {
+        return "MET";
+    }
+}
+```
+
+在此示例中，只有在指定的链 ID 上部署时才会铸造代币。开发者可以配置：
+
+- 代币名称，例如 `ExampleToken`
+- 代币符号，例如 `MET`
+- 初始供应量对应的链 ID，以防止意外铸造
+- 接收初始供应量的所有者地址
+
+### 2. 部署代币
+
+创建部署脚本，以确定性地址部署代币：
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {Script} from "forge-std/Script.sol";
+import {console} from "forge-std/console.sol";
+import {ExampleToken} from "../src/ExampleToken.sol";
+
+contract Deploy is Script {
+    function run() external {
+        string memory saltStr = "{YOUR_SALT_HERE}";
+        bytes32 salt = bytes32(abi.encodePacked(saltStr));
+
+        vm.startBroadcast();
+        // msg.sender here is the private key used to run the script
+        // unichain sepolia chain id is 1301
+        ExampleToken myToken = new ExampleToken{salt: salt}(msg.sender, 1301);
+        console.log("Token deployed at:", address(myToken));
+
+        vm.stopBroadcast();
+    }
+}
+```
+
+使用此脚本通过 foundry 部署代币（智能合约）：
+
+```bash
+forge script script/Deploy.s.sol:Deploy \
+    --rpc-url unichain \
+    --private-key YOUR_PRIVATE_KEY \
+    --broadcast
+```
+
+> 如需了解更多信息，请参阅[部署智能合约](/docs/unichain/guides/deploy-a-smart-contract)。
+
+### 3. 转移代币（可选）
+
+代币创建后，部署者拥有全部 1,000,000 枚代币。如需转移代币，请使用 `transfer` 函数：
+
+```solidity
+/// @notice Moves `amount` tokens from the caller's account to `to`
+function transfer(address to, uint256 amount) external returns (bool);
+```
+
+可以通过区块浏览器、Web 框架或 TypeScript、Python、Rust 等后端语言调用 `transfer` 函数。要使用 [cast](https://www.getfoundry.sh/reference/cast/cast) 转移代币，请运行：
+
+```bash
+cast send {TOKEN_ADDRESS} "transfer(address,uint256)" {RECIPIENT_ADDRESS} {AMOUNT} \
+    --rpc-url unichain \
+    --private-key {YourPrivateKey}
+```
+
+### 4. 在 Uniswap v4 上创建交易池
+
+此步骤也是可选的，开发者可以通过此步骤在 Uniswap v4 上启用新代币交易：
+
+- [创建池并添加流动性](/docs/unichain/guides/create-a-pool#create-a-pool--add-liquidity)
+- [仅创建池](/docs/unichain/guides/create-a-pool#create-a-pool-only)

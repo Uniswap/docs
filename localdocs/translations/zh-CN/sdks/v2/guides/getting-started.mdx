@@ -1,0 +1,41 @@
+---
+description: 在项目中设置 Uniswap v2 SDK，并运行你的第一个 TypeScript 集成流程。
+title: SDK 入门
+---
+
+Uniswap SDK 旨在帮助开发者基于 Uniswap 构建应用。它可以在任何能够执行 JavaScript 的环境中运行（例如网站、Node 脚本等）。它足够简单，适合在黑客松项目中使用，也足够可靠，能够为生产应用提供支持。
+
+## 安装
+
+通过 [npm](https://github.com/Uniswap/uniswap-v2-sdk) 使用 SDK 是最简单的方式。要在项目中安装它，只需运行 `yarn add @uniswap/v2-sdk`（或 `npm install @uniswap/v2-sdk`）。这也会安装 v2、v3 和 v4 SDK 使用的 sdk-core 软件包，以及作为依赖项的 ethers。
+
+## 使用
+
+要在应用中运行 SDK 代码，请根据环境支持情况使用 `import` 或 `require` 语句。请注意，本页之后的指南会使用 ES6 语法。
+
+## ES6（Import）
+
+```typescript
+import { ChainId } from '@uniswap/sdk-core'
+import {Pair} from '@uniswap/v2-sdk'
+console.log(`The chainId of mainnet is ${ChainId.MAINNET}.`)
+```
+
+## CommonJS（Require）
+
+```typescript
+const CORE = require('@uniswap/sdk-core')
+const V2_SDK = require('@uniswap/v2-sdk')
+console.log(`The chainId of mainnet is ${CORE.ChainId.MAINNET}.`)
+```
+
+## 参考资料
+
+SDK 的完整参考资料可在 [Uniswap Labs GitHub](https://github.com/Uniswap) 上公开获取。
+
+## 后续步骤
+
+- 在[获取数据](/docs/sdks/v2/guides/fetching-data)中获取代币和交易对状态
+- 在[定价](/docs/sdks/v2/guides/pricing)中计算路由价格
+- 在[交易](/docs/sdks/v2/guides/swapping)中构建兑换参数
+- 在[交易对地址](/docs/sdks/v2/guides/getting-pair-address)中计算确定性地址

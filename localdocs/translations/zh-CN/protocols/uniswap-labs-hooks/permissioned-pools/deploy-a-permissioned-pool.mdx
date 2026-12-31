@@ -1,0 +1,327 @@
+---
+title: 部署 Permissioned Pool
+description: 在 Uniswap v4 上部署 permissioned pool：创建许可列表检查器和 Permissions Adapter，并以 Adapter 所有者身份解除流动性头寸。
+---
+
+本指南将介绍权限资产发行方如何接入权限代币，使其能够在 Uniswap v4 permissioned pool 中交易。你无需构建自定义基础设施，而是使用 Uniswap 部署并维护的共用 `PermissionsAdapterFactory` 和 `PermissionedHooks`，同时保留对合规规则的直接管理权。
+
+<Callout>
+  本指南会多次用到合约地址。地址列在下方的[部署地址](#deployment-addresses)中，也可以在统一的[部署](/deployments)页面及其 [deployments.json](/deployments.json) feed 中查看。Permissioned pools 使用专用的 Universal Router 构建版本，因此请使用该页面列出的地址，而不是标准版本的地址。
+</Callout>
+
+接入过程主要分为七个步骤：
+
+1. **实现许可列表检查器。** 定义合规逻辑，确定哪些人有权兑换或提供流动性。
+2. **创建 Permissions Adapter。** 使用工厂部署合约，为你的代币发行虚拟版本，并充当面向资金池的代理。
+3. **将 Adapter 加入许可列表并为其注资。** 将 Adapter 添加到代币的许可列表中，并向其注入至少 1 wei，以便验证。
+4. **验证 Adapter。** 在工厂中注册 Adapter，使协议确认它是合法 Adapter。
+5. **批准虚拟代币合约。** 授权可以创建代币虚拟版本的头寸管理器、路由器和 Quoter，并允许 permissioned Hook 使用该 Adapter。
+6. **创建资金池。** 将 Adapter 作为一种货币，并使用 permissioned Hook 初始化资金池，然后启用 Adapter 上的兑换功能。
+7. **将资金池加入路由许可列表。** 向 Uniswap Labs 注册，使该资金池符合 Uniswap 界面和 API 的路由条件。
+
+以下各节会详细介绍每一步。上线后，如需强制关闭流动性头寸，请参阅[解除头寸](#unwind-a-position)。
+
+![发行方接入流程：实现许可列表检查器、创建 Adapter、将其加入许可列表并注资、进行验证、批准虚拟代币合约、创建资金池，并为应用和 API 注册](./images/permissioned-pools-onboarding.png)
+
+<Callout type="warn">
+Permissioned pool 本身不会限制哪些人可以持有代币。代币的许可列表负责这一点，资金池则会在链上对兑换和流动性操作执行这些规则。部署前，请确认许可列表符合适用于你资产的所有要求。
+</Callout>
+
+## 前置条件
+
+- 已部署的 ERC-20 权限代币。虚拟代币始终会命名为 `Uniswap v4 <name>`，符号为 `v4<symbol>`；这些值读取自代币的 `name()`、`symbol()` 和 `decimals()`。如果这些函数缺失，则回退为 `Uniswap v4 Permissioned Token`、`v4PT` 和 `18` 位小数，因此建议代币提供这些函数。
+- 用于确定哪些地址有权兑换或提供流动性的方式。
+- 目标网络上的 `PermissionsAdapterFactory` 和 `PermissionedHooks` 地址。参见[部署地址](#deployment-addresses)。
+
+使用 Uniswap v4 进行开发_需要安装 [foundry](https://book.getfoundry.sh)_。Permissioned pools 合约尚未发布 npm 版本；npm 上最新的 `@uniswap/v4-periphery` 早于这些合约。因此，请从源码安装并固定到指定 commit：
+
+```bash
+forge install Uniswap/v4-periphery@1e1d8e9a8cc18ff82c88754e02f7740e83f11b73
+forge install OpenZeppelin/openzeppelin-contracts@v5.0.2
+```
+
+在 `remappings.txt` 中添加以下内容：
+
+```
+@uniswap/v4-periphery/=lib/v4-periphery/
+@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/
+```
+
+`v4-periphery` 没有发布版本标签，因此固定 commit 才能确保以下导入路径指向本指南所述的代码。
+
+## 第 1 步：实现许可列表检查器
+
+Adapter 会将权限检查委托给你实现的合约。该合约必须符合 [`IAllowlistChecker`](https://github.com/Uniswap/v4-periphery/blob/1e1d8e9a8cc18ff82c88754e02f7740e83f11b73/src/hooks/permissionedPools/interfaces/IAllowlistChecker.sol) 接口，该接口是一个 `IERC165`。`checkAllowlist` 函数会针对给定账户和代币返回 `PermissionFlag`。因此，一个检查器可以服务多种资产。
+
+```solidity
+import {IAllowlistChecker} from "@uniswap/v4-periphery/src/hooks/permissionedPools/interfaces/IAllowlistChecker.sol";
+import {PermissionFlag, PermissionFlags} from "@uniswap/v4-periphery/src/hooks/permissionedPools/libraries/PermissionFlags.sol";
+import {ERC165, IERC165} from "@openzeppelin/contracts/utils/introspection/ERC165.sol";
+
+contract MyAllowlistChecker is IAllowlistChecker, ERC165 {
+    // Map each approved account to its granted permissions.
+    mapping(address account => PermissionFlag) public permissions;
+
+    // Return the permissions granted to `account` for `tokenAddress`.
+    // PermissionFlags.SWAP_ALLOWED and PermissionFlags.LIQUIDITY_ALLOWED can be combined.
+    function checkAllowlist(address account, address tokenAddress)
+        external
+        view
+        returns (PermissionFlag)
+    {
+        return permissions[account];
+    }
+
+    // Owner-controlled setter to manage the allowlist (access control omitted for brevity).
+    function setPermissions(address account, PermissionFlag permission) external {
+        permissions[account] = permission;
+    }
+
+    // ERC-165 lets the adapter confirm this is a valid allowlist checker.
+    // This is separate from factory verification of the adapter itself.
+    function supportsInterface(bytes4 interfaceId)
+        public
+        view
+        override(ERC165, IERC165)
+        returns (bool)
+    {
+        return interfaceId == type(IAllowlistChecker).interfaceId || super.supportsInterface(interfaceId);
+    }
+}
+```
+
+## 第 2 步：创建 Permissions Adapter
+
+调用工厂上的 `createPermissionsAdapter`，传入你的权限代币、将拥有 Adapter 的管理员地址，以及你的许可列表检查器。工厂会部署一个专用于该代币的 Adapter。
+
+```solidity
+address adapter = factory.createPermissionsAdapter(
+    IERC20(permissionedToken),
+    issuerAdmin,            // adapter owner: holds admin control over the pool
+    IAllowlistChecker(myChecker)
+);
+```
+
+<Callout type="warn">
+管理员地址会成为 Adapter 所有者，并拥有资金池的管理权限。它可以更改许可列表检查器、批准或撤销可创建虚拟代币的合约、暂停兑换以及解除头寸。这是一个权限很高的密钥，应妥善保护，例如使用多签钱包。
+</Callout>
+
+## 第 3 步：将 Adapter 加入许可列表并为其注资
+
+Adapter 必须能够持有你的权限代币。将 Adapter 地址添加到代币许可列表，然后转入少量余额，以便工厂进行验证。注入数量最低可以是 1 wei。
+
+```solidity
+// 1. On your permissioned token, allow the adapter to hold the token.
+// 2. Seed the adapter so it holds a non-zero balance.
+PermissionsAdapter(adapter).depositForVerification(1);
+```
+
+## 第 4 步：验证 Adapter
+
+验证会确认 Adapter 获准持有你的代币。只有当 Adapter 持有非零数量的权限代币时，验证才会成功。
+
+```solidity
+factory.verifyPermissionsAdapter(adapter);
+```
+
+## 第 5 步：批准虚拟代币合约
+
+批准可以创建代币虚拟版本并赎回原始代币的合约：Permissioned Position Manager、Universal Router，以及用于定价的两个 Quoter（`V4Quoter` 和 `MixedRouteQuoterV2`）。在链上，这些合约称为*获准包装器*，因此下面的函数名为 `updateAllowedWrapper`。这四个地址都列在下方的[部署地址](#deployment-addresses)中。
+
+```solidity
+PermissionsAdapter(adapter).updateAllowedWrapper(permissionedPositionManager, true);
+PermissionsAdapter(adapter).updateAllowedWrapper(universalRouter, true);
+PermissionsAdapter(adapter).updateAllowedWrapper(v4Quoter, true);
+PermissionsAdapter(adapter).updateAllowedWrapper(mixedRouteQuoterV2, true);
+```
+
+然后，在 Adapter 本身上允许 `PermissionedHooks`。只有 Adapter 所有者可以调用此函数；如果未执行此操作，所有铸造流动性头寸的尝试都会因 `InvalidHook` 而回滚。
+
+```solidity
+PermissionsAdapter(adapter).updateAllowedHook(IHooks(permissionedHooks), true);
+```
+
+## 第 6 步：创建资金池
+
+创建资金池时，将 **Adapter 地址**用作货币，并将 `PermissionedHooks` 用作 Hook。如果没有至少一种货币是已验证的 Adapter，Hook 会在初始化时回滚。
+
+```solidity
+PoolKey memory key = PoolKey({
+    currency0: Currency.wrap(adapter),   // the adapter, not the underlying token
+    currency1: Currency.wrap(weth),
+    fee: 3000,
+    tickSpacing: 60,
+    hooks: IHooks(permissionedHooks)
+});
+```
+
+最后，在 Adapter 上启用兑换。新 Adapter 默认禁用兑换，因此所有兑换都会因 `SwappingDisabled` 而回滚，直到所有者启用兑换。
+
+```solidity
+PermissionsAdapter(adapter).updateSwappingEnabled(true);
+```
+
+## 第 7 步：将资金池加入路由许可列表
+
+要符合 Uniswap 界面和 API 的路由条件，你的 permissioned pool 必须加入 Uniswap Labs 的许可列表。Adapter 验证完成后，请根据下方信息[申请加入许可列表](/permissioned-pools-allowlist)，团队会跟进并完成接入。
+
+Uniswap Labs 会人工审核申请。此流程不支持自助完成，提交表单本身不会启用路由。
+
+每个网络都必须加入许可列表，包括主网和 Sepolia。一次申请可以涵盖多个网络，请在 Chain(s) 字段中列出所有网络。
+
+<Callout type="info">
+此表单供已部署并验证权限代币的发行方使用。如果你仍在了解此功能，并希望团队联系你，请改用 [Uniswap Labs Hooks 意向表单](/uniswap-labs-hooks)。
+</Callout>
+
+<Callout title="许可列表审核时间" type="info">
+
+申请会按收到的顺序审核，但所需时间可能不同。Adapter 在链上验证后，请尽早提交申请，以便在预定上线日期前留出尽可能充足的时间。Uniswap 无法保证在任何指定上线日期之前完成审核或将资金池加入许可列表，但我们会尽快回复。
+
+</Callout>
+
+### 表单所需信息
+
+打开表单前请准备好以下信息。除姓氏和备注外，所有字段都必填。你还必须接受条款和隐私声明。
+
+- 名和姓。
+- 电子邮箱和 Telegram 用户名。
+- 公司及公司所在地。
+- 代币发行方。
+- 希望启用路由的一个或多个链。
+- 代币 Logo 的 CoinGecko API 链接。
+- 权限代币地址、已验证的 Adapter 地址和 KYC URL。
+- 备注。
+
+请提供可联系到你的 Telegram 用户名，因为团队可能会通过它联系你并询问提交内容。Uniswap 不会与 CoinGecko 协作确保 Logo 可用且准确，因此请先联系 CoinGecko 并设置好 Logo，再提交此表单。
+
+接入过程中，以下值会添加到后端配置：
+
+- **权限代币地址**（钱包持有的代币）。
+- **已验证的 Adapter 地址**（在第 2 步创建并在第 4 步验证的 Permissions Adapter）。
+- **KYC URL**（未获批准的用户在此完成验证）。
+
+配置条目如下所示：
+
+```typescript
+// Keyed by the permissioned token address, lowercased.
+'0x...permissionedtokenaddress': {
+  adapterTokenAddress: '0x...verifiedadapteraddress',
+  kycUrl: 'https://your-kyc-provider.example/verify',
+  issuer: 'Your Issuer Name',
+},
+```
+
+<Callout type="info">
+地址必须使用小写字母。当 Adapter 和权限代币使用同一地址时，该代币本身已经具备 Adapter 的行为。
+</Callout>
+
+## 解除头寸
+
+Adapter 所有者可以通过 Permissioned Position Manager 上的 `unwindPosition` 强制关闭流动性头寸。在包含两种权限代币的资金池中，任一 Adapter 的所有者都可以调用此函数。
+
+```solidity
+function unwindPosition(
+    uint256 tokenId,
+    uint256 liquidity,
+    uint128 amount0Min,
+    uint128 amount1Min,
+    bytes calldata hookData
+) external;
+```
+
+每次调用都会先收取头寸费用，然后移除指定的 `liquidity`，并将每项资产交付给持有人。无法交付给持有人的资产会回退给该资产自身的 Adapter 所有者，以代币形式交付；如果也无法交付，则作为 ERC-6909 claim 交付。没有 Adapter 的货币没有可回退的所有者，因此持有人会收到 claim。
+
+| `liquidity` | 结果 |
+| --- | --- |
+| 大于或等于头寸的流动性，或 `type(uint256).max` | 移除全部流动性并销毁头寸 NFT。 |
+| 小于头寸流动性 | 移除指定数量。持有人保留 NFT。 |
+| `0` | 仅收取费用。如果头寸已无流动性，则销毁 NFT。 |
+
+- `liquidity` 使用原始流动性单位，与 `getPositionLiquidity(tokenId)` 返回的单位相同。
+- `amount0Min` 和 `amount1Min` 是移除的流动性必须返还的每种货币的最低数量，不包括费用。若低于该值，调用会回滚。传入 `0` 可跳过检查。没有移除流动性时，如果设置了非零下限，调用会回滚。
+- `hookData` 会在收取费用和移除流动性时都传递给资金池 Hook。
+
+一次调用解除整个头寸：
+
+```solidity
+PermissionedPositionManager(permissionedPositionManager).unwindPosition(
+    tokenId,
+    type(uint256).max,
+    0,
+    0,
+    ""
+);
+```
+
+### 分批解除非常大的头寸
+
+`PoolManager` 会将每种货币的移除数量作为 `int128` 返回。如果移除的流动性价值超过任一货币的 `int128.max`（不包括费用），调用会因 `SafeCastOverflow` 而回滚。`int128.max` 约为代币最小单位的 `1.7e38`，因此只有当某种资金池代币的供应量非常大时才会遇到此限制。请将该头寸拆分为多个批次解除：
+
+1. 使用 `getPositionLiquidity(tokenId)` 读取头寸流动性。
+2. 将其均分为足够多的批次，确保每批流动性价值都不超过任一货币的 `int128.max`，并为每批编码一次 `unwindPosition` 调用。最后一批传入 `type(uint256).max`，以移除剩余流动性并销毁 NFT。下面的示例分为四批。
+3. 在一次 `multicall` 中发送所有调用，以便所有批次在同一笔交易中执行。
+4. 发送前立即模拟整个批次。`multicall` 是原子的：任何一批回滚，整个批次都会回滚，头寸保持不变。
+5. 如果批次因 `SafeCastOverflow` 而回滚，请模拟仅收取费用的调用 `unwindPosition(tokenId, 0, 0, 0, "")`。如果该调用也回滚，则说明头寸费用超过限制，拆分也无法解决（参见下方警告）。否则，增加批次数量。
+6. 如果所有批次无法放入一笔交易，就分别发送。每次调用都是有效的部分解除操作。每次调用最多会尝试交付四次，每次最多使用 `DELIVERY_GAS_LIMIT` gas（当前部署中为 2,000,000），因此会消耗交付 gas 的代币会限制单笔交易可容纳的批次数量。
+
+```solidity
+uint128 total = PermissionedPositionManager(permissionedPositionManager).getPositionLiquidity(tokenId);
+uint256 slices = 4;
+
+bytes[] memory calls = new bytes[](slices);
+for (uint256 i = 0; i < slices; i++) {
+    uint256 amount = i == slices - 1 ? type(uint256).max : total / slices;
+    calls[i] = abi.encodeCall(PermissionedPositionManager.unwindPosition, (tokenId, amount, 0, 0, ""));
+}
+
+PermissionedPositionManager(permissionedPositionManager).multicall(calls);
+```
+
+指定 `liquidity` 能返还的数量取决于调用时的资金池价格，因此某个模拟中可用的批次数量可能在价格变动后不再适用。价格下跌会增加 currency0 的数量，价格上涨会增加 currency1 的数量。对于 tick 范围有限的头寸，可以按最坏情况设置批次大小：价格处于下限 tick 或更低时，单批返还的 currency0 最多；价格处于上限 tick 或更高时，单批返还的 currency1 最多。
+
+<Callout type="warn">
+如果未收取费用在任一货币中单独超过 `int128.max`，则无法解除该头寸，持有人也无法修改它。其流动性会继续留在资金池中。分批无法解决此问题，因为每次调用都会先收取费用。将 `liquidity` 设为 `0` 提前收取费用可以降低风险，但无法彻底消除风险，因为费用可能在单笔交易中就超过限制。
+</Callout>
+
+### 运维注意事项
+
+- **同时移除权限并解除头寸。** 在同一笔交易中将持有人移出许可列表并解除头寸，或者先解除头寸。解除之前，失去权限的持有人仍可自行减少或销毁头寸，并将所得资产发送给仍在许可列表中的地址。
+- **不要将流动性提供者自己的代币批准为虚拟代币合约。** `updateAllowedWrapper` 只应批准第 5 步中列出的合约。以这种方式获批的代币可能会在解除头寸交付代币期间，从自己的转账逻辑内部在资金池中发起兑换，并导致剩余批次回滚。
+- **只允许能兼容解除操作的 Hook。** 通过 `updateAllowedHook` 允许的 Hook 必须接受移除零流动性（这是收取费用的方式），并且必须接受在一次调用中收到两次相同的 `hookData`。
+- **解除头寸会移除该头寸的 [subscriber](/docs/protocols/v4/concepts/subscribers)。** 每次调用都会移除，包括部分解除或仅收取费用的调用。
+
+每种以非零数量交付的货币都会发出一个 `CurrencyUnwound` 事件。若调用销毁了头寸，其 `burned` 字段为 `true`。如果代币无法交付而改为向接收方提供 ERC-6909 claim，`asClaim` 字段为 `true`。接收方可在 Permissioned Position Manager 上调用 `withdrawClaim(currency, amount, to)` 赎回 claim。销毁一个没有流动性且没有费用的头寸时，不会发出 `CurrencyUnwound`，只会向零地址发出 ERC-721 `Transfer` 事件。
+
+## 部署地址
+
+Permissions Adapter Factory、Permissioned Position Manager、Hook 和 Universal Router 都是 permissioned pools 专用构建版本，因此请使用下列地址，而不是标准 v4 对应合约的地址。两个 Quoter 是标准 Uniswap 部署版本，在 permissioned pools 中保持不变。
+
+### Ethereum 主网
+
+| 合约 | 地址 |
+| --- | --- |
+| `PermissionsAdapterFactory` | 0x7DA911490Ca4663E572eA9C8154f3CdEbCE16452 |
+| `PermissionedPositionManager` | 0x3D7697CF188D397EC0FF70c13025dc868821d861 |
+| `PermissionedHooks` | 0x499a724Ab630549f14C995EC41a8E04fA3fd28c0 |
+| Universal Router | 0xab863E752Bf67D8DCDD929EaAe9Be9dc83Fb3BbB |
+| `V4Quoter` | 0x99bd42B2B22e531f283b7F8a86dFf631EB16A9D1 |
+| `MixedRouteQuoterV2` | 0xD0372023c4938B9984eFe75247461a4ABB36974B |
+
+### Sepolia 测试网
+
+| 合约 | 地址 |
+| --- | --- |
+| `PermissionsAdapterFactory` | 0xE6B0d96919334C33d06266d1420F97f6f434fA2B |
+| `PermissionedPositionManager` | 0x0082e5d5D5dDAF1eEebc730a840637184d59940e |
+| `PermissionedHooks` | 0x51247E2291d290d17C08813A175AC86465EdE8c0 |
+| Universal Router | 0x5093f1CDED83d99FfEd6602dA6260672ae16787c |
+| `V4Quoter` | 0x68aFa8b853cAa7a2D40B0F6AEE5C4DbC147C8244 |
+| `MixedRouteQuoterV2` | 0xd172b04456774b817f9433517fDE6569bF973422 |
+
+涉及权限代币的兑换会通过 Universal Router 路由，而不是通过独立路由器。
+
+## 后续阅读
+
+- 在[架构](/docs/protocols/uniswap-labs-hooks/permissioned-pools/architecture)中了解合约。
+- 在[提供流动性](/docs/protocols/uniswap-labs-hooks/permissioned-pools/provide-liquidity)中以许可列表中的 LP 身份添加流动性。
+- 通过[使用 Permissioned Pools 进行兑换](/docs/trading/swapping-api/swapping-permissioned-pools)在应用中集成代币。

@@ -1,0 +1,20 @@
+---
+title: '强制校验滑点'
+description: '发布于：2026 年 9 月 4 日 | 生效日期：2026 年 10 月 4 日'
+type: changelog
+datePublished: '2026-09-04'
+---
+
+从 2026 年 10 月 4 日起，我们将强制要求每个 `/quote` 请求都包含 `autoSlippage` 或 `slippageTolerance`。
+
+**有哪些变化？**
+
+[API 参考](/docs/api-reference/aggregator_quote)中已说明，每个 `/quote` 请求都必须包含 `slippageTolerance` 或 `autoSlippage` 字段。此前尚未强制执行此要求。从 2026 年 10 月 4 日起，省略这两个字段的请求将被拒绝。
+
+**为什么要做这些更改？**
+
+此更改可确保集成方或其最终用户明确选择滑点设置，而不是依赖可能不符合其意图的隐式默认值。
+
+**我需要做什么？**
+
+如果你的 `/quote` 请求目前没有设置 `slippageTolerance` 或 `autoSlippage`，则必须开始设置其中一个字段，具体说明请参阅 [`/quote` API 参考](/docs/api-reference/aggregator_quote)。如果你已经在每个请求中设置了其中一个字段，则无需更改。

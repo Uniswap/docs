@@ -1,0 +1,227 @@
+---
+title: 管理流动性
+description: 使用 PositionManager 铸造、增加和减少 Uniswap v4 流动性头寸，并领取费用。
+---
+
+本指南介绍 Uniswap v4 流动性头寸的完整生命周期：铸造新头寸、增加和减少流动性，以及领取累积的费用。所有操作都通过 `PositionManager` 合约，使用编码后的命令系统执行。
+
+## 前提条件
+
+使用 Uniswap v4 进行开发需要 [Foundry](https://book.getfoundry.sh)。
+
+可以使用 [v4-template](https://github.com/new?template_name=v4-template&template_owner=uniswapfoundation) 创建预先配置好的项目，也可以手动安装：
+
+```bash
+forge install uniswap/v4-core
+forge install uniswap/v4-periphery
+```
+
+以下所有示例都假定你已导入并实例化 PositionManager：
+
+```solidity
+import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
+import {Actions} from "v4-periphery/src/libraries/Actions.sol";
+
+IPositionManager posm = IPositionManager(<address>);
+```
+
+## 铸造头寸
+
+铸造操作会在指定的池和 tick 范围内创建新的 ERC-721 流动性头寸。
+
+### 编码操作
+
+```solidity
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.MINT_POSITION),
+    uint8(Actions.SETTLE_PAIR)
+);
+```
+
+对于 ETH 流动性头寸，添加 `SWEEP` 操作以取回多余的 ETH：
+
+```solidity
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.MINT_POSITION),
+    uint8(Actions.SETTLE_PAIR),
+    uint8(Actions.SWEEP)
+);
+```
+
+### 编码参数
+
+```solidity
+bytes[] memory params = new bytes[](2); // 3 for ETH positions
+
+params[0] = abi.encode(
+    poolKey, tickLower, tickUpper, liquidity,
+    amount0Max, amount1Max, recipient, hookData
+);
+
+params[1] = abi.encode(currency0, currency1);
+
+// For ETH positions:
+// params[2] = abi.encode(CurrencyLibrary.ADDRESS_ZERO, recipient);
+```
+
+| 参数          | 类型      | 说明                                   |
+|--------------|-----------|----------------------------------------|
+| `poolKey`    | _PoolKey_ | 要向其中添加流动性的池                 |
+| `tickLower`  | _int24_   | 头寸的下限 tick                        |
+| `tickUpper`  | _int24_   | 头寸的上限 tick                        |
+| `liquidity`  | _uint256_ | 要铸造的流动性单位数量                 |
+| `amount0Max` | _uint128_ | 调用方愿意支付的 currency0 最大数量    |
+| `amount1Max` | _uint128_ | 调用方愿意支付的 currency1 最大数量    |
+| `recipient`  | _address_ | 接收头寸 NFT 的地址                    |
+| `hookData`   | _bytes_   | 转发给 hook 函数的任意数据             |
+
+### 提交调用
+
+```solidity
+uint256 deadline = block.timestamp + 60;
+uint256 valueToPass = currency0.isAddressZero() ? amount0Max : 0;
+
+posm.modifyLiquidities{value: valueToPass}(
+    abi.encode(actions, params),
+    deadline
+);
+```
+
+## 增加流动性
+
+向现有头寸添加更多代币。在 v4 中，增加流动性时会自动计入费用收入。
+
+### 编码操作
+
+```solidity
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.INCREASE_LIQUIDITY),
+    uint8(Actions.SETTLE_PAIR)
+);
+```
+
+如果累积费用足以完全覆盖本次增加的流动性（这种情况很少见），请使用 `CLOSE_CURRENCY` 代替 `SETTLE_PAIR` 处理任何剩余金额：
+
+```solidity
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.INCREASE_LIQUIDITY),
+    uint8(Actions.CLOSE_CURRENCY),
+    uint8(Actions.CLOSE_CURRENCY)
+);
+```
+
+### 编码参数
+
+```solidity
+bytes[] memory params = new bytes[](2);
+
+params[0] = abi.encode(tokenId, liquidity, amount0Max, amount1Max, hookData);
+params[1] = abi.encode(currency0, currency1);
+```
+
+| 参数          | 类型      | 说明                                      |
+|--------------|-----------|-------------------------------------------|
+| `tokenId`    | _uint256_ | 头寸标识符（ERC-721 代币 ID）             |
+| `liquidity`  | _uint256_ | 要添加的流动性数量                        |
+| `amount0Max` | _uint128_ | 调用方愿意支付的 currency0 最大数量       |
+| `amount1Max` | _uint128_ | 调用方愿意支付的 currency1 最大数量       |
+| `hookData`   | _bytes_   | 转发给 hook 函数的任意数据                 |
+
+### 提交调用
+
+```solidity
+uint256 deadline = block.timestamp + 60;
+
+posm.modifyLiquidities(
+    abi.encode(actions, params),
+    deadline
+);
+```
+
+## 减少流动性
+
+从现有头寸中移除代币。减少流动性时会自动扣除费用收入。
+
+### 编码操作
+
+```solidity
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.DECREASE_LIQUIDITY),
+    uint8(Actions.TAKE_PAIR)
+);
+```
+
+### 编码参数
+
+```solidity
+bytes[] memory params = new bytes[](2);
+
+params[0] = abi.encode(tokenId, liquidity, amount0Min, amount1Min, hookData);
+params[1] = abi.encode(currency0, currency1, recipient);
+```
+
+| 参数          | 类型      | 说明                                        |
+|--------------|-----------|---------------------------------------------|
+| `tokenId`    | _uint256_ | 头寸标识符                                  |
+| `liquidity`  | _uint256_ | 要移除的流动性数量                          |
+| `amount0Min` | _uint128_ | 调用方预期收到的 currency0 最小数量         |
+| `amount1Min` | _uint128_ | 调用方预期收到的 currency1 最小数量         |
+| `hookData`   | _bytes_   | 转发给 hook 函数的任意数据                   |
+
+### 提交调用
+
+```solidity
+uint256 deadline = block.timestamp + 60;
+
+posm.modifyLiquidities(
+    abi.encode(actions, params),
+    deadline
+);
+```
+
+## 领取费用
+
+没有专门的 `COLLECT` 命令。要领取费用，请将流动性减少零：
+
+### 编码操作
+
+```solidity
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.DECREASE_LIQUIDITY),
+    uint8(Actions.TAKE_PAIR)
+);
+```
+
+### 编码参数
+
+```solidity
+bytes[] memory params = new bytes[](2);
+
+// liquidity = 0, amount0Min = 0, amount1Min = 0
+params[0] = abi.encode(tokenId, 0, 0, 0, hookData);
+params[1] = abi.encode(currency0, currency1, recipient);
+```
+
+<Callout type="note">
+将 `amount0Min` 和 `amount1Min` 设为 0 对领取费用来说是安全的，因为抢先交易无法操纵费用金额。
+</Callout>
+
+### 提交调用
+
+```solidity
+uint256 deadline = block.timestamp + 60;
+
+posm.modifyLiquidities(
+    abi.encode(actions, params),
+    deadline
+);
+```
+
+要确定领取了多少费用代币，请读取调用 `modifyLiquidities()` 前后 `recipient` 的代币余额。
+
+## 后续步骤
+
+- [创建池](/docs/protocols/v4/guides/create-pool)：初始化新的 v4 池
+- [销毁流动性](/docs/protocols/v4/guides/managing-liquidity/burn-liquidity)：完全关闭一个头寸
+- [批量管理流动性](/docs/protocols/v4/guides/managing-liquidity/batch-liquidity)：在单笔交易中管理多个头寸
+- [PositionManager 参考](/docs/protocols/v4/guides/position-manager)：完整的 API 参考

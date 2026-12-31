@@ -1,0 +1,123 @@
+---
+title: 搜索 Token Jar
+sidebarTitle: 搜索 Token Jar
+description: 查找 Token Jar、为其持有的资产定价并执行释放，同时了解失败模式和需要事先留意的边缘情况。
+type: how-to
+---
+
+Token Jar 中的内容可以按固定价格赎回。搜索者发送 jar 的 `resource` 代币，数量为其 `threshold`，然后取走自己指定的资产。本指南介绍如何查找 jar、为其持有的资产定价，以及如何执行不会回退的释放。
+
+本页所有内容均针对已发布的 `ExchangeReleaser`。Jar 所有者可以接纳自定义 releaser，因此在与陌生 releaser 交易之前，应先阅读其代码。
+
+## 交易
+
+在以下情况下，释放可获利：
+
+```text
+指定资产的价值  >  threshold + gas
+```
+
+搜索者发送 jar 的 `resource` 代币作为 `threshold`。如果某个 jar 的 threshold 为 1,000 USDC，gas 成本为 2 美元，那么指定资产对搜索者的价值超过 1,002 美元时，释放即可获利。
+
+收到的资产不会自动转换；由搜索者自行决定如何兑换。
+
+**threshold 不会随 jar 内容增多而上升。** Jar 越久没有被清扫，清空它就越可能获利。第一个发现其可获利的搜索者会将其清空，因此搜索者会围绕自己愿意接受的最低利润竞争。
+
+**无论指定多少资产，释放都要支付完整的 `threshold`。** 指定较少资产不会降低价格，只会把价值留给下一位搜索者。你应指定价值最高的资产，但不得超过 `maxReleaseLength` 和 gas 所允许的范围。
+
+## 查找 Jar
+
+通过事件发现 jar。Factory 不维护注册表。
+
+| 事件 | 合约 | 含义 |
+|---|---|---|
+| `JarDeployed` | Factory | 新 jar 及其首个 releaser 已成对部署。 |
+| `ReleaserDeployed` | Factory | 为现有 jar 单独部署了一个 releaser；在 jar 接纳它之前不会生效。 |
+| `ReleaserSet` | jar | jar 更换了 releaser。最新设置的 releaser 当前生效。 |
+
+只有 `ReleaserSet` 才会使某个 releaser 生效。任何人都可以部署指向任意 jar 的 releaser，而 jar 未接纳的 releaser无法转移任何资产。通过 Factory 之外的方式部署的 releaser，只会通过 `ReleaserSet` 事件出现。
+
+Factory 和 Fee Controller 在每条链上都使用相同地址。操作方从同一账户使用相同 salt 部署时，每条链上的 jar 地址都会相同，因此应按链 ID 和地址为 jar 编制索引。
+
+如需快速查看，[TJAR Dashboard](https://app.hex.tech/uniswap/app/EXTERNAL-TJAR-Dashboard-034fNKQRw8KjUhNsgrGe3T/latest) 会列出已有 jar 和其释放条款。
+
+## 为 Jar 定价
+
+Jar 不会记录自己持有哪些资产，链上也没有调用可以列出它收到的代币。应根据 `to` 为该 jar 的 ERC-20 `Transfer` 日志构建资产列表；对于原生代币转账，则应根据调用跟踪记录构建列表，因为此类转账不会发出日志。随后通过 `balanceOf` 读取每项资产的余额。
+
+直接读取 releaser 的当前状态：
+
+```bash
+cast call $RELEASER "nonce()(uint256)"                --rpc-url $RPC
+cast call $RELEASER "releaseCost()(uint256,uint256)"  --rpc-url $RPC
+cast call $RELEASER "resource()(address)"             --rpc-url $RPC
+cast call $RELEASER "maxReleaseLength()(uint256)"     --rpc-url $RPC
+cast call $JAR      "releaser()(address)"             --rpc-url $RPC   # still this one?
+```
+
+## 执行释放
+
+1. 读取 `releaseCost()`。它会按当前区块返回 `(total, fee)`。未设置协议费用时，`total` 等于 `threshold`，而 `fee` 为 0。
+2. 批准 releaser 支出 `resource`，额度为 `total`。
+3. 调用 `release`，传入当前 nonce，并将 `maxFee` 设为第 1 步返回的费用。
+
+```solidity
+releaser.release(
+    uint256    nonce,      // must equal releaser.nonce() when the call executes
+    Currency[] assets,     // plain addresses; address(0) means the native token
+    address    recipient,  // where the assets land; may not be address(0)
+    uint256    maxFee      // upper bound on the protocol fee
+);
+```
+
+`Currency` 是基于 `address` 的用户自定义值类型。在 ABI 中它是 `address`，因此 `address[]` 可以正确编码。
+
+## Nonce
+
+Nonce 会锁定模拟和执行期间的释放条款。如果搜索者模拟时读取的 nonce 在交易执行时仍然匹配，那么 `resource`、`resourceRecipient`、`threshold` 和 `maxReleaseLength` 均未发生变化。
+
+以下两种情况会递增 nonce：
+
+- 每次释放
+- 每次调用 `setConfig`，即使没有更改任何内容
+
+如果 nonce 已变化，交易会回退并触发 `InvalidNonce`。竞争失败只会消耗 gas，不会造成其他损失。由于配置更改也会递增 nonce，因此应通过 `Released` 事件计数，而不能用 nonce 计数释放次数。
+
+Nonce 不涵盖协议费用。目前未设置费用。如果将来设置了费用，[Fee Controller](/docs/protocols/tjar/concepts/fee-controller) 会在 `threshold` 之外额外加收，费用上限为 1,000 bps；每个 releaser 都会在执行时读取该费用。如果执行时的费用高于 `maxFee`，释放会回退并触发 `FeeExceedsMax`。
+
+## 失败模式
+
+| 回退错误 | 来源 | 原因 | 处理方式 |
+|---|---|---|---|
+| `InvalidNonce()` | releaser | 其他释放或配置更改先执行了。 | 重新读取 `nonce()` 并再次模拟。 |
+| `Unauthorized()` | jar | 该 releaser 不是 jar 当前使用的 releaser。它可能已被替换，也可能从未被接纳。 | 读取 `jar.releaser()` 并使用该地址。 |
+| `TooManyAssets(count, max)` | releaser | 资产列表超过 `maxReleaseLength`，该值默认为 20。 | 移除价值最低的资产。 |
+| `FeeExceedsMax(fee, maxFee)` | releaser | 模拟后设置或提高了协议费用，导致费用高于 `maxFee`。 | 重新读取 `releaseCost()` 并重新定价。 |
+| `InvalidRecipient()` | releaser | `recipient` 是零地址。 | 使用 `0xdead` 销毁释放出的资产。 |
+| `TRANSFER_FROM_FAILED` | releaser | 无法从调用方提取 resource，通常是余额或授权额度不足，也可能是代币暂停或黑名单规则导致。 | 检查余额和授权额度是否足以覆盖 `total`。 |
+| 代币自身的回退 | jar | 指定资产在调用 `balanceOf` 或 `transfer` 时回退。 | 移除该资产。参阅“边缘情况”。 |
+
+## 边缘情况
+
+**原生代币在资产列表中使用 `address(0)` 表示，且其转账不会发出日志。** 仅根据日志核对释放会漏掉它。
+
+**一个无代码地址就会导致整个释放回退。** 例外是表示原生代币的 `address(0)`。Jar 会对指定的其他每个资产调用 `balanceOfSelf()`，该调用在无代码地址上会回退。提交交易之前，应确认列表中除 `address(0)` 外的所有地址都包含代码。Jar 未持有的资产可以安全列出，只会消耗 gas。
+
+**已轮换出去的 releaser 看起来仍像是有效的。** Jar 所有者可以随时切换到新的 releaser。旧 releaser 的视图函数仍会返回正常配置，但每次释放都会回退并触发 `Unauthorized()`。应监视 jar 上的 `ReleaserSet` 事件，而不要仅相信 releaser 自身的状态。
+
+**转账收取费用的资源按发送额度计费。** 调用方恰好会被扣除 `threshold`；如果设置了协议费用，还会通过第二次转账扣除该费用。每个接收方收到的金额可能低于名义额度。
+
+**每种指定代币都会在释放过程中运行代码。** 如果代币的 `transfer` 回退，整个释放都会回退；因此模拟失败时，应移除相应资产。
+
+## 获取更新
+
+<Callout type="info" title="Telegram 上的搜索者更新">
+Uniswap Foundation 会在其 [searcher updates channel](https://t.me/uniswapsearcherupdates) Telegram 频道中公布新的搜索者机会。[Searchers](/docs/ecosystem/searchers)页面列出 Uniswap 上的其他机会。
+</Callout>
+
+## 后续阅读
+
+- [部署](/docs/protocols/tjar/deployments)：查看每条链上的 Factory 和 Fee Controller 地址。
+- [Releaser](/docs/protocols/tjar/concepts/releasers)：了解条款模型和轮换方式。
+- [Token Jar](/docs/protocols/tjar/concepts/token-jar)：了解 jar 会跟踪和不会跟踪哪些内容。
+- [Searchers](/docs/ecosystem/searchers)：了解 Uniswap 上其他无需许可的机会。

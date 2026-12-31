@@ -1,0 +1,257 @@
+---
+title: 使用 Subgraph
+description: 构建一个查询并显示 Uniswap subgraph 数据的网页界面。
+---
+
+本指南将创建一个使用并显示 Uniswap Subgraph 数据的网页界面。目标是快速介绍基本设置，供你扩展并围绕 Uniswap 数据创建自己的 UI 和分析工具。
+
+你可以使用多种不同的库创建界面并连接到 subgraph GraphQL 端点；本指南使用 [React](https://reactjs.org/) 构建界面，并使用 [Apollo Client](https://www.apollographql.com/docs/react/) 发送查询。依赖管理使用 yarn。
+
+## 设置
+
+首先为应用创建基本框架。这里使用 [create-react-app](https://reactjs.org/docs/create-a-new-react-app.html)，并添加所需依赖。在命令行中进入根目录并运行：
+
+```javascript
+yarn create react-app uniswap-demo
+cd uniswap-demo
+yarn add  apollo-client apollo-cache-inmemory apollo-link-http graphql graphql-tag @apollo/react-hooks
+yarn start
+```
+
+你应该会在浏览器中看到默认 React 应用正在运行。用文本编辑器打开 `src` 中的 `App.js`，并将其内容替换为下面的精简样板代码。后续步骤会逐步补充代码。
+
+```javascript
+import React from 'react'
+import './App.css'
+
+function App() {
+  return <div></div>
+}
+
+export default App
+```
+
+### GraphQL 客户端
+
+我们需要设置一些中间件，以便向 Uniswap subgraph 发送请求并接收数据。这里将使用 Apollo 创建 GraphQL 客户端来处理这些请求。
+
+1. 添加以下导入语句，并实例化一个新客户端。注意这里如何使用 Uniswap subgraph 的链接。
+
+```javascript
+import React from 'react'
+import './App.css'
+import { ApolloClient } from 'apollo-client'
+import { InMemoryCache } from 'apollo-cache-inmemory'
+import { HttpLink } from 'apollo-link-http'
+
+export const client = new ApolloClient({
+  link: new HttpLink({
+    uri: 'https://api.thegraph.com/subgraphs/name/uniswap/uniswap-v2',
+  }),
+  cache: new InMemoryCache(),
+})
+
+function App() {
+  return <div></div>
+}
+
+export default App
+```
+
+2. 还需要添加 context，以便 Apollo 能正确处理请求。在 `index.js` 文件中导入相应的 provider，并按如下方式将根组件包装起来：
+
+```javascript
+import React from 'react'
+import ReactDOM from 'react-dom'
+import App from './App'
+import registerServiceWorker from './registerServiceWorker'
+import './index.css'
+import { ApolloProvider } from 'react-apollo'
+import { client } from './App'
+
+ReactDOM.render(
+  <ApolloProvider client={client}>
+    <App />
+  </ApolloProvider>,
+  document.getElementById('root')
+)
+registerServiceWorker()
+```
+
+## 查询数据
+
+接下来构建查询并获取数据。本例将获取 Uniswap v2 中 Dai 代币的一些数据：当前价格，以及所有交易对的总流动性。查询中会使用 Dai 地址作为 ID。我们还会获取 ETH 的美元价格，以便将 Dai 数据换算成美元。
+
+1. 首先定义查询本身。使用 `gql` 将查询字符串解析为 GraphQL AST 标准。将 `gql` 辅助函数导入应用并用它创建查询。将以下代码添加到 `App.js`：
+
+```javascript
+import gql from 'graphql-tag'
+
+const DAI_QUERY = gql`
+  query tokens($tokenAddress: Bytes!) {
+    tokens(where: { id: $tokenAddress }) {
+      derivedETH
+      totalLiquidity
+    }
+  }
+`
+
+const ETH_PRICE_QUERY = gql`
+  query ethPrice {
+    bundle(id: "1") {
+      ethPrice
+    }
+  }
+`
+```
+
+Bundle 的 ID 使用 `1`，因为 subgraph 中只有一个硬编码的 bundle。
+
+### 获取数据
+
+现在可以使用这些查询从 Uniswap v2 subgraph 获取数据。这里使用 `useQuery` hook；它会通过客户端实例获取数据，并提供请求状态的实时信息。将以下代码添加到 `App.js`：
+
+```javascript
+import { useQuery } from '@apollo/react-hooks'
+
+const { loading, error, data: ethPriceData } = useQuery(ETH_PRICE_QUERY)
+const {
+  loading: daiLoading,
+  error: daiError,
+  data: daiData,
+} = useQuery(DAI_QUERY, {
+  variables: {
+    tokenAddress: '0x6b175474e89094c44da98b954eedeac495271d0f',
+  },
+})
+```
+
+注意这里使用 Dai 代币地址来获取 Dai 数据。
+
+## 渲染数据
+
+获取数据后，就可以对其进行格式化并显示在 UI 中。首先解析返回数据，提取所需内容；然后计算 Dai 的美元价格；最后将数据插入 UI。
+
+每个查询都会返回一个响应对象。我们需要的是查询定义中指定的根字段：对于 `daiData` 响应，该字段是 `tokens`；对于 `ethPriceData` 查询，该字段是 `ethPrice`。每个字段中都包含一个结果数组。由于每次只查询一个实体，因此会引用数据数组中的 `0` 索引。
+
+将以下代码添加到 `App.js` 以解析响应：
+
+```javascript
+const daiPriceInEth = daiData && daiData.tokens[0].derivedETH
+const daiTotalLiquidity = daiData && daiData.tokens[0].totalLiquidity
+const ethPriceInUSD = ethPriceData && ethPriceData.bundles[0].ethPrice
+```
+
+### 在 UI 中显示
+
+最后可以使用解析后的响应数据填充 UI。分两步完成：
+
+1. 首先创建加载状态。要判断查询是否仍在等待响应，可以检查前面定义的 loading 变量。这里会为 Dai 价格和 Dai 总流动性分别添加一个加载状态。由于查询速度很快，加载状态可能会快速闪现。
+
+2. 填充已加载的数据。确认查询加载完成后，就可以将真实数据填入 UI。
+
+在 `App.js` 的 return 函数中添加以下代码：
+
+```javascript
+return (
+  <div>
+    <div>
+      Dai price:{' '}
+      {ethLoading || daiLoading
+        ? 'Loading token data...'
+        : '$' +
+          // parse responses as floats and fix to 2 decimals
+          (parseFloat(daiPriceInEth) * parseFloat(ethPriceInUSD)).toFixed(2)}
+    </div>
+    <div>
+      Dai total liquidity:{' '}
+      {daiLoading
+        ? 'Loading token data...'
+        : // display the total amount of DAI spread across all pools
+          parseFloat(daiTotalLiquidity).toFixed(0)}
+    </div>
+  </div>
+)
+```
+
+## 后续步骤
+
+这应该会渲染一个非常基础的页面，显示 Uniswap 中 Dai 代币的这两项统计数据。这只是使用 Uniswap subgraph 的一个基础示例；你可以继续构建更复杂、更有意思的工具。
+
+你可以访问我们的[分析网站](https://uniswap.info/)查看更完善的分析页面，也可以访问 [GitHub](https://github.com/Uniswap/uniswap-info) 查看使用 Uniswap subgraph 创建 UI 的更多详细示例。
+
+## 检查
+
+最终的 `App.js` 文件应如下所示：
+
+```javascript
+import React, { useEffect } from 'react'
+import './App.css'
+import { ApolloClient } from 'apollo-client'
+import { InMemoryCache } from 'apollo-cache-inmemory'
+import { HttpLink } from 'apollo-link-http'
+import { useQuery } from '@apollo/react-hooks'
+import gql from 'graphql-tag'
+
+export const client = new ApolloClient({
+  link: new HttpLink({
+    uri: 'https://api.thegraph.com/subgraphs/name/uniswap/uniswap-v2',
+  }),
+  fetchOptions: {
+    mode: 'no-cors',
+  },
+  cache: new InMemoryCache(),
+})
+
+const DAI_QUERY = gql`
+  query tokens($tokenAddress: Bytes!) {
+    tokens(where: { id: $tokenAddress }) {
+      derivedETH
+      totalLiquidity
+    }
+  }
+`
+
+const ETH_PRICE_QUERY = gql`
+  query bundles {
+    bundles(where: { id: "1" }) {
+      ethPrice
+    }
+  }
+`
+
+function App() {
+  const { loading: ethLoading, data: ethPriceData } = useQuery(ETH_PRICE_QUERY)
+  const { loading: daiLoading, data: daiData } = useQuery(DAI_QUERY, {
+    variables: {
+      tokenAddress: '0x6b175474e89094c44da98b954eedeac495271d0f',
+    },
+  })
+
+  const daiPriceInEth = daiData && daiData.tokens[0].derivedETH
+  const daiTotalLiquidity = daiData && daiData.tokens[0].totalLiquidity
+  const ethPriceInUSD = ethPriceData && ethPriceData.bundles[0].ethPrice
+
+  return (
+    <div>
+      <div>
+        Dai price:{' '}
+        {ethLoading || daiLoading
+          ? 'Loading token data...'
+          : '$' +
+            // parse responses as floats and fix to 2 decimals
+            (parseFloat(daiPriceInEth) * parseFloat(ethPriceInUSD)).toFixed(2)}
+      </div>
+      <div>
+        Dai total liquidity:{' '}
+        {daiLoading
+          ? 'Loading token data...'
+          : // display the total amount of DAI spread across all pools
+            parseFloat(daiTotalLiquidity).toFixed(0)}
+      </div>
+    </div>
+  )
+}
+
+export default App
+```

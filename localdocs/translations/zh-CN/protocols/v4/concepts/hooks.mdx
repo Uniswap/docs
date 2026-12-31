@@ -1,0 +1,203 @@
+---
+title: Uniswap v4 Hooks
+sidebarTitle: Hooks
+description: 了解 Uniswap v4 hooks 如何在关键生命周期执行节点扩展池的行为。
+keywords:
+  - Uniswap v4 hooks
+  - hook permissions
+  - hook address flags
+  - HookMiner
+  - CREATE2 salt mining
+  - pool initialization
+faqs:
+  - question: 在 Uniswap v4 中，什么时候需要 hook？
+    answer: |-
+      Hook 是可选的。v4 池无需 hook 也能运行，并采用与 Uniswap v3 相同的集中流动性行为。只有当你想在特定生命周期节点自定义池行为时，才需要 hook，例如在兑换前后运行逻辑、限制哪些人可以添加流动性、应用动态费用或实现自定义记账。如果你的用例是标准池，就无需编写或附加 hook。
+  - question: 如何将 hook 部署到有效的 hook 地址？
+    answer: |-
+      Hook 合约必须部署到低位比特恰好编码其所实现权限的地址。每个 hook 函数都对应 20 字节地址中特定比特位上的一个标志，因此不能将 hook 部署到任意地址。要获得有效地址，需要挖掘一个 CREATE2 salt，使其生成的地址包含正确的标志位，然后使用该 salt 部署。HookMiner 辅助库可以找到该 salt，部署脚本会断言部署后的地址与挖掘得到的地址一致。对于本地测试，Foundry 的 deployCodeTo cheatcode 可以将 hook 放置在任意地址，无需挖掘。
+  - question: Uniswap v4 中有哪些 hook 权限？
+    answer: |-
+      Hook 通过 getHookPermissions 声明权限，该函数会返回一个包含布尔标志的结构体。调用权限包括 beforeInitialize、afterInitialize、beforeAddLiquidity、afterAddLiquidity、beforeRemoveLiquidity、afterRemoveLiquidity、beforeSwap、afterSwap、beforeDonate 和 afterDonate。此外还有四种返回 delta 权限，允许 hook 调整余额：beforeSwapReturnDelta、afterSwapReturnDelta、afterAddLiquidityReturnDelta 和 afterRemoveLiquidityReturnDelta。Hook 只需实现所需的函数，并且这些选择必须与其地址中编码的标志相匹配。
+  - question: 可以向现有池添加 hook 吗？
+    answer: |-
+      不可以。Hook 是 PoolKey 的一部分，在通过 PoolManager.initialize 创建池时设置一次。之后无法添加、移除或更换 hook。要使用不同的 hook，或为没有 hook 的池添加 hook，必须创建一个 key 中包含所需 hook 的新池。一个 hook 合约可以服务多个池，因此无需重新部署 hook 合约本身。
+  - question: 如何测试 Uniswap v4 hook？
+    answer: |-
+      大多数 hook 开发都使用 Foundry。v4-template 仓库提供了预先配置的 Foundry 项目，并已导入 v4-core 和 v4-periphery，因此你可以克隆该项目、运行 forge test，并从可运行的示例开始。对于单元测试，可以使用 deployCodeTo cheatcode 将 hook 部署到有效地址，从而避免在测试期间挖掘地址。你也可以运行本地 Anvil 节点，使用 Foundry 脚本部署 v4 和你的 hook，然后通过 rpc-url 标志让测试套件连接到该节点。
+  - question: 如果地址标志与实现的函数不匹配，会发生什么？
+    answer: |-
+      地址标志必须与实现的函数一致。如果地址缺少某个标志，PoolManager 就不会调用对应的 hook 函数，因此该逻辑会静默地不起作用。部署时也会根据地址验证权限，因此声明的权限与挖掘所得地址不匹配时，部署会失败。挖掘正确的地址，并通过 getHookPermissions 声明相匹配的权限，即可确保两者保持一致。
+---
+
+Uniswap v4 引入了 Hooks 系统，允许开发者自定义并扩展流动性池的行为。
+
+Hooks 是可附加到单个池的外部智能合约。每个池可以有一个 hook，而一个 hook 可以服务无限多个池，在与池相关的操作中的特定节点拦截并修改执行流程。
+
+## 核心概念
+
+### 池专属 hooks
+
+- Uniswap v4 中的每个流动性池都可以附加自己的 hook 合约。Uniswap v4 池可以选择不使用 hook。
+- 创建新池时，在 `PoolManager.initialize` 函数中指定 hook 合约。
+- 池专属 hooks 可以对各个池进行精细控制和自定义。
+
+## 核心 Hook 函数
+
+Uniswap v4 提供了一组开发者可以实现的核心 hook 函数。开发者不必实现每一个 hook；可以根据自己的需要任意组合。可以使用其中一个，也可以全部使用！
+
+- Hook 合约会指定其实现哪些 hook 函数，并将这些权限编码在合约地址中。
+- `PoolManager` 会根据池的 Key 中包含的权限，判断应为该池调用哪些 hook 函数。
+
+### 初始化 hooks
+
+- `beforeInitialize`：在初始化新池之前调用。
+- `afterInitialize`：在初始化新池之后调用。
+- 这些 hooks 允许开发者在池初始化期间执行自定义操作或验证，但每个 hook 只能调用一次。
+
+### 流动性修改 hooks
+
+出于安全考虑，流动性修改 hooks 的粒度非常细。
+
+- `beforeAddLiquidity`：向池添加流动性之前调用。
+- `afterAddLiquidity`：向池添加流动性之后调用。
+- `beforeRemoveLiquidity`：从池移除流动性之前调用。
+- `afterRemoveLiquidity`：从池移除流动性之后调用。
+
+### 兑换 hooks
+
+- `beforeSwap`：在池中执行兑换之前调用。
+- `afterSwap`：在池中执行兑换之后调用。
+
+### 捐赠 hooks
+
+- `beforeDonate`：向池捐赠之前调用。
+- `afterDonate`：向池捐赠之后调用。
+- 捐赠 hooks 可用于自定义向流动性提供者捐赠代币时的行为。
+
+## 创新与潜力
+
+Uniswap v4 引入 hooks，为开发者创新并构建新的 DeFi 协议带来了许多可能性。潜在用例包括：
+
+- 使用不同于 xy = k 的定价曲线构建自定义 AMM。
+- 构建鼓励提供流动性的收益耕作和流动性挖矿协议。
+- 基于 Uniswap v4 流动性构建衍生品和合成资产平台。
+- 构建与 Uniswap v4 池集成的借贷 hooks。
+
+作为 Hook 开发者，你可以通过 hook 设计快速搭建全新 DeFi 协议的代码库，从而降低审计成本并加快开发。部署 hook 并不意味着流动性一定会被路由到该 hook。Uniswap Labs 的路由算法会自动发现许多 hooks；有些则需要先由 Uniswap Labs 团队人工审核，路由才会考虑使用这些 hooks 的池。请查看[路由标准](https://support.uniswap.org/hc/en-us/articles/48291859140621-Routing-for-hooked-pools)；如果你的 hook 需要审核，请[提交你的 hook](/hook-allowlist)。
+
+## 常见问题
+
+<details>
+  <summary>在 Uniswap v4 中，什么时候需要 hook？</summary>
+
+  <FaqAnswer>
+
+  Hook 是可选的。v4 池无需 hook 也能运行，并采用与 Uniswap v3 相同的集中流动性行为。只有当你想在特定生命周期节点自定义池行为时，才需要 hook，例如：
+
+  * 在兑换前后运行逻辑
+  * 限制哪些人可以添加或移除流动性
+  * 应用动态费用
+  * 构建自定义记账或自定义曲线
+
+  如果你的用例是标准池，就无需编写或附加 hook。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>如何将 hook 部署到有效的 hook 地址？</summary>
+
+  <FaqAnswer>
+
+  Hook 合约必须部署到低位比特恰好编码其所实现权限的地址。每个 hook 函数都对应 20 字节地址中特定比特位上的一个标志，因此不能将 hook 部署到任意地址。
+
+  要获得有效地址，需要挖掘一个 `CREATE2` salt，使其生成的地址包含正确的标志位，然后使用该 salt 部署。[`HookMiner`](https://github.com/Uniswap/v4-periphery/blob/main/src/utils/HookMiner.sol) 辅助库可以找到该 salt：
+
+  ```solidity
+  uint160 flags = uint160(Hooks.AFTER_ADD_LIQUIDITY_FLAG | Hooks.AFTER_SWAP_FLAG);
+  bytes memory constructorArgs = abi.encode(POOLMANAGER);
+  (address hookAddress, bytes32 salt) =
+      HookMiner.find(CREATE2_DEPLOYER, flags, type(PointsHook).creationCode, constructorArgs);
+  ```
+
+  随后，部署脚本会断言部署后的地址与挖掘得到的地址一致。对于本地测试，Foundry 的 `deployCodeTo` cheatcode 可以将 hook 放置在任意地址，无需挖掘。完整操作步骤请参阅 [Hook 部署](/docs/protocols/v4/guides/hooks/hook-deployment)。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>Uniswap v4 中有哪些 hook 权限？</summary>
+
+  <FaqAnswer>
+
+  Hook 通过 `getHookPermissions` 声明权限，该函数会返回一个包含布尔标志的结构体。调用权限包括：
+
+  * `beforeInitialize` / `afterInitialize`
+  * `beforeAddLiquidity` / `afterAddLiquidity`
+  * `beforeRemoveLiquidity` / `afterRemoveLiquidity`
+  * `beforeSwap` / `afterSwap`
+  * `beforeDonate` / `afterDonate`
+
+  此外还有四种返回 delta 权限，允许 hook 调整余额：`beforeSwapReturnDelta`、`afterSwapReturnDelta`、`afterAddLiquidityReturnDelta` 和 `afterRemoveLiquidityReturnDelta`。Hook 只需实现所需的函数，并且这些选择必须与其地址中编码的标志相匹配。完整标志列表请参阅 [`Hooks.sol`](https://github.com/Uniswap/v4-core/blob/main/src/libraries/Hooks.sol)。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>可以向现有池添加 hook 吗？</summary>
+
+  <FaqAnswer>
+
+  不可以。Hook 是 `PoolKey` 的一部分，在通过 `PoolManager.initialize` 创建池时设置一次。之后无法添加、移除或更换 hook。
+
+  要使用不同的 hook，或为没有 hook 的池添加 hook，必须创建一个 key 中包含所需 hook 的新池。一个 hook 合约可以服务多个池，因此无需重新部署 hook 合约本身。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>如何测试 Uniswap v4 hook？</summary>
+
+  <FaqAnswer>
+
+  大多数 hook 开发都使用 [Foundry](https://book.getfoundry.sh/)。[v4-template](https://github.com/uniswapfoundation/v4-template) 仓库提供了预先配置的项目，并已导入 `v4-core` 和 `v4-periphery`：
+
+  ```bash
+  git clone https://github.com/uniswapfoundation/v4-template.git
+  cd v4-template
+  forge install
+  forge test
+  ```
+
+  对于单元测试，可以使用 `deployCodeTo` cheatcode 将 hook 部署到有效地址，从而避免在测试期间挖掘地址。你也可以运行本地 [Anvil](https://book.getfoundry.sh/anvil/) 节点，使用 Foundry 脚本部署 v4 和你的 hook，然后让测试套件连接到该节点：
+
+  ```bash
+  forge test --rpc-url 127.0.0.1:8545
+  ```
+
+  本地完整设置请参阅 [Hooks 概览](/docs/protocols/v4/guides/hooks/getting-started)。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>如果地址标志与实现的函数不匹配，会发生什么？</summary>
+
+  <FaqAnswer>
+
+  地址标志必须与实现的函数一致：
+
+  * 如果地址缺少某个标志，`PoolManager` 就不会调用对应的 hook 函数，因此该逻辑会静默地不起作用。
+  * 部署时会根据地址验证权限，因此声明的权限与挖掘所得地址不匹配时，部署会失败。
+
+  挖掘正确的地址，并通过 `getHookPermissions` 声明相匹配的权限，即可确保两者保持一致。
+
+  </FaqAnswer>
+
+</details>

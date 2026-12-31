@@ -1,0 +1,118 @@
+---
+description: 在提交兑换交易前，使用 Quoter 模拟获取 Uniswap v4 兑换报价。
+title: 使用 v4 SDK 获取报价
+sidebarTitle: 获取报价
+---
+
+本指南将介绍如何获取 Uniswap 协议上任意代币对的当前报价。
+
+在本示例中，我们将使用 `quoteExactInputSingle` 获取 **ETH - USDC** 交易对的报价。输入参数包括 **poolKey**、**zeroForOne**、**exactAmount** 和 **hookData**。
+
+本指南将介绍：
+
+1. 构造 `PoolKey` 和兑换参数
+2. 引用 `Quoter` 合约并获取报价
+
+完成本指南后，我们应该能够获取给定代币对和输入数量对应的输出数量。
+
+本指南使用以下 Uniswap 软件包：
+
+- [`@uniswap/v4-sdk`](https://www.npmjs.com/package/@uniswap/v4-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+
+## 构造 PoolKey 和兑换参数
+
+首先，我们将在 `config.ts` 中创建示例配置 `CurrentConfig`。本示例使用 [0.05% ETH - USDC 资金池](https://app.uniswap.org/explore/pools/ethereum/0x21c67e77068de97969ba93d4aab21826d33ca12bb9f565d8496e8fda8a82ca27)，其格式如下：
+
+```typescript
+import { SwapExactInSingle } from '@uniswap/v4-sdk'
+import { USDC_TOKEN, ETH_TOKEN } from './constants'
+import { parseUnits, JsonRpcProvider, formatUnits } from 'ethers'
+
+export const CurrentConfig: SwapExactInSingle = {
+    poolKey: {
+        currency0: ETH_TOKEN.address,
+        currency1: USDC_TOKEN.address,
+        fee: 500,
+        tickSpacing: 10,
+        hooks: "0x0000000000000000000000000000000000000000",
+    },
+    zeroForOne: true,
+    amountIn: parseUnits('1', ETH_TOKEN.decimals).toString(), 
+    amountOutMinimum: "0",
+    hookData: '0x00'
+}
+```
+
+所用的资金池由 `constants.ts` 中的一对代币定义。
+你也可以在配置中更改这两种代币及其他资金池参数，但请确保实际存在符合该配置的资金池。
+查看 [Uniswap 上的热门资金池](https://app.uniswap.org/#/pools)。
+
+```typescript
+import { Token, ChainId } from '@uniswap/sdk-core'
+
+export const ETH_TOKEN = new Token(
+  ChainId.MAINNET,
+  '0x0000000000000000000000000000000000000000',
+  18,
+  'ETH',
+  'Ether'
+)
+
+export const USDC_TOKEN = new Token(
+  ChainId.MAINNET,
+  '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+  6,
+  'USDC',
+  'USDC'
+)
+```
+
+## 引用 Quoter 合约并获取报价
+
+为了获取交易报价，Uniswap 部署了 **Quoter 合约**。我们将使用该合约获取预期交易输出数量，而不实际执行交易。
+
+现在，我们需要为 Quoter 合约构造一个 **ethers** `Contract` 实例，以便与其交互：
+
+```typescript
+const quoterContract = new ethers.Contract(
+  QUOTER_CONTRACT_ADDRESS,
+  QUOTER_ABI, // Import or define the ABI for Quoter contract
+  new JsonRpcProvider("RPC") // Provide the right RPC address for the chain
+)
+```
+
+我们可以从 [Uniswap 部署信息](/docs/protocols/v4/deployments)中获取对应链的 `QUOTER_CONTRACT_ADDRESS`。
+
+现在可以使用 Quoter 合约获取报价。
+
+理想情况下，quoter 函数应为 `view` 函数，这样就能以最低的 Gas 成本轻松地在链上查询。然而，Uniswap v4 Quoter 合约依赖会改变状态、并且设计为回滚以返回所需数据的调用。这意味着调用 quoter 的成本会非常高，**不应在链上调用。**
+
+为了解决这个问题，我们可以使用 **ethers.js** `Contract` 实例提供的 `callStatic` 方法。
+这是一个实用方法：它会向以太坊节点提交一笔会改变状态的交易，但要求节点模拟状态变化，而不是实际执行。随后，我们的脚本可以返回模拟状态变化的结果：
+
+```typescript
+const quotedAmountOut = await quoterContract.callStatic.quoteExactInputSingle({
+    poolKey: CurrentConfig.poolKey,
+    zeroForOne: CurrentConfig.zeroForOne,
+    exactAmount: CurrentConfig.amountIn, 
+    hookData: CurrentConfig.hookData,
+})
+
+console.log(formatUnits(quotedAmountOut.amountOut, USDC_TOKEN.decimals));
+```
+
+调用结果是这笔报价兑换可以获得的输出代币数量。
+
+请注意，`quoteExactInputSingle` 只是 quoter 提供的 4 种不同方法之一：
+
+1. `quoteExactInputSingle` - 给定输入数量，为单个资金池中的兑换生成输出数量报价
+2. `quoteExactInput` - 给定输入数量，为跨多个资金池的兑换生成输出数量报价
+3. `quoteExactOutputSingle` - 给定目标输出数量，为单个资金池中的兑换生成输入数量报价
+4. `quoteExactOutput`  - 给定目标输出数量，为跨多个资金池的兑换生成输入数量报价
+
+如果要交易的两种代币之间没有共享的资金池，就需要跨多个资金池进行兑换。
+这时可以使用 `quoteExactInput` 和 `quoteExactOutput` 方法。
+
+对于 `exactOutput` 和 `exactOutputSingle` 方法，需要注意，资金池无法提供超过其持有数量的代币。
+如果尝试从一个只持有 50 ETH 的资金池中获取 100 ETH 输出数量的报价，函数调用将失败。

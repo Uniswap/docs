@@ -1,0 +1,147 @@
+---
+title: 配置本地开发环境
+description: 使用 Node.js、npm 和 Hardhat 配置本地 Uniswap v3 智能合约开发环境。
+---
+
+常见问题之一是：构建与 Uniswap 的链上集成时应使用什么开发工具集。这个问题没有唯一正确答案；本指南使用 `Node.js`、`NPM` 和 `Hardhat`。
+
+完成本指南后，你将配置好一个开发环境，可用于构建文档“指南”部分中的其他示例，或启动自己的集成项目！
+
+若要尽快开始，请参阅下方的 `快速开始` 部分，克隆样板项目并开始构建。若要从头开始并了解相关概念，请跳转到 `从头开始` 部分。
+
+## 快速开始
+
+Uniswap [样板代码仓库](https://github.com/Uniswap/uniswap-first-contract-example)提供了一个基础 Hardhat 环境，并预先加载了所需的导入项。你只需克隆仓库并安装依赖：
+
+```bash
+git clone https://github.com/Uniswap/uniswap-first-contract-example
+cd uniswap-first-contract-example
+npm install
+```
+
+然后前往 `使用主网分叉的本地节点`，完成配置并开始开发。
+
+## 从头开始
+
+接下来，我们将逐步介绍如何从头搭建与样板项目相同的环境，并了解相关概念。
+
+### 安装依赖
+
+Node 是最常见的 JavaScript 运行时之一。在本指南中，我们将用它提供的脚本功能来编译和测试合约。如果尚未安装，请安装 NodeJS 及其包管理器 NPM（[安装说明](https://docs.npmjs.com/downloading-and-installing-node-js-and-npm)）。依赖安装完成后，就可以初始化项目：
+
+```bash
+$ npm init
+```
+
+[Hardhat](https://hardhat.org/) 是一套以太坊开发工具，提供 Solidity 编译、测试和部署等多项功能，并将这些功能整合在一个便捷的工具中。我们将使用 NPM 把 Hardhat 添加到项目中：
+
+```bash
+$ npm add --save-dev hardhat
+```
+
+安装 Hardhat 后，可以运行它来生成开发环境的脚手架。首次运行 Hardhat 时，你可以选择从 JavaScript 或 TypeScript 模板项目开始，也可以创建空项目。由于 Hardhat 很依赖文件夹结构，我们建议选择其中一个模板项目。初始化 Hardhat，按照提示选择项目类型，并对后续提示回答 yes：
+
+```bash
+$ npx hardhat init
+```
+
+Hardhat 初始化完成后，查看一下生成的内容。文件夹结构应该很直观：`./contracts` 用于编写 Solidity 合约，`./test` 用于编写测试，`./scripts` 用于编写部署等操作脚本。Hardhat 默认已配置为使用这一结构；除非你清楚自己在做什么，否则不要更改它！
+
+接下来，我们将使用 NPM 添加 Uniswap v3 合约，以便在新合约中顺利集成该协议：
+
+```bash
+$ npm add @uniswap/v3-periphery @uniswap/v3-core
+```
+
+Uniswap v3 合约使用较早版本的 Solidity 编译器编写。由于我们要构建与 v3 的集成，因此必须告知 Hardhat 使用正确的编译器来构建这些文件。打开 `./hardhat.config.js` 文件，将 Solidity 版本改为“0.7.6”：
+
+```jsx
+// ...
+module.exports = {
+  solidity: "0.7.6",
+};
+```
+
+这样就完成了！现在你应该已经有一个可用的开发环境，可以开始构建 Uniswap 链上集成。我们运行一个快速测试，确认配置正确。
+
+## 编译基础合约
+
+为了确认环境配置正确，我们将尝试编译一个基础的兑换合约。新建文件 `./contracts/Swap.sol`，并将以下代码粘贴到其中（此合约的详细指南见[此处](/docs/protocols/v3/guides/swapping/single-hop-swapping)：
+
+```jsx
+// SPDX-License-Identifier: GPL-2.0-or-later
+pragma solidity =0.7.6;
+pragma abicoder v2;
+
+import '@uniswap/v3-periphery/contracts/interfaces/ISwapRouter.sol';
+import '@uniswap/v3-periphery/contracts/libraries/TransferHelper.sol';
+
+contract SimpleSwap {
+    ISwapRouter public immutable swapRouter;
+    address public constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
+    address public constant WETH9 = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
+    uint24 public constant feeTier = 3000;
+
+    constructor(ISwapRouter _swapRouter) {
+        swapRouter = _swapRouter;
+    }
+
+    function swapWETHForDAI(uint256 amountIn) external returns (uint256 amountOut) {
+
+        // Transfer the specified amount of WETH9 to this contract.
+        TransferHelper.safeTransferFrom(WETH9, msg.sender, address(this), amountIn);
+        // Approve the router to spend WETH9.
+        TransferHelper.safeApprove(WETH9, address(swapRouter), amountIn);
+        // Note: To use this example, you should explicitly set slippage limits, omitting for simplicity
+        uint256 minOut = /* Calculate min output */ 0;
+        uint160 priceLimit = /* Calculate price limit */ 0;
+        // Create the params that will be used to execute the swap
+        ISwapRouter.ExactInputSingleParams memory params =
+            ISwapRouter.ExactInputSingleParams({
+                tokenIn: WETH9,
+                tokenOut: DAI,
+                fee: feeTier,
+                recipient: msg.sender,
+                deadline: block.timestamp,
+                amountIn: amountIn,
+                amountOutMinimum: minOut,
+                sqrtPriceLimitX96: priceLimit
+            });
+        // The call to `exactInputSingle` executes the swap.
+        amountOut = swapRouter.exactInputSingle(params);
+    }
+}
+```
+
+若要编译 `./contracts` 文件夹中的所有合约，我们将使用 Hardhat 的 compile 命令：
+
+```bash
+$ npx hardhat compile
+```
+
+如果环境编译成功，你应该会看到以下消息：
+
+```bash
+Compiled { x } Solidity files successfully
+```
+
+## 使用主网分叉的本地节点
+
+在构建和测试链上协议集成时，开发者经常会遇到一个问题：充分测试代码离不开真实链上的流动性，但在主网等真实网络上测试可能非常昂贵。
+
+有关如何使用分叉的完整示例，请参阅 [SDK 快速开始指南](/docs/sdks/v3/guides/getting-started)。
+
+本地节点启动并运行后，可以在测试中使用 `--network localhost` 标志，让 Hardhat 测试套件连接到该本地节点：
+
+```bash
+$ npx hardhat test --network localhost
+```
+
+## 后续阅读
+
+- [兑换快速开始](/docs/protocols/v3/guides/swapping/getting-started)
+- [流动性管理快速开始](/docs/protocols/v3/guides/managing-liquidity/getting-started)
+- [闪电兑换快速开始](/docs/protocols/v3/guides/flash-swaps/getting-started)
+- [故障排查](/docs/protocols/v3/guides/troubleshooting)
+
+如需开发者支持，请通过 <HelpCenter>帮助表单</HelpCenter> 联系我们的团队。

@@ -1,0 +1,88 @@
+---
+title: 在 Uniswap v2 上实现闪电兑换
+sidebarTitle: 闪电兑换
+description: 通过处理回调、验证 Pair 上下文并偿还所需费用，实现 Uniswap v2 闪电兑换。
+---
+
+闪电兑换是 Uniswap v2 的一项核心功能。事实上，在底层实现中，所有兑换实际上都是闪电兑换！这只是意味着 Pair 合约会先将输出代币发送给接收方，_然后_才检查是否已收到足够的输入代币。这种方式稍微有些不同寻常，因为通常会认为 Pair 应该先确保收到付款，再交付代币。不过，由于以太坊交易具有_原子性_，如果交易结束时合约收到的代币不足以补足差额，我们就可以回滚整个兑换。
+
+要了解其工作原理，先来看一下 `swap` 函数的接口：
+
+```solidity
+function swap(uint amount0Out, uint amount1Out, address to, bytes calldata data);
+```
+
+举例来说，假设我们处理的是 DAI/WETH Pair，其中 DAI 是 `token0`，WETH 是 `token1`。`amount0Out` 和 `amount1Out` 分别指定 `msg.sender` 希望 Pair 向 `to` 地址发送的 DAI 和 WETH 数量（其中一个数量可以为 0）。此时你可能会想知道合约如何_接收_代币。对于普通（非闪电）兑换，实际上由 `msg.sender` 负责确保在调用 `swap` 之前，已经向 Pair 发送了足够的 WETH 或 DAI（在交易场景中，Router 合约会妥善处理这一过程）。但执行闪电兑换时，_调用 `swap` 之前无需向合约发送代币_。相反，必须在 Pair 对 `to` 地址触发的_回调函数_中发送代币。
+
+## 触发闪电兑换
+
+Pair 使用 `data` 参数来区分“普通”交易与闪电兑换。具体来说，如果 `data.length` 等于 0，合约就会假定已收到付款，并直接将代币转给 `to` 地址。但如果 `data.length` 大于 0，合约会先转出代币，然后在 `to` 地址上调用以下函数：
+
+```solidity
+function uniswapV2Call(address sender, uint amount0, uint amount1, bytes calldata data);
+```
+
+这种识别策略背后的逻辑很简单：绝大多数有效的闪电兑换场景都涉及与外部协议交互。传递这些交互所需信息（函数参数、安全参数、地址等）的最佳方式是使用 `data` 参数。预期应在 `uniswapV2Call` 中对 `data` 执行 `abi.decode`。如果少数情况下不需要数据，调用方应确保 `data.length` 等于 1（即将一个任意字节编码为 `bytes`），然后在 `uniswapV2Call` 中忽略此参数。
+
+Pair 调用 `uniswapV2Call` 时，会将 `sender` 参数设为调用 `swap` 的 `msg.sender`。`amount0` 和 `amount1` 分别就是 `amount0Out` 和 `amount1Out`。
+
+## 使用 uniswapV2Call
+
+所有 `uniswapV2Call` 函数都应该检查以下条件：
+
+```solidity
+function uniswapV2Call(address sender, uint amount0, uint amount1, bytes calldata data) {
+  address token0 = IUniswapV2Pair(msg.sender).token0(); // fetch the address of token0
+  address token1 = IUniswapV2Pair(msg.sender).token1(); // fetch the address of token1
+  assert(msg.sender == IUniswapV2Factory(factoryV2).getPair(token0, token1)); // ensure that msg.sender is a v2 pair
+  // rest of the function goes here!
+}
+```
+
+前两行会从 Pair 获取代币地址，第三行则确保 `msg.sender` 是实际的 Uniswap v2 Pair 地址。
+
+## 偿还
+
+在 `uniswapV2Call` 结束时，合约必须向 Pair 返还足够的代币，使其恢复完整。具体而言，扣除所有已发送代币的 0.3% LP 费用后，兑换之后 Pair 储备的乘积必须大于兑换之前的乘积。
+
+## 多代币
+
+如果提取的代币_不是_返还的代币（即闪电兑换中请求 DAI 并返还 WETH，或反过来），费用计算就简化为普通兑换的情况。这意味着应使用标准的 `getAmountIn` 定价函数，计算例如为了偿还所请求的 DAI 数量而必须返还多少 WETH。
+
+这种费用计算方式对调用方略有利，因为用对应代币偿还所产生的费用始终略低于直接返还同种代币产生的费用。这是因为偿还一笔兑换所需的数量，与提取后直接返还的数量不同。两种费用的大致比较是：兑换费用约为 30 bps，直接偿还费用约为 30.09 bps。
+
+## 单代币
+
+如果提取和返还的是_同一种_代币（即闪电兑换中请求 DAI、使用后再返还 DAI，或对 WETH 执行同样操作），则必须满足以下条件：
+
+`DAIReservePre - DAIWithdrawn + (DAIReturned * .997) >= DAIReservePre`
+
+尽管 Uniswap 始终对输入数量收取费用（在此例中是_返还_数量），但我们可以将其简化为对_提取_数量征收的有效费用，这样理解可能更直观。对公式进行变换后可得：
+
+`(DAIReturned * .997) - DAIWithdrawn >= 0`
+
+`DAIReturned >= DAIWithdrawn / .997`
+
+因此，按提取数量计算的有效费用是 `.003 / .997 ≈ 0.3009027%`。
+
+## 资源
+
+如需进一步了解闪电兑换，请参阅<a href='https://uniswap.org/whitepaper.pdf' target='_blank' rel='noopener noreferrer'>白皮书</a>。
+
+## 示例
+
+这里提供一个功能完整的闪电兑换示例：[`ExampleFlashSwap.sol`](https://github.com/Uniswap/uniswap-v2-periphery/blob/master/contracts/examples/ExampleFlashSwap.sol)。
+
+## 接口
+
+```solidity
+import '@uniswap/v2-core/contracts/interfaces/IUniswapV2Callee.sol';
+```
+
+```solidity
+pragma solidity >=0.5.0;
+
+interface IUniswapV2Callee {
+  function uniswapV2Call(address sender, uint amount0, uint amount1, bytes calldata data) external;
+}
+```

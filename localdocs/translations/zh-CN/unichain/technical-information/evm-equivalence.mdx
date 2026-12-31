@@ -1,0 +1,18 @@
+---
+title: EVM 等效性
+description: 了解 Unichain 的 EVM 等效性，以及以最少改动使用 Ethereum 工具的方法。
+---
+
+## Unichain 与 Ethereum Mainnet 的差异
+作为 OP Stack 链，Unichain 与 EVM 等效，对标准 Ethereum 行为仅做了少量更改。有关 OP Stack 与 Ethereum Mainnet 差异的更多信息，请参阅 [OP Stack 文档](https://docs.optimism.io/op-stack/protocol/differences)。
+
+## Gas 与 EIP-1559 配置
+| 参数 | Unichain | OP Mainnet | Ethereum 值 |
+| -- | -- | -- | -- |
+| 区块时间（秒） | 1 | 2 | 12 |
+| 区块 gas 上限 | 60,000,000 | 40,000,000 | 60,000,000 |
+| 区块 gas 目标值 | 5,000,000 | 20,000,000 | 30,000,000 |
+| EIP-1559 弹性乘数 | 12 | 2 | 2 |
+| EIP-1559 分母 | 250 | 250 | 8 |
+
+这些值可能会随网络升级和链配置更新而改变。要读取当前值，请使用 `eth_getBlockByNumber` 查询最新区块：区块 gas 上限位于 `gasLimit` 中；在 OP Stack 链上，EIP-1559 分母和弹性参数编码在 `extraData` 中。

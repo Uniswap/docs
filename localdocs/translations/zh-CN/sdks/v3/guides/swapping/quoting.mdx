@@ -1,0 +1,269 @@
+---
+description: 在构建并提交交易之前，使用 Uniswap v3 SDK 获取兑换报价。
+title: 使用 v3 SDK 获取报价
+sidebarTitle: 获取报价
+---
+
+本指南将介绍如何获取 Uniswap 协议上任意代币对的当前报价。本指南基于[报价代码示例](https://github.com/Uniswap/examples/tree/main/v3-sdk/quoting)，该示例位于 Uniswap 代码示例[仓库](https://github.com/Uniswap/examples)中。要运行此示例，请查看示例的 [README](https://github.com/Uniswap/examples/blob/main/v3-sdk/quoting/README.md) 并按照设置说明操作。
+
+<Callout type="note">
+> 初次阅读本节？请从[本地开发](/docs/sdks/v3/guides/getting-started)开始。
+</Callout>
+
+在此示例中，我们将使用 `quoteExactInputSingle` 获取 **USDC - WETH** 交易对的报价。
+输入项包括**输入代币**、**输出代币**、**输入数量**和**费用**。
+
+**费用**输入参数表示兑换手续费，该费用会分配给兑换发生时所有处于范围内的流动性。它与 **tokenIn** 和 **tokenOut** 一起，是标识资金池的参数之一。
+  
+本指南将**介绍**：
+
+1. 计算资金池的部署地址
+2. 引用资金池合约并获取元数据
+3. 引用 Quoter 合约并获取报价
+
+阅读完本指南后，我们应该能够在 Web 应用中按下按钮，为给定的输入代币对和输入代币数量获取报价。
+
+本指南使用以下 Uniswap 软件包：
+
+- [`@uniswap/v3-sdk`](https://www.npmjs.com/package/@uniswap/v3-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+
+本指南的核心代码位于 [`quote.ts`](https://github.com/Uniswap/examples/blob/main/v3-sdk/quoting/src/libs/quote.ts)
+
+## 示例配置
+
+本指南的大多数代码片段都会使用示例配置 `CurrentConfig`。其格式如下：
+
+```typescript
+import { Token } from '@uniswap/sdk-core'
+
+interface ExampleConfig {
+  rpc: {
+    local: string
+    mainnet: string
+  }
+  tokens: {
+    in: Token
+    amountIn: number
+    out: Token
+    poolFee: number
+  }
+}
+
+export const CurrentConfig: ExampleConfig = {...}
+```
+
+此示例的默认配置使用主网的本地分叉。如果你还没有查看过，请参阅我们的[本地开发指南](/docs/sdks/v3/guides/getting-started)。
+要更改 rpc 端点或所用的资金池，请编辑 [`Currentconfig`](https://github.com/Uniswap/examples/blob/main/v3-sdk/quoting/src/config.ts#L21)。
+要直接连接主网，请在配置中设置 `mainnet` 字段：
+
+```typescript
+export const CurrentConfig: ExampleConfig = {
+  rpc: {
+    local: 'http://localhost:8545',
+    mainnet: 'https://mainnet.infura.io/v3/0ac57a06f2994538829c14745750d721',
+  },
+  tokens: {
+    in: USDC_TOKEN,
+    amountIn: 1000,
+    out: WETH_TOKEN,
+    poolFee: FeeAmount.MEDIUM,
+  },
+}
+```
+
+所用的资金池由 [`constants.ts`](https://github.com/Uniswap/examples/blob/main/v3-sdk/quoting/src/libs/constants.ts#L14) 中的一对代币定义。 
+你也可以在配置中更改这两种代币和资金池的费用，但请确保存在符合配置的资金池。
+请查看 [Uniswap info](https://info.uniswap.org/#/pools) 上的热门资金池。
+
+## 计算资金池的部署地址
+
+要与 **USDC - WETH** 资金池合约交互，我们首先需要计算它的部署地址。
+如果你还没有直接使用智能合约的经验，请查看 Alchemy 提供的这份[指南](https://docs.alchemy.com/docs/smart-contract-basics)。
+SDK 提供了一个实用方法来完成此操作：
+
+```typescript
+import { computePoolAddress } from '@uniswap/v3-sdk' 
+
+const currentPoolAddress = computePoolAddress({
+  factoryAddress: POOL_FACTORY_CONTRACT_ADDRESS,
+  tokenA: CurrentConfig.tokens.in,
+  tokenB: CurrentConfig.tokens.out,
+  fee: CurrentConfig.tokens.poolFee,
+})
+```
+
+由于每个 *Uniswap v3 Pool* 都由 3 个特征唯一标识（输入代币、输出代币和费用），我们会将这些特征与 *PoolFactory* 合约地址结合起来，计算 **USDC - ETH** 资金池的地址。
+这些参数已经在我们的 [constants.ts](https://github.com/Uniswap/examples/blob/main/v3-sdk/quoting/src/libs/constants.ts#L14) 文件中定义：
+
+```typescript
+const WETH_TOKEN = new Token(
+  1,
+  '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+  18,
+  'WETH',
+  'Wrapped Ether'
+)
+
+const USDC_TOKEN = new Token(
+  1,
+  '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+  6,
+  'USDC',
+  'USDC'
+)
+```
+
+如引言中所述，这些常量会在 `config.ts` 文件中使用。
+
+你可以在[此处](/docs/protocols/v3/deployments)查找对应链上的资金池工厂合约地址。
+
+## 引用资金池合约并获取元数据
+
+现在我们有了 **USDC - ETH** 资金池的部署地址，可以构造一个 **ethers** `Contract` 实例与其交互：
+
+```typescript
+import { ethers } from 'ethers'
+
+const provider = new ethers.providers.JsonRpcProvider(rpcUrl)
+const poolContract = new ethers.Contract(
+  currentPoolAddress,
+  IUniswapV3PoolABI.abi,
+  provider
+)
+```
+
+要构造 *Contract*，我们需要提供合约地址、合约 ABI，以及负责为我们执行 RPC 调用的 provider。
+我们通过 [@uniswap/v3-core](https://www.npmjs.com/package/@uniswap/v3-core) 软件包获取合约 ABI；该软件包包含 Uniswap v3 协议的核心智能合约：
+
+```typescript
+import IUniswapV3PoolABI from '@uniswap/v3-core/artifacts/contracts/interfaces/IUniswapV3Pool.sol/IUniswapV3Pool.json'
+```
+
+构造好合约引用后，我们现在可以通过 provider 访问其方法。
+我们使用批量 `Promise` 调用。这种方式会并发查询状态数据，而不是按顺序查询，从而降低因顺序查询跨越两个区块而获取到不同步数据的可能性：
+
+```typescript
+const [token0, token1, fee, liquidity, slot0] = await Promise.all([
+  poolContract.token0(),
+  poolContract.token1(),
+  poolContract.fee(),
+  poolContract.liquidity(),
+  poolContract.slot0(),
+])
+```
+
+这些方法的返回值将作为获取报价函数的输入。
+`token0` 和 `token1` 变量是资金池中代币的地址，不要将它们误认为 SDK 中的 `Token` 对象。
+完整代码请查看 `quote.ts` 中的 [`getPoolConstants()`](https://github.com/Uniswap/examples/blob/main/v3-sdk/quoting/src/libs/quote.ts#L35)。
+
+<Callout type="note">
+在此示例中，我们获取的元数据已包含在输入中。本指南先获取这些信息，是为了展示如何获取任意元数据；后续指南会进一步介绍这一点。
+</Callout>
+
+## 引用 Quoter 合约并获取报价
+
+Uniswap 部署了 **Quoter 合约**，用于获取交易报价。我们将使用此合约获取预期交易输出数量，而无需实际执行交易。
+以下代码片段的完整代码请查看 [quote.ts](https://github.com/Uniswap/examples/blob/main/v3-sdk/quoting/src/libs/quote.ts)
+
+和资金池合约一样，我们需要构造一个 **ethers** `Contract` 实例来引用 Quoter 合约，以便与之交互：
+
+```typescript
+const quoterContract = new ethers.Contract(
+  QUOTER_CONTRACT_ADDRESS,
+  Quoter.abi,
+  getProvider()
+)
+```
+
+我们通过 [@uniswap/v3-periphery](https://www.npmjs.com/package/@uniswap/v3-periphery) 软件包获取合约 ABI；该软件包包含 Uniswap v3 协议的外围智能合约：
+
+```typescript
+import Quoter from '@uniswap/v3-periphery/artifacts/contracts/lens/Quoter.sol/Quoter.json'
+```
+
+我们可以从 [GitHub](https://github.com/Uniswap/v3-periphery/blob/main/deploys.md) 获取对应链的 QUOTER_CONTRACT_ADDRESS。
+
+现在可以使用 Quoter 合约获取报价。
+
+理想情况下，quoter 函数应为 `view` 函数，这样就能以极低的 gas 成本轻松地在链上查询。然而，Uniswap v3 Quoter 合约依赖会被设计为回滚的状态更改调用来返回所需数据。这意味着调用 quoter 的成本会非常高，因此不应在链上调用。
+
+为了解决这个问题，我们可以使用 **ethers.js** `Contract` 实例提供的 `callStatic` 方法。
+这是一个实用方法：它会向以太坊节点提交状态更改交易，但要求节点模拟状态更改，而不是实际执行。随后，我们的脚本可以返回模拟状态更改的结果：
+
+```typescript
+const quotedAmountOut = await quoterContract.callStatic.quoteExactInputSingle(
+  token0,
+  token1,
+  fee,
+  fromReadableAmount(
+    CurrentConfig.tokens.amountIn,
+    CurrentConfig.tokens.in.decimals
+  ).toString(),
+  0
+)
+```
+
+`fromReadableAmount()` 函数会根据完整单位数量和小数位数，生成代币最小单位的数量。
+
+调用结果是按此兑换报价可获得的输出代币数量。
+
+需要注意，`quoteExactInputSingle` 只是 quoter 提供的 4 种不同方法之一：
+
+1. `quoteExactInputSingle` - 给定要兑换的数量，返回单个资金池兑换的输出数量报价
+2. `quoteExactInput` - 给定要兑换的数量，返回跨多个资金池兑换的输出数量报价
+3. `quoteExactOutputSingle` - 给定希望获得的数量，返回单个资金池兑换所需输入数量的报价
+4. `quoteExactOutput`  - 给定希望获得的数量，返回跨多个资金池兑换所需输入数量的报价
+
+如果要交易的两种代币彼此没有共享的资金池，就需要跨多个资金池进行兑换。
+这时就可以使用 `quoteExactInput` 和 `quoteExactOutput` 方法。
+我们会在[路由指南](routing)中深入介绍路由。
+
+对于 `exactOutput` 和 `exactOutputSingle` 方法，请记住资金池无法提供超过其持有数量的代币。
+如果我们尝试从仅持有 50 WETH 的资金池中获取 100 WETH 输出量的报价，函数调用就会失败。
+
+## 引用 QuoterV2 合约并获取报价
+
+```typescript
+const quoterV2Contract = new ethers.Contract(
+  QUOTER_V2_CONTRACT_ADDRESS,
+  QuoterV2.abi,
+  getProvider()
+)
+```
+
+我们可以在 [Uniswap v3 参考部署](/docs/protocols/v3/deployments)中获取对应链的 QUOTE_V2_CONTRACT_ADDRESS。
+
+我们通过 [@uniswap/v3-periphery](https://www.npmjs.com/package/@uniswap/v3-periphery) 软件包获取合约 ABI；该软件包包含 Uniswap v3 协议的外围智能合约：
+
+```typescript
+import Quoter as QuoterV2 from '@uniswap/v3-periphery/artifacts/contracts/lens/QuoterV2.sol/QuoterV2.json'
+```
+让我们为这些代币获取报价：Quoter 的 `quoteExactInputSingle()` 接收多个参数，而 QuoterV2 的对应方法只接收一个对象参数。
+
+```typescript
+const quote = await quoterContract.callStatic.quoteExactInputSingle(
+  {
+    tokenIn: tokenIn.address, // tokenIn is of type Token
+    tokenOut: tokenOut.address, // tokenOut is of type Token
+    fee: fee, // eg. 3000
+    amountIn: fromReadableAmount(amountIn, tokenIn.decimals).toString(),
+    sqrtPriceLimitX96: 0,
+  }
+);
+console.log(quote.amountOut);
+```
+
+这将返回 `amountOut`、`gasEstimate`、`initializedTicksCrossed` 和 `sqrtPriceX96After`。
+1. **AmountOut**：在 Uniswap 兑换交易中收到的代币或加密货币数量。
+
+2. **Gas Estimate**：在以太坊网络上执行 Uniswap 交易所需 gas 数量的估算值。
+
+3. **InitializedTicksCrossed**：在 Uniswap v3 中，表示流动性是否跨越了某个流动性范围内的特定价格阈值。
+
+4. **SqrtPriceX96After**：Uniswap v3 交易后的价格平方根，是确定定价准确性的重要数据。
+
+
+## 后续阅读
+
+现在你已经能够获取报价，可以继续阅读下一份指南，了解如何使用此报价进行[兑换](/docs/sdks/v3/guides/swapping/swapping)！

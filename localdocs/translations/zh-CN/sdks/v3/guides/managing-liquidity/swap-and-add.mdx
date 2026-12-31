@@ -1,0 +1,198 @@
+---
+description: 使用 Uniswap v3 SDK 将兑换与添加流动性合并，以重新平衡头寸资金。
+title: 兑换并添加流动性
+---
+
+本指南将介绍如何在单笔原子交易中执行兑换并添加流动性操作。本指南基于[兑换并添加流动性示例](https://github.com/Uniswap/examples/tree/main/v3-sdk/swap-and-add-liquidity)，该示例见 Uniswap 代码示例[仓库](https://github.com/Uniswap/examples)。要运行此示例，请查看示例的 [README](https://github.com/Uniswap/examples/tree/main/v3-sdk/swap-and-add-liquidity)，并按照其中的设置说明操作。
+
+<Callout type="note">
+> 如果你刚接触本节内容，请从[管理流动性入门](/docs/sdks/v3/guides/managing-liquidity/getting-started)开始。
+</Callout>
+
+向 Uniswap v3 资金池添加流动性时，必须按特定比例提供两种资产。在许多情况下，你的合约或用户的钱包中持有的这两种资产比例不同。若要存入 100% 的资产，必须先将资产兑换为最佳比例，然后再添加流动性。
+
+但是，兑换可能会改变资金池的余额，从而改变最佳比例。为避免这种情况，我们可以使用路由器，以原子方式执行兑换并添加流动性的操作。本指南的输入包括要加入资金池中的**两种代币**、每种代币的**数量**、要兑换并添加的每种代币的**数量**，以及资金池的**手续费**。
+
+本指南将**介绍**：
+
+1. 设置路由器实例
+2. 配置比例计算
+3. 计算货币比例
+4. 构造并执行兑换并添加流动性的交易
+
+完成本指南后，给定上述输入，我们应该能够点击按钮，使用 100% 的输入资产兑换并添加流动性，并看到头寸和代币余额中的变化。
+
+本指南使用以下 Uniswap 包：
+
+- [`@uniswap/v3-sdk`](https://www.npmjs.com/package/@uniswap/v3-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+- [`@uniswap/smart-order-router`](https://www.npmjs.com/package/@uniswap/smart-order-router)
+
+本指南的核心代码位于 [`swapAndAddLiquidity()`](https://github.com/Uniswap/examples/blob/main/v3-sdk/swap-and-add-liquidity/src/libs/liquidity.ts#L48) 中。
+
+<Callout type="note">
+本指南假设你已熟悉[铸造头寸](/docs/sdks/v3/guides/managing-liquidity/position-minting)指南。必须先铸造头寸，才能向其添加或移除流动性，因此在铸造头寸之前，这些按钮会处于禁用状态。
+
+另请注意，我们无需授权 `NonfungiblePositionManager` 转移代币，因为铸造头寸时我们已经完成了授权。
+</Callout>
+
+## 设置路由器实例
+
+第一步是授权 `SwapRouter` 智能合约为我们支出代币，以便向头寸添加流动性：
+
+```typescript
+const tokenInApproval = await getTokenTransferApproval(
+  token0,
+  V3_SWAP_ROUTER_ADDRESS
+)
+
+const tokenOutApproval = await getTokenTransferApproval(
+  token1,
+  V3_SWAP_ROUTER_ADDRESS
+)
+```
+
+我们在[此处](/docs/sdks/v3/guides/managing-liquidity/position-minting#giving-approval-to-transfer-our-tokens)介绍了 `getTokenTransferApproval` 函数。
+
+接下来，我们可以设置路由器 [`AlphaRouter`](https://github.com/Uniswap/smart-order-router/blob/97c1bb7cb64b22ebf3509acda8de60c0445cf250/src/routers/alpha-router/alpha-router.ts#L333)，它属于 [smart-order-router 包](https://www.npmjs.com/package/@uniswap/smart-order-router)。初始化路由器需要提供 `chainId` 和 `provider`。请注意，路由不支持本地分叉，因此即使在本地分叉上兑换，我们也会使用主网 provider：
+
+```typescript
+import { ethers } from 'ethers'
+import { AlphaRouter } from '@uniswap/smart-order-router'
+
+const provider = new ethers.providers.JsonRpcProvider(rpcUrl)
+
+const router = new AlphaRouter({ chainId: 1, provider })
+```
+
+如需更详细的示例，请参阅我们的[路由指南](/docs/sdks/v3/guides/swapping/routing)。
+
+## 配置比例计算
+
+创建路由器后，我们需要构造调用其 `routeToRatio` 函数所需的参数。该函数将确保所用货币的比例符合资金池添加全部流动性所需的比例。需要以下参数：
+
+前两个参数是作为 `routeToRatio` 算法输入的货币数量：
+
+```typescript
+import { CurrencyAmount } from '@uniswap/sdk-core'
+
+const token0CurrencyAmount = CurrencyAmount.fromRawAmount(
+  token0,
+  fromReadableAmount(
+    token0AmountToAdd,
+    token0.decimals
+  )
+)
+
+const token1CurrencyAmount = CurrencyAmount.fromRawAmount(
+  token1,
+  fromReadableAmount(
+    token1AmountToAdd,
+    token1.decimals
+  )
+)
+```
+
+接下来，我们将创建流动性为 `1` 的占位头寸，因为此时流动性仍未确定，会在调用 `routeToRatio` 时设置：
+
+```typescript
+import { Pool, Position, nearestUsableTick } from '@uniswap/v3-sdk'
+
+const placeholderPosition = new Position{
+    pool,
+    liquidity: 1,
+    tickLower:
+      nearestUsableTick(pool.tickCurrent, pool.tickSpacing) -
+      pool.tickSpacing * 2,
+    tickUpper:
+      nearestUsableTick(pool.tickCurrent, pool.tickSpacing) +
+      poolInfo.tickSpacing * 2
+}
+```
+
+然后，我们需要创建 `SwapAndAddConfig` 实例，为 `routeToRatio` 算法设置其他配置参数：
+
+- `ratioErrorTolerance` 决定结果比例与最佳比例之间允许的误差范围。
+- `maxIterations` 决定算法为找到误差在容差范围内的比例而迭代的最大次数。超过最大迭代次数时会返回错误。增加迭代次数的好处是找到路由的机会更多，但执行时间也会更长。本示例使用默认值 6。
+
+```typescript
+import { Fraction } from '@uniswap/sdk-core'
+import { SwapAndAddConfig } from '@uniswap/smart-order-router'
+
+const swapAndAddConfig: SwapAndAddConfig = {
+  ratioErrorTolerance: new Fraction(1, 100),
+  maxIterations: 6,
+}
+```
+
+最后，我们将创建 `SwapAndAddOptions` 实例，通过两个不同的对象配置要添加流动性的头寸和兑换参数：
+
+- **`swapConfig`** 配置兑换剩余零头的 `recipient`、`slippageTolerance` 和兑换的 `deadline`。
+- **`addLiquidityOptions`** 必须包含用于添加到现有头寸的 `tokenId`。
+
+```typescript
+import { SwapAndAddOptions } from '@uniswap/smart-order-router'
+
+const swapAndAddOptions: SwapAndAddOptions = {
+  swapOptions: {
+    type: SwapType.SWAP_ROUTER_02,
+    recipient: address,
+    slippageTolerance: new Percent(50, 10_000),
+    deadline: Math.floor(Date.now() / 1000) + 60 * 20,
+  },
+  addLiquidityOptions: {
+    tokenId: positionId,
+  },
+}
+```
+
+## 计算货币比例
+
+构造好调用 `routeToRatio` 所需的所有参数后，就可以调用该函数：
+
+```typescript
+import { SwapToRatioResponse } from '@uniswap/smart-order-router'
+
+const routeToRatioResponse: SwapToRatioResponse = await router.routeToRatio(
+  token0CurrencyAmount,
+  token1CurrencyAmount,
+  currentPosition,
+  swapAndAddConfig,
+  swapAndAddOptions
+)
+```
+
+函数调用的返回类型为 [SwapToRatioResponse](https://github.com/Uniswap/smart-order-router/blob/97c1bb7cb64b22ebf3509acda8de60c0445cf250/src/routers/router.ts#L121)。如果成功找到路由，此对象会包含两个字段：状态（success）和 `SwapToRatioRoute` 对象。在构造并提交交易之前，我们会确认这两个条件都成立：
+
+```typescript
+import { SwapToRatioStatus } from '@uniswap/smart-order-router'
+
+if (
+  !routeToRatioResponse ||
+  routeToRatioResponse.status !== SwapToRatioStatus.SUCCESS
+) {
+  // Handle Failed Transaction
+}
+```
+
+如果未找到路由，该函数会为交易返回 `Failed` 状态。
+
+## 构造并执行兑换并添加流动性的交易
+
+确认成功找到路由后，我们就可以构造并发送交易。响应（`SwapToRatioRoute`）包含构造交易对象所需的属性：
+
+```typescript
+import { SwapToRatioRoute } from '@uniswap/smart-order-router'
+
+const route: SwapToRatioRoute = routeToRatioResponse.result
+const transaction = {
+  data: route.methodParameters?.calldata,
+  to: V3_SWAP_ROUTER_ADDRESS,
+  value: route.methodParameters?.value,
+  from: address,
+}
+
+const txRes = await wallet.sendTransaction(transaction)
+```
+
+如果交易成功，兑换并添加流动性的操作就完成了！我们应该会看到输入代币余额减少，头寸余额相应增加。

@@ -1,0 +1,335 @@
+---
+title: v4 实体
+description: Uniswap v4 subgraph 实体及其字段的 schema 参考。
+---
+
+实体定义 subgraph 的 schema，并表示可查询的数据。以下是 Uniswap v4 subgraph 中所有实体的参考说明。
+
+如需交互式浏览 schema，请访问 [Graph Explorer](https://thegraph.com/explorer/subgraphs/DiYPVdygkfjDWhbxGSqAQxwBKmfKnkWQojqeM2rkLb3G?view=Query&chain=arbitrum-one)。完整 schema 见 [v4-subgraph 代码库](https://github.com/Uniswap/v4-subgraph/blob/main/schema.graphql)。
+
+## 核心实体
+
+### PoolManager
+
+存储整个 Uniswap v4 协议的汇总信息。与使用 Factory 的 v3 不同，v4 通过单个 PoolManager 单例合约处理所有操作。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | PoolManager 合约地址 |
+| poolCount | BigInt | 创建的资金池总数 |
+| txCount | BigInt | 历史交易笔数 |
+| totalVolumeUSD | BigDecimal | 历史交易量，按派生美元计 |
+| totalVolumeETH | BigDecimal | 历史交易量，按派生 ETH 计 |
+| totalFeesUSD | BigDecimal | 历史兑换费用，以美元计 |
+| totalFeesETH | BigDecimal | 历史兑换费用，以 ETH 计 |
+| untrackedVolumeUSD | BigDecimal | 历史交易量，包括可靠性较低的美元值 |
+| totalValueLockedUSD | BigDecimal | 按派生美元计的 TVL |
+| totalValueLockedETH | BigDecimal | 按派生 ETH 计的 TVL |
+| totalValueLockedUSDUntracked | BigDecimal | 未跟踪的美元 TVL |
+| totalValueLockedETHUntracked | BigDecimal | 未跟踪的 ETH TVL |
+| owner | ID | PoolManager 当前所有者 |
+
+### Token
+
+存储特定代币在所有 v4 资金池中的汇总信息。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | 代币合约地址 |
+| symbol | String | 代币符号 |
+| name | String | 代币名称 |
+| decimals | BigInt | 代币精度 |
+| totalSupply | BigInt | 代币总供应量 |
+| volume | BigDecimal | 以代币数量计的历史交易量 |
+| volumeUSD | BigDecimal | 历史交易量，按派生美元计 |
+| untrackedVolumeUSD | BigDecimal | 历史交易量，包括可靠性较低的美元值 |
+| feesUSD | BigDecimal | 历史费用，以美元计 |
+| txCount | BigInt | 包含该代币的所有资金池中的交易笔数 |
+| poolCount | BigInt | 包含该代币的资金池数量 |
+| totalValueLocked | BigDecimal | 所有资金池中的流动性，以代币数量计 |
+| totalValueLockedUSD | BigDecimal | 所有资金池中的流动性，按派生美元计 |
+| totalValueLockedUSDUntracked | BigDecimal | 未跟踪的美元 TVL |
+| derivedETH | BigDecimal | 以 ETH 计的派生价格 |
+| whitelistPools | [Pool] | 用于美元定价的资金池 |
+
+### Pool
+
+单个资金池的状态，包括流动性、定价、交易量和关联的 Hook 合约。v4 中的资金池不是通过已部署合约地址识别，而是由资金池键（代币对、费用、tick 间距和 Hook 地址）推导出的 bytes32 哈希来识别。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | 资金池 ID（资金池键的 bytes32 哈希） |
+| createdAtTimestamp | BigInt | 资金池创建时间戳 |
+| createdAtBlockNumber | BigInt | 资金池创建区块号 |
+| token0 | Token | 对 token0 的引用 |
+| token1 | Token | 对 token1 的引用 |
+| feeTier | BigInt | 费用金额 |
+| liquidity | BigInt | 当前价格范围内的流动性 |
+| sqrtPrice | BigInt | 当前价格跟踪值 |
+| token0Price | BigDecimal | 每个 token1 对应的 token0 数量 |
+| token1Price | BigDecimal | 每个 token0 对应的 token1 数量 |
+| tick | BigInt | 当前 tick |
+| tickSpacing | BigInt | Tick 间距 |
+| observationIndex | BigInt | 当前 observation 索引 |
+| volumeToken0 | BigDecimal | 历史兑换的 token0 总量 |
+| volumeToken1 | BigDecimal | 历史兑换的 token1 总量 |
+| volumeUSD | BigDecimal | 历史美元兑换总额 |
+| untrackedVolumeUSD | BigDecimal | 未筛选的历史美元兑换总额 |
+| feesUSD | BigDecimal | 历史费用，以美元计 |
+| txCount | BigInt | 历史交易笔数 |
+| collectedFeesToken0 | BigDecimal | 历史收取的 token0 费用 |
+| collectedFeesToken1 | BigDecimal | 历史收取的 token1 费用 |
+| collectedFeesUSD | BigDecimal | 历史收取的费用，按派生美元计 |
+| totalValueLockedToken0 | BigDecimal | 所有 tick 中的 token0 总量 |
+| totalValueLockedToken1 | BigDecimal | 所有 tick 中的 token1 总量 |
+| totalValueLockedETH | BigDecimal | 按派生 ETH 计的 TVL |
+| totalValueLockedUSD | BigDecimal | 美元 TVL |
+| isExternalLiquidity | Boolean | 当 TVL 来自外部 Hook 时为 true |
+| totalValueLockedUSDUntracked | BigDecimal | 未跟踪的美元 TVL |
+| hooks | String | Hook 合约地址 |
+| liquidityProviderCount | BigInt | LP 数量（不重复计数） |
+
+### Tick
+
+存储资金池中各个 tick 的信息。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | 资金池地址 + tick 索引 |
+| poolAddress | String | 资金池地址 |
+| tickIdx | BigInt | Tick 索引 |
+| pool | Pool | 对资金池的引用 |
+| liquidityGross | BigInt | 此 tick 上的流动性总量（作为下限或上限） |
+| liquidityNet | BigInt | 跨过此 tick 时的净流动性变化 |
+| price0 | BigDecimal | 在此 tick 计算的 token0 价格 |
+| price1 | BigDecimal | 在此 tick 计算的 token1 价格 |
+| createdAtTimestamp | BigInt | 创建时间戳 |
+| createdAtBlockNumber | BigInt | 创建区块号 |
+
+## 事件实体
+
+### Swap
+
+单笔兑换事件。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | 交易哈希 + `#` + swaps 数组中的索引 |
+| transaction | Transaction | 对交易的引用 |
+| timestamp | BigInt | 兑换时间戳 |
+| pool | Pool | 发生兑换的资金池 |
+| token0 | Token | 对 token0 的引用 |
+| token1 | Token | 对 token1 的引用 |
+| sender | Bytes | 兑换发送方 |
+| origin | Bytes | 发起交易的 EOA |
+| amount0 | BigDecimal | 兑换的 token0 数量变化 |
+| amount1 | BigDecimal | 兑换的 token1 数量变化 |
+| amountUSD | BigDecimal | 派生的美元金额 |
+| sqrtPriceX96 | BigInt | 兑换后的资金池平方根价格（Q64.96） |
+| tick | BigInt | 兑换后的资金池 tick |
+| logIndex | BigInt | 交易中的事件日志索引 |
+
+### ModifyLiquidity
+
+跟踪流动性的增加和移除。此实体取代 v3 中单独使用的 Mint / Burn 事件。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | 交易哈希 + `#` + 索引 |
+| transaction | Transaction | 对交易的引用 |
+| timestamp | BigInt | 事件时间戳 |
+| pool | Pool | 头寸所属的资金池 |
+| token0 | Token | 对 token0 的引用 |
+| token1 | Token | 对 token1 的引用 |
+| sender | Bytes | 修改流动性的地址 |
+| origin | Bytes | 发起交易的 EOA |
+| amount | BigInt | 修改的流动性数量 |
+| amount0 | BigDecimal | 修改的 token0 数量 |
+| amount1 | BigDecimal | 修改的 token1 数量 |
+| amountUSD | BigDecimal | 派生的美元金额 |
+| tickLower | BigInt | 头寸的下限 tick |
+| tickUpper | BigInt | 头寸的上限 tick |
+| logIndex | BigInt | 事件日志索引 |
+
+### Transaction
+
+存储 Ethereum 交易数据，并引用其中所有 v4 事件。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | 交易哈希 |
+| blockNumber | BigInt | 区块号 |
+| timestamp | BigInt | 确认时间戳 |
+| gasUsed | BigInt | 使用的 gas |
+| gasPrice | BigInt | gas 价格 |
+| modifyLiquiditys | [ModifyLiquidity] | 派生的流动性修改事件 |
+| swaps | [Swap] | 派生的兑换事件 |
+| transfers | [Transfer] | 派生的转账事件 |
+| subscriptions | [Subscribe] | 派生的订阅事件 |
+| unsubscriptions | [Unsubscribe] | 派生的取消订阅事件 |
+
+## 头寸实体
+
+### Position
+
+按 NFT tokenId 跟踪流动性头寸。v3 的头寸始终是 ERC-721 NFT，而 v4 使用 ERC-6909 进行内部记账。头寸也会跟踪 Hook 的订阅事件。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | tokenId |
+| tokenId | BigInt | NFT token ID |
+| owner | String | 当前所有者地址 |
+| origin | String | 铸造头寸的 EOA |
+| createdAtTimestamp | BigInt | 创建时间戳 |
+| subscriptions | [Subscribe] | 订阅事件 |
+| unsubscriptions | [Unsubscribe] | 取消订阅事件 |
+| transfers | [Transfer] | 转账事件 |
+
+### Subscribe
+
+记录头寸订阅 Hook 通知系统的时间。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | 交易哈希 + `-` + 日志索引 |
+| tokenId | BigInt | 头寸 token ID |
+| address | String | 订阅方地址 |
+| transaction | Transaction | 对交易的引用 |
+| logIndex | BigInt | 日志索引 |
+| timestamp | BigInt | 事件时间戳 |
+| origin | String | 发起交易的 EOA |
+| position | Position | 对头寸的引用 |
+
+### Unsubscribe
+
+记录头寸取消订阅 Hook 的时间。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | 交易哈希 + `-` + 日志索引 |
+| tokenId | BigInt | 头寸 token ID |
+| address | String | 取消订阅者地址 |
+| transaction | Transaction | 对交易的引用 |
+| logIndex | BigInt | 日志索引 |
+| timestamp | BigInt | 事件时间戳 |
+| origin | String | 发起交易的 EOA |
+| position | Position | 对头寸的引用 |
+
+### Transfer
+
+记录头寸所有权转移。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | 交易哈希 + `-` + 日志索引 |
+| tokenId | BigInt | 头寸 token ID |
+| from | String | 原所有者地址 |
+| to | String | 新所有者地址 |
+| transaction | Transaction | 对交易的引用 |
+| logIndex | BigInt | 日志索引 |
+| timestamp | BigInt | 事件时间戳 |
+| origin | String | 发起交易的 EOA |
+| position | Position | 对头寸的引用 |
+
+## 时间序列实体
+
+### UniswapDayData
+
+协议范围的每日汇总数据。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | 按天取整的时间戳（timestamp / 86400） |
+| date | Int | 当日开始时的 Unix 时间戳 |
+| volumeETH | BigDecimal | 每日交易量，按派生 ETH 计 |
+| volumeUSD | BigDecimal | 每日交易量，按派生美元计 |
+| volumeUSDUntracked | BigDecimal | 未跟踪的每日美元交易量 |
+| feesUSD | BigDecimal | 每日美元费用 |
+| txCount | BigInt | 每日交易笔数 |
+| tvlUSD | BigDecimal | 当日结束时的美元 TVL |
+
+### PoolDayData
+
+每个资金池的每日汇总数据。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | 按天取整的时间戳 |
+| date | Int | 当日开始时的 Unix 时间戳 |
+| pool | Pool | 对资金池的引用 |
+| liquidity | BigInt | 周期结束时当前价格范围内的流动性 |
+| sqrtPrice | BigInt | 周期结束时的价格跟踪值 |
+| token0Price | BigDecimal | 根据 sqrtPrice 推导的 token0 价格 |
+| token1Price | BigDecimal | 根据 sqrtPrice 推导的 token1 价格 |
+| tick | BigInt | 周期结束时的 tick |
+| tvlUSD | BigDecimal | 周期结束时的美元 TVL |
+| volumeToken0 | BigDecimal | token0 每日交易量 |
+| volumeToken1 | BigDecimal | token1 每日交易量 |
+| volumeUSD | BigDecimal | 每日美元交易量 |
+| feesUSD | BigDecimal | 每日美元费用 |
+| txCount | BigInt | 每日交易笔数 |
+| open | BigDecimal | token0 开盘价 |
+| high | BigDecimal | token0 最高价 |
+| low | BigDecimal | token0 最低价 |
+| close | BigDecimal | token0 收盘价 |
+
+### PoolHourData
+
+每个资金池的每小时汇总数据。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | 资金池地址 + 每小时开始时间戳 |
+| periodStartUnix | Int | 每小时开始时的 Unix 时间戳 |
+| pool | Pool | 对资金池的引用 |
+| liquidity | BigInt | 周期结束时当前价格范围内的流动性 |
+| sqrtPrice | BigInt | 周期结束时的价格跟踪值 |
+| token0Price | BigDecimal | 根据 sqrtPrice 推导的 token0 价格 |
+| token1Price | BigDecimal | 根据 sqrtPrice 推导的 token1 价格 |
+| tick | BigInt | 周期结束时的 tick |
+| tvlUSD | BigDecimal | 周期结束时的美元 TVL |
+| volumeToken0 | BigDecimal | token0 每小时交易量 |
+| volumeToken1 | BigDecimal | token1 每小时交易量 |
+| volumeUSD | BigDecimal | 每小时美元交易量 |
+| feesUSD | BigDecimal | 每小时美元费用 |
+| txCount | BigInt | 每小时交易笔数 |
+| open | BigDecimal | token0 开盘价 |
+| high | BigDecimal | token0 最高价 |
+| low | BigDecimal | token0 最低价 |
+| close | BigDecimal | token0 收盘价 |
+
+### TokenDayData
+
+每个代币的每日汇总数据。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | 代币地址 + 日期索引 |
+| date | Int | 当日开始时的 Unix 时间戳 |
+| token | Token | 对代币的引用 |
+| volume | BigDecimal | 以代币数量计的每日交易量 |
+| volumeUSD | BigDecimal | 按派生美元计的每日交易量 |
+| untrackedVolumeUSD | BigDecimal | 未跟踪的每日美元交易量 |
+| totalValueLocked | BigDecimal | 以代币数量计的流动性 |
+| totalValueLockedUSD | BigDecimal | 按派生美元计的流动性 |
+| priceUSD | BigDecimal | 周期结束时的美元价格 |
+| feesUSD | BigDecimal | 每日美元费用 |
+| open | BigDecimal | 美元开盘价 |
+| high | BigDecimal | 美元最高价 |
+| low | BigDecimal | 美元最低价 |
+| close | BigDecimal | 美元收盘价 |
+
+### TokenHourData
+
+每个代币的每小时汇总数据。字段与 TokenDayData 相同，但使用 `periodStartUnix` 代替 `date`。
+
+## 实用实体
+
+### Bundle
+
+全局存储派生的 ETH 美元价格，供 subgraph 中推导美元价值使用。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | ID | 常量 `"1"` |
+| ethPriceUSD | BigDecimal | 根据稳定币资金池推导的 ETH 美元价格 |

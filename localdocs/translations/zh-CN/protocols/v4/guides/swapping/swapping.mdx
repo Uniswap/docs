@@ -1,0 +1,298 @@
+---
+title: 兑换
+description: 使用 Universal Router 集成模式在 Uniswap v4 上执行兑换。
+---
+
+## 在 Uniswap v4 上兑换
+`Universal Router` 是一种灵活且具备高 gas 效率的合约，旨在跨多个协议（包括 Uniswap v4）执行复杂的兑换操作。它充当用户与 Uniswap v4 `PoolManager` 之间的中介，处理兑换执行的复杂细节。
+
+虽然从技术上说可以直接与 PoolManager 合约交互来兑换，但由于复杂且可能效率较低，不建议这样做。Universal Router 是首选方式，因为它能抽象这些复杂性。使用 Universal Router，开发者和用户可以按照 Uniswap 交互的最佳实践，以更直接、高效且标准化的方式在 v4 池上执行兑换。
+
+## 为 Uniswap v4 兑换配置 Universal Router
+
+设置 foundry 项目并安装所需依赖项：
+```bash
+forge install uniswap/v4-core
+forge install uniswap/v4-periphery
+forge install uniswap/permit2
+forge install uniswap/universal-router
+forge install uniswap/v3-core
+forge install uniswap/v2-core
+forge install OpenZeppelin/openzeppelin-contracts
+```
+在 `remappings.txt` 中添加以下内容：
+```
+@uniswap/v4-core/=lib/v4-core/
+@uniswap/v4-periphery/=lib/v4-periphery/
+@uniswap/permit2/=lib/permit2/
+@uniswap/universal-router/=lib/universal-router/
+@uniswap/v3-core/=lib/v3-core/
+@uniswap/v2-core/=lib/v2-core/
+@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/
+[...]
+```
+
+### 第 1 步：设置项目
+
+首先，设置项目并导入所需依赖项。我们将为示例创建一个新的 Solidity 合约。
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import { UniversalRouter } from "@uniswap/universal-router/contracts/UniversalRouter.sol";
+import { Commands } from "@uniswap/universal-router/contracts/libraries/Commands.sol";
+import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import { IV4Router } from "@uniswap/v4-periphery/src/interfaces/IV4Router.sol";
+import { Actions } from "@uniswap/v4-periphery/src/libraries/Actions.sol";
+import { IPermit2 } from "@uniswap/permit2/src/interfaces/IPermit2.sol";
+import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { StateLibrary } from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
+import { Currency } from "@uniswap/v4-core/src/types/Currency.sol";
+
+contract Example {
+    using StateLibrary for IPoolManager;
+
+    UniversalRouter public immutable router;
+    IPoolManager public immutable poolManager;
+    IPermit2 public immutable permit2;
+
+    constructor(address _router, address _poolManager, address _permit2) {
+        router = UniversalRouter(payable(_router));
+        poolManager = IPoolManager(_poolManager);
+        permit2 = IPermit2(_permit2);
+    }
+
+    // We'll add more functions here
+}
+```
+
+此步骤中，我们导入所需的合约和接口：
+
+- `UniversalRouter`：这是执行兑换的主要接口，可灵活地与不同版本的 Uniswap 及其他协议交互。
+- `Commands`：此库包含 UniversalRouter 使用的命令定义。
+- `IPoolManager`：与 Uniswap v4 池交互时需要用到此接口。虽然简单示例中不会直接使用它，但更复杂的交互通常需要它。
+- `IPermit2`：此接口允许我们与 Permit2 合约交互，该合约提供更强大的代币授权功能。
+- `StateLibrary`：提供了与 PoolManager 状态交互的优化函数。使用 `StateLibrary` 可以更高效地读取和修改池状态，这对 Uniswap v4 中的许多操作至关重要。
+
+### 第 2 步：使用 Permit2 实现代币授权
+
+`UniversalRouter` 集成了 [Permit2](https://github.com/Uniswap/permit2)，让用户能够更安全、灵活且可控地授权 ERC20 代币。
+
+执行兑换前，需要确保我们的合约可以转移代币。我们将实现一个函数，授权 Universal Router 代表本合约使用代币。
+
+在此处，为了测试，我们设置合约通过 Permit2 使用 UniversalRouter：
+
+```solidity
+function approveTokenWithPermit2(
+	address token,
+	uint160 amount,
+	uint48 expiration
+) external {
+    IERC20(token).approve(address(permit2), type(uint256).max);
+    permit2.approve(token, address(router), amount, expiration);
+}
+```
+
+此函数先授权 Permit2 使用该代币，然后再通过 Permit2 授权 UniversalRouter 使用指定数量的代币，并设置到期时间。
+
+### 第 3 步：实现兑换函数
+
+#### 3.1：函数签名
+
+首先定义函数签名：
+
+```solidity
+function swapExactInputSingle(
+    PoolKey calldata key, // PoolKey struct that identifies the v4 pool
+    uint128 amountIn, // Exact amount of tokens to swap
+    uint128 minAmountOut, // Minimum amount of output tokens expected
+    uint256 deadline // Timestamp after which the transaction will revert
+) external returns (uint256 amountOut) {
+    // Implementation will follow
+}
+```
+**重要说明：**
+
+1. `deadline` 参数允许用户指定交易的失效时间。这可以防止网络延迟或 MEV 攻击导致交易以不利条件执行。
+2. 兑换涉及原生 ETH 时，在 `PoolKey` 结构体中使用 `Currency.wrap(address(0))` 表示 ETH。
+
+```solidity
+struct PoolKey {
+    /// @notice The lower currency of the pool, sorted numerically.
+    ///         For native ETH, Currency currency0 = Currency.wrap(address(0));
+    Currency currency0;
+    /// @notice The higher currency of the pool, sorted numerically
+    Currency currency1;
+    /// @notice The pool LP fee, capped at 1_000_000. If the highest bit is 1, the pool has a dynamic fee and must be exactly equal to 0x800000
+    uint24 fee;
+    /// @notice Ticks that involve positions must be a multiple of tick spacing
+    int24 tickSpacing;
+    /// @notice The hooks of the pool
+    IHooks hooks;
+}
+```
+
+#### 3.2：对兑换命令进行编码
+
+为 Universal Router 编码兑换命令时，需要在两种兑换类型中进行选择：
+
+1. 精确输入兑换：
+
+当你知道要兑换的确切代币数量，并且愿意接受任何不低于最低数量的输出代币时，使用此兑换类型。出售指定数量的代币时通常会用到它。
+
+2. 精确输出兑换：
+
+当你需要获得指定数量的输出代币，并且愿意支付不超过某个最大输入数量时，使用此兑换类型。例如，需要获取准确数量的代币来偿还贷款或满足特定要求时，可以使用此类型。
+
+接下来，对兑换命令进行编码：
+
+```solidity
+bytes memory commands = abi.encodePacked(uint8(Commands.V4_SWAP));
+```
+
+此处使用 `V4_SWAP`，告诉 Universal Router 我们要在 Uniswap v4 池中兑换。具体的兑换类型（精确输入或精确输出）将由稍后编码的 V4Router actions 决定。如前所述，此命令编码为单个字节，这是 Universal Router 接收命令的格式。
+
+查看[完整的命令列表](/docs/protocols/universal-router/concepts/commands)。
+
+#### 3.3：对 action 进行编码
+
+现在为兑换操作编码 actions：
+
+```solidity
+// Encode V4Router actions
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.SWAP_EXACT_IN_SINGLE),
+    uint8(Actions.SETTLE_ALL),
+    uint8(Actions.TAKE_ALL)
+);
+```
+
+这些 actions 定义了 v4 兑换中将执行的操作顺序：
+
+1. `SWAP_EXACT_IN_SINGLE`：指定使用单个池执行精确输入兑换。
+2. `SETTLE_ALL`：确保正确支付兑换涉及的所有输入代币。这是 v4 处理代币转移的结算模式的一部分。
+3. `TAKE_ALL`：最后一步，在兑换完成后收取所有输出代币。
+
+这些 actions 的顺序至关重要，因为它们定义了兑换操作从开始到结束的完整流程。
+
+#### 3.4：准备兑换输入
+
+对于 v4 兑换，需要准备三个参数，分别对应编码后的 actions：
+
+```solidity
+bytes[] memory params = new bytes[](3);
+
+// First parameter: swap configuration
+params[0] = abi.encode(
+    IV4Router.ExactInputSingleParams({
+        poolKey: key,
+        zeroForOne: true,            // true if we're swapping token0 for token1
+        amountIn: amountIn,          // amount of tokens we're swapping
+        amountOutMinimum: minAmountOut, // minimum amount we expect to receive
+        hookData: bytes("")             // no hook data needed
+    })
+);
+
+// Second parameter: specify input tokens for the swap
+// encode SETTLE_ALL parameters
+params[1] = abi.encode(key.currency0, amountIn);
+
+// Third parameter: specify output tokens from the swap
+params[2] = abi.encode(key.currency1, minAmountOut);
+```
+
+每个编码参数都对应兑换中的特定 action：
+
+1. 第一个参数配置兑换的执行方式，包括池、数量和其他兑换相关的详细信息
+2. 第二个参数定义要投入兑换的代币
+3. 第三个参数定义预期从兑换中收到的代币
+
+这些参数的顺序必须与前面定义的 actions 顺序（`SWAP_EXACT_IN_SINGLE`、`SETTLE_ALL` 和 `TAKE_ALL`）一致。
+
+#### 3.5：执行兑换
+
+现在可以使用 Universal Router 执行兑换：
+
+```solidity
+bytes[] memory inputs = new bytes[](1);
+
+// Combine actions and params into inputs
+inputs[0] = abi.encode(actions, params);
+
+// Execute the swap
+uint256 deadline = block.timestamp + 20;
+router.execute(commands, inputs, deadline);
+```
+
+此步骤会根据编码后的命令、actions 和参数准备并执行兑换。
+
+> **注意：**切勿将 block.timestamp 或 type(uint256).max 用作 `deadline` 参数。
+>
+
+#### 3.6：（可选）验证兑换输出
+
+兑换后，需要验证收到的代币数量至少达到指定的最低数量：
+
+```solidity
+amountOut = IERC20(Currency.unwrap(key.currency1)).balanceOf(address(this));
+require(amountOut >= minAmountOut, "Insufficient output amount");
+```
+
+#### 3.7：返回结果
+
+最后，返回收到的代币数量：
+
+```solidity
+return amountOut;
+```
+
+这样函数调用方就能准确了解兑换收到的代币数量。
+
+下面是整合上述步骤的完整兑换函数：
+
+```solidity
+function swapExactInputSingle(
+    PoolKey calldata key,
+    uint128 amountIn,
+    uint128 minAmountOut
+) external returns (uint256 amountOut) {
+    // Encode the Universal Router command
+    bytes memory commands = abi.encodePacked(uint8(Commands.V4_SWAP));
+    bytes[] memory inputs = new bytes[](1);
+
+    // Encode V4Router actions
+    bytes memory actions = abi.encodePacked(
+        uint8(Actions.SWAP_EXACT_IN_SINGLE),
+        uint8(Actions.SETTLE_ALL),
+        uint8(Actions.TAKE_ALL)
+    );
+
+    // Prepare parameters for each action
+    bytes[] memory params = new bytes[](3);
+    params[0] = abi.encode(
+        IV4Router.ExactInputSingleParams({
+            poolKey: key,
+            zeroForOne: true,
+            amountIn: amountIn,
+            amountOutMinimum: minAmountOut,
+            hookData: bytes("")
+        })
+    );
+    params[1] = abi.encode(key.currency0, amountIn);
+    params[2] = abi.encode(key.currency1, minAmountOut);
+
+    // Combine actions and params into inputs
+    inputs[0] = abi.encode(actions, params);
+
+    // Execute the swap
+    uint256 deadline = block.timestamp + 20;
+    router.execute(commands, inputs, deadline);
+
+    // Verify and return the output amount
+    amountOut = IERC20(Currency.unwrap(key.currency1)).balanceOf(address(this));
+    require(amountOut >= minAmountOut, "Insufficient output amount");
+    return amountOut;
+}
+```

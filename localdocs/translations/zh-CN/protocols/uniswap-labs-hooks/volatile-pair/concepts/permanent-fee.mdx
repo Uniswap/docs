@@ -1,0 +1,39 @@
+---
+title: 永久费用
+description: 了解 VolatilePair 如何使买入和卖出永久费用朝最近一次价格变动方向偏移，同时保持两者总和不变。
+---
+
+VolatilePair 资金池的每个方向都有一项永久费用。买入费和卖出费之和始终等于资金池的静息价差。
+
+## 费用如何变化
+
+新区块的第一笔兑换发生时，Hook 会衡量自前一区块开始以来的价格影响，然后提高倾斜方向一侧的费用一个步进值：
+
+```
+step         = min(skewRate × priceImpact, maxSkewStep)
+newLeanPerm  = min(oldLeanPerm + step, maxSkew)
+backrun perm = restingSpread - newLeanPerm
+```
+
+回跑方向下降的数值与倾斜方向上升的数值相同。两侧都保持在 `[restingSpread - maxSkew, maxSkew]` 范围内。
+
+新的费用值会持续生效，直到价格再次变动。
+
+## 目的
+
+具有信息优势的交易流通常会沿最近一次价格变动的方向交易。提高该方向的费用可以降低 LP 的再平衡损失（LVR），同时保持总价差不变。
+
+## 参数
+
+| 参数 | 作用 |
+| :--- | :--- |
+| `skewRateE6` | 每单位价格影响对应的永久费用步进。 |
+| `maxSkewStepE6` | 单个区块内的最大步进值。 |
+| `maxSkewE6` | 任一方向的最高永久费用。 |
+
+`maxSkewE6` 必须在静息价差的一半到完整静息价差之间。如果 `maxSkewE6` 等于静息价差，趋势持续足够长时，回跑方向的永久费用可能降至零。临时费用和区块内附加费用仍会生效。
+
+## 后续阅读
+
+- [临时费用](/docs/protocols/uniswap-labs-hooks/volatile-pair/concepts/temporary-fee)
+- [资金池创建与配置](/docs/protocols/uniswap-labs-hooks/volatile-pair/concepts/pool-creation)

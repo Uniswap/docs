@@ -1,0 +1,35 @@
+---
+title: 主题
+description: Stream 主题的定义、名称构成、订阅权限和保留历史记录的方式。
+---
+
+主题是由名称标识的一系列消息，例如 `heartbeat` 或某个代币的价格。你可以按名称订阅主题；发布到主题的每条消息都会发送给所有订阅了该主题的连接。每个连接最多可订阅 500 个主题。
+
+## 名称
+
+有些主题名称是固定的，例如 `heartbeat`。另一些名称是带参数的模式，例如 `price.token.{chainId}.{tokenAddress}`：请按照[参数类型](/docs/ecosystem/stream/concepts/parameter-types)要求的确切格式填写每个参数，链 ID 使用十进制，地址使用小写。与任何主题都不匹配的名称会被拒绝，并返回 `bad_topic`。
+
+```
+price.token.1.0x6982508145454ce325ddbe47a25d4ec3d2311933
+```
+
+## 访问权限
+
+每个主题都规定了可订阅它的连接：
+
+| 访问权限 | 可订阅者 |
+| --- | --- |
+| 开放 | 所有连接，无论是否提供密钥 |
+| 任意 API 密钥 | 提供了有效 API 密钥的连接 |
+
+如果连接无权订阅某个主题，订阅请求会在 `ack` 中被拒绝；没有凭据时会返回 `auth_required`。请参阅[错误](/docs/ecosystem/stream/concepts/connection-lifecycle#errors)。
+
+## 历史记录
+
+主题可能不保留历史记录，此时订阅从下一条消息开始；也可能按时间和数量限制保留近期消息，此时订阅可以从较早的消息开始。请参阅[历史记录与重放](/docs/ecosystem/stream/concepts/history-and-replay)。
+
+## 限流主题
+
+在任意主题后添加 `@1s`，例如 `price.token.1.0x0000000000000000000000000000000000000000@1s`，即可每秒最多接收一条消息：该秒内最新的一条。这适用于每秒刷新一次的界面。限流主题只能从下一条消息或最新一条消息（`"from": "last"`）开始，不能从更早的消息开始。
+
+[所有主题](/docs/ecosystem/stream/all-topics/overview)列出了面向集成开发者的 Stream 文档主题，以及每个主题的访问权限、历史记录和示例消息。

@@ -1,0 +1,57 @@
+---
+title: 设置 v4 流动性管理环境
+description: 使用 Foundry 和 PositionManager 依赖项，设置本地 Uniswap v4 流动性管理环境。
+---
+
+对于希望与 Uniswap v4 官方 `PositionManager` 交互的用户，_v4-periphery_ 是必需依赖项。
+
+目前，使用 Uniswap v4 进行开发_需要 [Foundry](https://book.getfoundry.sh)_。
+
+## 开始使用
+
+_使用 [v4-template](https://github.com/new?template_name=v4-template&template_owner=uniswapfoundation)，其中已预先配置 Uniswap v4 所需的依赖项和测试。_
+
+克隆由 _v4-template_ 创建的仓库
+```bash
+git clone https://github.com/<your_username>/<your_repo>
+```
+
+安装依赖项
+```bash
+forge install
+```
+
+## 手动设置
+
+克隆仓库并安装 Foundry 后，开发者可以手动设置 Uniswap v4 环境：
+
+1. 初始化 Foundry 项目
+    ```bash
+    forge init . --force
+    ```
+
+2. 安装依赖项
+    ```bash
+    forge install uniswap/v4-core
+    forge install uniswap/v4-periphery
+    ```
+
+3. 将 `remappings.txt` 设置为：
+    ```
+    @uniswap/v4-core/=lib/v4-core/
+    forge-gas-snapshot/=lib/v4-core/lib/forge-gas-snapshot/src/
+    forge-std/=lib/v4-core/lib/forge-std/src/
+    permit2/=lib/v4-periphery/lib/permit2/
+    solmate/=lib/v4-core/lib/solmate/
+    v4-periphery/=lib/v4-periphery/
+    ```
+
+## 后续步骤
+
+- [铸造头寸](/docs/protocols/v4/guides/managing-liquidity/mint-position)
+- [增加流动性](/docs/protocols/v4/guides/managing-liquidity/increase-liquidity)
+- [减少流动性](/docs/protocols/v4/guides/managing-liquidity/decrease-liquidity)
+- [计算 LP 费用](/docs/protocols/v4/guides/managing-liquidity/calculate-fees)
+- [领取费用](/docs/protocols/v4/guides/managing-liquidity/collect-fees)
+- [销毁头寸](/docs/protocols/v4/guides/managing-liquidity/burn-liquidity)
+- [批量修改](/docs/protocols/v4/guides/managing-liquidity/batch-liquidity)

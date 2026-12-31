@@ -1,0 +1,98 @@
+---
+title: 价格发现
+description: 了解新的投标在每个区块加入时，Uniswap 连续清算拍卖如何发现清算价格。
+---
+
+本节将介绍 CCA 拍卖如何随着时间推移发现新价格。
+
+## 前置条件
+假定你已基本了解 CCA 拍卖机制和 Solidity。本指南接续[上一节](/docs/liquidity/liquidity-launchpad/guides/submit-bid)，其中我们提交了第一笔投标。
+
+## 第 1 步：查看当前拍卖状态
+目前我们已部署一个 CCA 合约，并向其提交了一笔投标。现在将修改脚本，演示拍卖价格如何随时间变化。
+
+当前相关参数如下：
+| 参数 | 值 | 备注 |
+|-----------------------|--------------------------------------------|----------------------------------------------------------------------------------------------------------------|
+| currency | `address(0)` | 本示例使用原生代币 |
+| tickSpacing | `79228162514264334008320` | tick 间距设为与底价相同 |
+| floorPrice | `79228162514264334008320` | 底价对应 1:1,000,000 的比率 |
+
+待售代币总供应量为 10 亿枚。
+
+## 第 2 步：提交一笔可以改变清算价格的投标
+上一节展示了提交新投标时，拍卖如何通过 checkpoint 更新内部状态。我们提交的投标主要包含两部分：最高价格和投标金额。
+
+[白皮书](/whitepaper_cca.pdf)是了解拍卖机制最完整的资料。概括来说，机制如下：
+- 由于每笔投标最多愿意按某个_最高价格_购买代币，因此总会有一个价格高到没有人愿意参与拍卖。
+- 以上情况的一个较温和表述是：会存在一个_清算价格_，使拍卖中的全部需求（例如 ETH）可以买下全部待售代币。
+- 只有向拍卖提交新投标时，这个均衡才会变化。
+- 因此，每次新增投标时，系统都会尝试发现新的_清算价格_。具体做法是遍历每个价格刻度，直到找到需求不足以买下全部待售代币的价格。
+- 这就是_清算价格_，即本区块中所有活跃参与者都要支付的价格。
+
+可以很快推导出将拍卖价格推高至底价以上所需的 `currency` 数量：`所需币种 = 目标价格 * 总供应量`
+
+在本例中，底价对应 1:1,000,000 的比率，代币总供应量为 10 亿枚。因此，需要 1,000 ETH 才能将拍卖价格推高至底价以上。
+
+现在修改脚本，提交足够多的 ETH，将拍卖价格推高至底价以上。
+
+```solidity
+contract ExampleCCABidScript is Script {
+    function setUp() public {}
+
+    function run() public {
+        vm.startBroadcast();
+
+        ContinuousClearingAuction auction = ContinuousClearingAuction(vm.envAddress("AUCTION_ADDRESS"));
+
+        uint256 maxPrice = auction.floorPrice() + auction.tickSpacing(); // Bid at the next possible price
+        uint256 amountRequired = (maxPrice * uint256(auction.totalSupply())) >> 96;
+        uint128 amount = uint128(amountRequired);
+        address owner = vm.envAddress("DEPLOYER"); // The deployer is the owner of the bid by default
+
+        uint256 bidId = auction.submitBid{value: amount}(maxPrice, amount, owner, bytes(""));
+        console2.log("Bid submitted with ID:", bidId);
+
+        vm.roll(block.number + 1);
+
+        auction.checkpoint();
+        console2.log("checkpoint clearingPrice:", auction.clearingPrice());
+
+        vm.stopBroadcast();
+    }
+}
+```
+
+可以使用以下命令运行脚本（`--slow` 参数很重要！）：
+```bash
+AUCTION_ADDRESS=<auction address> forge script scripts/ExampleCCABidScript.s.sol:ExampleCCABidScript \
+--rpc-url http://localhost:8545 --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 --broadcast -vvvv --slow
+```
+
+## 验证
+
+输出应类似如下：
+```text
+[335278] 0x1fE7eaE06ef5c6b5f7eeA526Ca1fc1945153dF58::submitBid{value: 1999999999999999909496}(158456325028528668016640 [1.584e23], 1999999999999999909496 [1.999e21], RIPEMD-160: [0x0000000000000000000000000000000000000003], 0x)
+    ├─ emit ClearingPriceUpdated(blockNumber: 3, clearingPrice: 79228162514264334008320 [7.922e22])
+    ├─ emit CheckpointUpdated(blockNumber: 3, clearingPrice: 79228162514264334008320 [7.922e22], cumulativeMps: 60000 [6e4])
+    ├─ emit NextActiveTickUpdated(price: 158456325028528668016640 [1.584e23])
+    ├─ emit TickInitialized(price: 158456325028528668016640 [1.584e23])
+    ├─ emit BidSubmitted(id: 0, owner: RIPEMD-160: [0x0000000000000000000000000000000000000003], price: 158456325028528668016640 [1.584e23], amount: 1999999999999999909496 [1.999e21])
+    └─ ← [Return] 0
+
+  [177725] 0x1fE7eaE06ef5c6b5f7eeA526Ca1fc1945153dF58::checkpoint()
+    ├─ emit NextActiveTickUpdated(price: 115792089237316195423570985008687907853269984665640564039457584007913129639935 [1.157e77])
+    ├─ emit ClearingPriceUpdated(blockNumber: 4, clearingPrice: 158456325028528668016640 [1.584e23])
+    ├─ emit CheckpointUpdated(blockNumber: 4, clearingPrice: 158456325028528668016640 [1.584e23], cumulativeMps: 80000 [8e4])
+    └─ ← [Return] Checkpoint({ clearingPrice: 158456325028528668016640 [1.584e23], currencyRaisedAtClearingPriceQ96_X7: 3169126500570573360332800000000000000000000000000000000 [3.169e54], cumulativeMpsPerPrice: 5545971375998503882513753047040011356670 [5.545e39], cumulativeMps: 80000 [8e4], prev: 3, next: 18446744073709551615 [1.844e19] })
+```
+
+请注意，我们提交了 `1999999999999999909496` wei 的 ETH，约为 2,000 ETH，拍卖清算价格则升至 `158456325028528668016640`。这与最高价格 `158456325028528668016640` 相等。因此，我们成功将拍卖价格从底价推高到恰好等于我们的 `maxPrice`。原因是投标存入的 ETH 数量刚好足以按给定价格买下 `totalSupply` 数量的代币。你可以在 Forge 脚本中看到 ETH 数量的计算方式：`uint256 amountRequired = (maxPrice * uint256(auction.totalSupply())) >> 96`。代币总供应量为 10 亿（1e9），要将价格推高到 1:2,000,000（1:2e6）的比率需要 2000（2e3）ETH。
+
+这与上一节的推论一致：拍卖会找出需求足以买下 `totalSupply` 全部代币的最高价格。如果清算价格高于我们的最高价格，我们就会被超越；由于我们是拍卖中唯一的竞拍者，届时便没有需求可以匹配供应量。因此，拍卖价格会恰好升至本次投标的最高价格。
+
+还可以看到，在第 4 个区块中创建的新 Checkpoint 记录了更新后的清算价格。
+
+## 后续步骤
+下一节将介绍如何退出投标以及如何领取代币。

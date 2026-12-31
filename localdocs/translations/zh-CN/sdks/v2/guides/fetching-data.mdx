@@ -1,0 +1,101 @@
+---
+description: 使用 Uniswap v2 SDK 和可靠的链上数据来源获取代币及交易对状态。
+title: 获取数据
+---
+
+SDK 虽然完全独立运行，但有两种情况需要_链上数据_才能工作。
+本指南将详细介绍这两种情况，并提供一个可用于获取这些数据的示例。
+
+## 情况 1：代币
+
+SDK 需要了解 ERC-20 代币的信息才能运行，这一点并不意外。由此马上会引出一个问题：_代币数据从哪里来_？
+
+例如，尝试将 DAI 表示为 SDK 可使用的格式。至少需要 3 项数据：**chainId**、**代币地址**和代币的 **decimals**。我们可能还会需要代币的 **symbol** 和/或 **name**。
+
+## 标识数据
+
+前两项数据——**chainId** 和**代币地址**——必须由我们提供。仔细想想，这很合理，因为没有其他方式可以明确无误地识别代币。
+
+以 DAI 为例，我们知道 **chainId** 是 `1`（位于主网），**代币地址**是 `0x6B175474E89094C44Da98b954EedeAC495271d0F`。请注意，务必通过外部来源验证代币地址。不要使用你不信任的来源提供的地址！
+
+## 必需数据
+
+接下来需要的数据是 **decimals**。
+
+### 由用户提供
+
+一种做法是直接传入正确的值；我们可能知道该值是 `18`。此时，我们就可以将 DAI 表示为一个 `Token`：
+
+```typescript
+import { ChainId, Token } from '@uniswap/sdk-core'
+
+const chainId = ChainId.MAINNET
+const tokenAddress = '0x6B175474E89094C44Da98b954EedeAC495271d0F' // must be checksummed
+const decimals = 18
+
+const DAI = new Token(chainId, tokenAddress, decimals)
+```
+
+如果我们不知道该值，或者不想将其硬编码，可以通过任何获取链上数据的方式自行查询，例如编写如下函数：
+
+```typescript
+import { ChainId } from '@uniswap/sdk-core'
+
+async function getDecimals(chainId: ChainId, tokenAddress: string): Promise<number> {
+  // Setup provider, import necessary ABI ...
+  const tokenContract = new ethers.Contract(tokenAddress, erc20abi, provider)
+  return tokenContract["decimals"]()
+}
+```
+
+## 可选数据
+
+最后来说说 **symbol** 和 **name**。SDK 本身不会使用这两个字段，因此它们是可选的；如果你的应用需要，可以提供它们。不过，SDK 不会替你获取这些字段，因此需要由你提供：
+
+```typescript
+import { ChainId, Token } from '@uniswap/sdk-core'
+
+const DAI = new Token(ChainId.MAINNET, '0x6B175474E89094C44Da98b954EedeAC495271d0F', 18, 'DAI', 'Dai Stablecoin')
+```
+
+## 情况 2：交易对
+
+了解如何定义代币后，接下来看看交易对。要进一步了解 Uniswap 交易对，请参阅 Pair
+
+例如，尝试表示 DAI-WETH 交易对。
+
+## 标识数据
+
+每个交易对都由两个代币组成（参见上一节）。请注意，路由器使用的 WETH 由 SDK Core 导出为 `WETH9`。
+
+## 必需数据
+
+我们需要的数据是交易对的_储备量_。要进一步了解储备量，请参阅 `getReserves`。
+
+### 由用户提供
+
+一种做法是直接传入我们自行获取的值来创建一个 `Pair`。此示例使用 ethers 直接从区块链获取数据：
+
+```typescript
+import { ChainId, Token, WETH9, CurrencyAmount } from '@uniswap/sdk-core'
+import { Pair } from '@uniswap/v2-sdk'
+
+const DAI = new Token(ChainId.MAINNET, '0x6B175474E89094C44Da98b954EedeAC495271d0F', 18)
+
+async function createPair(): Promise<Pair> {
+  const pairAddress = Pair.getAddress(DAI, WETH9[DAI.chainId])
+
+  // Setup provider, import necessary ABI ...
+  const pairContract = new ethers.Contract(pairAddress, uniswapV2poolABI, provider)
+  const reserves = await pairContract["getReserves"]()
+  const [reserve0, reserve1] = reserves
+
+  const tokens = [DAI, WETH9[DAI.chainId]]
+  const [token0, token1] = tokens[0].sortsBefore(tokens[1]) ? tokens : [tokens[1], tokens[0]]
+
+  const pair = new Pair(CurrencyAmount.fromRawAmount(token0, reserve0), CurrencyAmount.fromRawAmount(token1, reserve1))
+  return pair
+}
+```
+
+请注意，这些值可能每个区块都会变化，因此应及时更新。

@@ -1,0 +1,228 @@
+---
+description: 获取 Uniswap v4 头寸详情，并映射由 SDK 驱动的工作流所需的头寸元数据。
+title: 使用 v4 SDK 获取头寸
+sidebarTitle: 获取头寸
+---
+
+本指南介绍如何使用 v4-sdk 获取和分析 Uniswap v4 中的流动性头寸。
+
+本指南使用以下 Uniswap 软件包：
+
+- [`@uniswap/v4-sdk`](https://www.npmjs.com/package/@uniswap/v4-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+
+## 与 v3 的主要区别
+
+v4 PositionManager 未实现 ERC721Enumerable，因此无法使用 `tokenOfOwnerByIndex`。这意味着需要通过子图查找头寸 ID。此外，v4 使用紧凑打包的数据格式存储头寸信息。
+
+## 设置
+
+```typescript
+import { createPublicClient, http, Address, zeroAddress } from 'viem'
+import { unichain } from 'viem/chains'
+import request from 'graphql-request'
+
+const POSITION_MANAGER_ADDRESS = '0x4529a01c7a0410167c5740c487a8de60232617bf' //unichain
+
+const publicClient = createPublicClient({
+  chain: unichain,
+  transport: http(),
+})
+```
+
+## 获取头寸 ID
+
+```typescript
+interface SubgraphPosition {
+  id: string
+  tokenId: string
+  owner: string
+}
+
+const GET_POSITIONS_QUERY = `
+  query GetPositions($owner: String!) {
+    positions(where: { owner: $owner }) {
+      tokenId
+      owner
+      id
+    }
+  }
+`
+
+const UNICHAIN_SUBGRAPH_URL =
+  'https://gateway.thegraph.com/api/subgraphs/id/EoCvJ5tyMLMJcTnLQwWpjAtPdn74PcrZgzfcT5bYxNBH'
+
+async function getPositionIds(owner: Address): Promise<bigint[]> {
+  // You can explore queries at: https://thegraph.com/explorer/subgraphs/EoCvJ5tyMLMJcTnLQwWpjAtPdn74PcrZgzfcT5bYxNBH?view=Query&chain=arbitrum-one
+
+  const headers = {
+    Authorization: 'Bearer ' + process.env.GRAPH_KEY, // Get your API key from https://thegraph.com/studio/apikeys/
+  }
+
+  const response = await request<{ positions: SubgraphPosition[] }>(
+    UNICHAIN_SUBGRAPH_URL,
+    GET_POSITIONS_QUERY,
+    { owner: owner.toLowerCase() },
+    headers
+  )
+
+  return response.positions.map((p) => BigInt(p.tokenId))
+}
+```
+
+## 解码打包的头寸数据
+
+v4 以紧凑打包格式存储头寸信息。以下代码展示如何解码：
+
+```typescript
+interface PackedPositionInfo {
+  getTickUpper(): number
+  getTickLower(): number
+  hasSubscriber(): boolean
+}
+
+function decodePositionInfo(value: bigint): PackedPositionInfo {
+  return {
+    getTickUpper: () => {
+      const raw = Number((value >> 32n) & 0xffffffn)
+      return raw >= 0x800000 ? raw - 0x1000000 : raw
+    },
+
+    getTickLower: () => {
+      const raw = Number((value >> 8n) & 0xffffffn)
+      return raw >= 0x800000 ? raw - 0x1000000 : raw
+    },
+
+    hasSubscriber: () => (value & 0xffn) !== 0n,
+  }
+}
+```
+
+## 头寸详情接口
+
+```typescript
+interface PositionDetails {
+  tokenId: bigint
+  tickLower: number
+  tickUpper: number
+  liquidity: bigint
+  poolKey: {
+    currency0: Address
+    currency1: Address
+    fee: number
+    tickSpacing: number
+    hooks: Address
+  }
+}
+```
+
+## 合约 ABI
+
+```typescript
+const POSITION_MANAGER_ABI = [
+  {
+    name: 'getPoolAndPositionInfo',
+    type: 'function',
+    inputs: [{ name: 'tokenId', type: 'uint256' }],
+    outputs: [
+      {
+        name: 'poolKey',
+        type: 'tuple',
+        components: [
+          { name: 'currency0', type: 'address' },
+          { name: 'currency1', type: 'address' },
+          { name: 'fee', type: 'uint24' },
+          { name: 'tickSpacing', type: 'int24' },
+          { name: 'hooks', type: 'address' },
+        ],
+      },
+      { name: 'info', type: 'uint256' },
+    ],
+  },
+  {
+    name: 'getPositionLiquidity',
+    type: 'function',
+    inputs: [{ name: 'tokenId', type: 'uint256' }],
+    outputs: [{ name: 'liquidity', type: 'uint128' }],
+  },
+] as const
+```
+
+## 获取头寸详情
+
+```typescript
+async function getPositionDetails(tokenId: bigint): Promise<PositionDetails> {
+  // Get pool key and packed position info
+  // Get pool key and packed position info
+  const [poolKey, infoValue] = (await publicClient.readContract({
+    address: POSITION_MANAGER_ADDRESS,
+    abi: POSITION_MANAGER_ABI,
+    functionName: 'getPoolAndPositionInfo',
+    args: [tokenId],
+  })) as readonly [
+    {
+      currency0: Address
+      currency1: Address
+      fee: number
+      tickSpacing: number
+      hooks: Address
+    },
+    bigint
+  ]
+
+  // Get current liquidity
+  const liquidity = (await publicClient.readContract({
+    address: POSITION_MANAGER_ADDRESS,
+    abi: POSITION_MANAGER_ABI,
+    functionName: 'getPositionLiquidity',
+    args: [tokenId],
+  })) as bigint
+
+  // Decode packed position info
+  const positionInfo = decodePositionInfo(infoValue)
+
+  return {
+    tokenId,
+    tickLower: positionInfo.getTickLower(),
+    tickUpper: positionInfo.getTickUpper(),
+    liquidity,
+    poolKey,
+  }
+}
+```
+
+## 使用示例
+
+```typescript
+async function fetchUserPositions(userAddress: Address) {
+  try {
+    // Get position IDs from subgraph
+    const tokenIds = await getPositionIds(userAddress)
+    console.log(`Found ${tokenIds.length} positions on Unichain`)
+
+    // Fetch details for each position
+    for (const tokenId of tokenIds) {
+      const details = await getPositionDetails(tokenId)
+
+      console.log(`Position ${tokenId}:`)
+      console.log(`  Token0: ${details.poolKey.currency0}`)
+      console.log(`  Token1: ${details.poolKey.currency1}`)
+      console.log(`  Fee: ${details.poolKey.fee / 10000}%`)
+      console.log(`  Range: ${details.tickLower} to ${details.tickUpper}`)
+      console.log(`  Liquidity: ${details.liquidity.toString()}`)
+      console.log(`  Hooks: ${details.poolKey.hooks}`)
+      console.log('---')
+    }
+  } catch (error) {
+    console.error('Error:', error)
+  }
+}
+
+// Example usage
+fetchUserPositions('0xYourAddress' as Address)
+```
+
+## 资源
+
+- [Uniswap v4 SDK](https://github.com/Uniswap/sdks/tree/main/sdks/v4-sdk)
+- [Unichain 文档](/docs/unichain)

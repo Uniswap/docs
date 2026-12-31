@@ -1,0 +1,55 @@
+---
+title: 无许可填充 UniswapX 订单
+sidebarTitle: UniswapX 订单填充
+description: 无需获得报价方权限，即可作为无许可填充者或 MEV 搜索者填充 UniswapX 订单。了解订单何时开放、如何查找和填充订单。
+type: how-to
+keywords: ["UniswapX", "filler", "permissionless", "searcher", "MEV", "Dutch auction", "exclusivity", "exclusivityOverrideBps"]
+---
+
+任何人都可以填充 UniswapX 订单，无需成为获批的[报价方](/docs/liquidity/uniswapx/filling/become-a-quoter)。报价方会通过 RFQ 竞争每个订单的独占窗口。窗口结束后，或订单从未设置独占窗口时，任何填充者都可以在公开的荷兰式拍卖价格递减期间填充订单。[填充者概览](/docs/liquidity/uniswapx/filling/overview)和各链指南介绍了完整的集成方式。
+
+## 订单何时对所有填充者开放
+
+Reactor 会在每次填充时检查填充权限。满足以下任一条件时，你就可以填充订单：
+
+- **没有独占填充者。** `cosignerData.exclusiveFiller` 是零地址。只有当获胜报价优于交易者签署的兑换金额时，cosigner 才会指定独占填充者，因此这类订单从一开始就开放。
+- **独占期已结束。** 独占窗口在衰减开始时结束（见下表）。
+- **你支付覆盖费用。** 在独占窗口期间，如果 `exclusivityOverrideBps` 大于零，非独占填充者仍可填充订单。Reactor 会按该基点数比例提高每种输出资产的数量，让交易者获得更多资产。如果该值为零，填充操作会以 `NoExclusiveOverride` 回滚。
+
+Reactor 会将独占填充者与调用它的地址进行比较。如果你通过执行器合约进行填充，填充者地址就是执行器地址。
+
+| 链 | 订单类型 | 独占期结束时间 |
+|---|---|---|
+| Ethereum | `Dutch_V2` | `decayStartTime` |
+| Arbitrum, Arc, Avalanche, Base, BNB Smart Chain, Ink, Monad, Robinhood Chain, Tempo, Unichain | `Dutch_V3` | `decayStartBlock` |
+
+共同签名方会为每个订单设置衰减开始时间和 `exclusivityOverrideBps`，因此请从每个订单中读取这两个值。
+
+## 查找开放订单
+
+使用你要填充订单所在链的链 ID 和订单类型，轮询 UniswapX Orders Endpoint：
+
+```bash
+curl "https://api.uniswap.org/v2/orders?orderStatus=open&chainId=8453&orderType=Dutch_V3&limit=50"
+```
+
+该端点会返回一页最新的匹配订单，不支持分页。轮询频率请遵守[填充者概览](/docs/liquidity/uniswapx/filling/overview#order-discovery)中的限制；其中也列出了链 ID。在 Ethereum 上，限价订单由 `https://api.uniswap.org/v2/limit-orders` 单独提供；详见[在主网上填充订单](/docs/liquidity/uniswapx/filling/mainnet/filling-on-mainnet#limit-orders)。
+
+响应中的 JSON `cosignerData` 会显示 `exclusiveFiller` 和衰减开始时间，但不包含 `exclusivityOverrideBps`。在确定订单价格之前，请使用 [UniswapX SDK](https://github.com/Uniswap/sdks/tree/main/sdks/uniswapx-sdk) 解码 `encodedOrder` 字段，以读取所有共同签名方字段和 Reactor 地址。
+
+## 提交填充交易
+
+调用解码后订单中指定的 reactor：你可以使用自有库存调用 `execute`，也可以通过实现 `IReactorCallback` 的执行器合约调用 `executeWithCallback`。Reactor 会应用任何独占覆盖，并将每种输出资产的相应数量从调用方转给订单接收方；如果无法交付某种输出资产，交易就会回滚。[填充者执行策略](/docs/liquidity/uniswapx/filling/mainnet/filling-on-mainnet#filler-execution-strategy)通过示例介绍了这两种方式。
+
+在 DutchV3 链上确定订单价格之前，请先阅读[填充 Dutch V3 拍卖](/docs/liquidity/uniswapx/filling/dutch-v3-chains/filling-on-dutch-v3-chains#retrieving-signed-orders)中的定价提示框。Reactor 地址列于 [UniswapX 部署](/docs/liquidity/uniswapx/deployments)页面。
+
+## 获取最新消息
+
+<Callout type="info" title="Telegram 上的搜索者动态">
+Uniswap Foundation 会在 Telegram 的[搜索者动态频道](https://t.me/uniswapsearcherupdates)中发布新的搜索者机会。[搜索者](/docs/ecosystem/searchers)页面列出了 Uniswap 上的其他机会。
+</Callout>
+
+## 接下来阅读
+
+- [拍卖类型](/docs/liquidity/uniswapx/concepts/auction-types)
+- [填充者常见问题](/docs/liquidity/uniswapx/filling/faq)

@@ -1,0 +1,129 @@
+---
+title: 减少流动性
+description: 通过编码 PositionManager 操作并调用 `modifyLiquidities()`，减少现有 Uniswap v4 头寸的流动性。
+---
+
+## 背景
+
+请注意，`PositionManager` 是一个基于命令的合约，集成方需要对命令及其对应的
+参数进行编码。
+
+减少流动性的前提是头寸已经存在，且用户希望从该头寸中移除代币。
+
+## 设置
+
+请参阅[设置指南](/docs/protocols/v4/guides/managing-liquidity/getting-started)
+
+## 指南
+
+以下是在 *solidity* 中减少头寸流动性的分步指南。
+
+### 1. 导入并定义 `IPositionManager`
+
+```solidity
+import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
+
+// inside a contract, test, or foundry script:
+IPositionManager posm = IPositionManager(<address>);
+```
+
+### 2. 编码操作
+
+要减少头寸的流动性，第一个操作必须是：
+
+* _减少_ 操作 - 从现有头寸中移除流动性。
+
+对于_差额处理操作_，开发者可能需要在 `TAKE_PAIR`、`CLOSE_CURRENCY` 或 `CLEAR_OR_TAKE` 操作之间进行选择。
+
+> 在 Uniswap v4 中，减少流动性时，手续费收入会自动从头寸中扣除
+
+如果减少流动性需要转出两种代币：
+
+* _提取代币对_ - 接收一对代币，以减少流动性
+
+否则：
+
+* _清除或提取_ - 如果待收取的代币数量低于阈值，可选择放弃零头；否则，领取代币
+
+```solidity
+import {Actions} from "v4-periphery/src/libraries/Actions.sol";
+```
+
+如果需要发送两种代币：
+```solidity
+bytes memory actions = abi.encodePacked(uint8(Actions.DECREASE_LIQUIDITY), uint8(Actions.TAKE_PAIR));
+```
+
+如果将手续费转换为流动性并放弃零头：
+```solidity
+bytes memory actions = abi.encodePacked(uint8(Actions.DECREASE_LIQUIDITY), uint8(Actions.CLEAR_OR_TAKE), uint8(Actions.CLEAR_OR_TAKE));
+```
+
+### 3. 编码参数
+
+提取代币对时：
+
+```solidity
+bytes[] memory params = new bytes[](2);
+```
+
+否则：
+
+```solidity
+bytes[] memory params = new bytes[](3);
+```
+
+`DECREASE_LIQUIDITY` 操作需要以下参数：
+
+| 参数         | 类型      | 说明                                                                   |
+|--------------|-----------|------------------------------------------------------------------------|
+| `tokenId`    | _uint256_ | 头寸标识符                                                             |
+| `liquidity`  | _uint256_ | 要移除的流动性数量                                                     |
+| `amount0Min` | _uint128_ | msg.sender 愿意接收的 currency0 流动性最小数量                    |
+| `amount1Min` | _uint128_ | msg.sender 愿意接收的 currency1 流动性最小数量                    |
+| `hookData`   | _bytes_   | 将转发给 hook 函数的任意数据                                           |
+
+```solidity
+params[0] = abi.encode(tokenId, liquidity, amount0Min, amount1Min, hookData);
+```
+
+`TAKE_PAIR` 操作需要以下参数：
+
+* `currency0` - _Currency_，要接收的代币之一
+* `currency1` - _Currency_，要接收的另一种代币
+* `recipient` - _Recipient_，代币接收方
+
+在上述情况下，参数编码如下：
+
+```solidity
+Currency currency0 = Currency.wrap(<tokenAddress1>); // tokenAddress1 = 0 for native ETH
+Currency currency1 = Currency.wrap(<tokenAddress2>);
+params[1] = abi.encode(currency0, currency1, recipient);
+``` 
+
+`CLEAR_OR_TAKE` 操作需要一个 `currency`，以及：
+
+* `amountMax` - _uint256_，允许放弃零头的最大阈值；
+  超过该阈值则提取零头。
+
+此时，参数编码如下：
+
+```solidity
+params[1] = abi.encode(currency0, amount0Max);
+params[2] = abi.encode(currency1, amount1Max);
+```
+
+### 4. 提交调用
+
+所有流动性操作的入口点都是 `modifyLiquidities()`。
+
+```solidity
+uint256 deadline = block.timestamp + 60;
+
+uint256 valueToPass = currency0.isAddressZero() ? amount0Max : 0;
+
+posm.modifyLiquidities{value: valueToPass}(
+    abi.encode(actions, params),
+    deadline
+);
+```

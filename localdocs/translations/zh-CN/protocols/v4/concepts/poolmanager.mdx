@@ -1,0 +1,88 @@
+---
+title: PoolManager
+description: 了解 Uniswap v4 的 PoolManager 单例架构及其在兑换和流动性管理中的作用。
+---
+
+在 Uniswap v3 中，每个流动性池都是一个独立的智能合约，通过 Uniswapv3Factory 合约部署。这种方式虽然灵活，但也增加了创建池和进行多跳兑换的 gas 成本。
+
+Uniswap v4 通过引入单例设计模式解决了这一问题。PoolManager 合约现在是所有流动性池的统一入口。不再为每个池部署独立合约，而是将池状态和逻辑封装在 PoolManager 本身中。
+
+## 作用
+
+`PoolManager` 的主要作用是：
+
+- 高效管理流动性池
+- 支持代币兑换
+- 与 Uniswap v3 基于工厂的方式相比，降低 gas 成本
+- 通过 hooks 提供可扩展性
+
+## 架构
+
+### 单例设计
+
+- Uniswap v4 为 `PoolManager` 采用单例设计模式
+- 所有池状态和逻辑都封装在 `PoolManager` 合约中
+
+### 锁定机制
+
+- `PoolManager` 使用锁定机制来支持_闪电记账_（也称延迟余额记账）
+- 解锁后，调用合约可以执行各种操作，并在将控制权交还给 `PoolManager` 进行最终偿付能力检查前结清未清偿余额
+
+### 池状态
+
+- `Pool.State` 结构体包含以下信息：
+    - 当前价格
+    - 流动性
+    - Tick 位图
+    - 费用增长
+    - 头寸信息
+
+### 库
+
+- 池逻辑通过 Solidity 库实现，以保持 `PoolManager` 合约的模块化并提高 gas 效率
+- 这些库包括：
+    - `Pool`：包含核心池功能，例如兑换和流动性管理
+    - `Hooks`：处理 hook 函数的执行
+    - `Position`：管理池中的流动性头寸
+
+## 核心功能
+
+### 创建池
+
+- 通过调用 `PoolManager` 上的 `initialize` 函数创建新池
+- 池创建者指定代币对、费用档位、tick 间距和可选的 hook 合约地址
+- `PoolManager` 初始化池状态，并将其关联到唯一的 `PoolId`
+
+### 兑换
+
+- 通常通过兑换路由器合约调用 `PoolManager` 上的 `swap` 函数发起兑换
+- `PoolManager` 执行以下步骤：
+    1. 检查池是否有效且已初始化
+    2. 如适用，执行 `beforeSwap` hook
+    3. 执行实际兑换、更新池状态并收取费用
+    4. 如适用，执行 `afterSwap` hook
+    5. 计算用户和池应收付的净代币数量，并用 `BalanceDelta` 结构体表示
+- 兑换使用闪电记账：代币转入 `PoolManager`，之后只提取最终输出代币
+
+### 流动性管理
+
+- 流动性提供者可以使用 `PoolManager` 上的 `modifyLiquidity` 函数添加或移除流动性。不过，应用不应直接调用此函数；应通过外围合约调用，以处理特定池的锁定与解锁。
+- `PoolManager` 执行以下步骤：
+    1. 检查池是否有效且已初始化
+    2. 判断此次修改是添加还是移除流动性
+    3. 如适用，执行相应的 `beforeAddLiquidity` 或 `beforeRemoveLiquidity` hook
+    4. 执行实际的流动性修改并更新池状态
+    5. 发出 `ModifyLiquidity` 事件
+    6. 如适用，执行相应的 `afterAddLiquidity` 或 `afterRemoveLiquidity` hook
+    7. 计算余额 delta 并返回给调用方
+
+### 闪电记账
+
+- `PoolManager` 使用闪电记账来降低 gas 成本并简化多跳兑换
+- 代币转入 `PoolManager` 合约，之后的所有操作都在该合约的上下文中执行
+- 交易结束时，只从 `PoolManager` 中提取最终输出代币
+
+#### 瞬态存储
+
+- `PoolManager` 使用瞬态存储（EIP-1153）在复杂操作期间存储临时数据
+- 瞬态存储避免对仅在单笔交易期间需要的数据执行常规存储操作，从而降低 gas 成本

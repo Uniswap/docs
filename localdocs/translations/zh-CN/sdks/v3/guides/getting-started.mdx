@@ -1,0 +1,124 @@
+---
+description: 使用 Foundry 和 Anvil，为 Uniswap v3 SDK 配置本地主网分叉工作流。
+title: Uniswap v3 SDK 入门
+sidebarTitle: 入门
+---
+
+开发 dApp 或智能合约时，需要进行一些配置和调整，才能搭建出既能良好模拟主网行为、又足够灵活以满足开发环境需求的环境。
+
+一种很常见的做法是离线创建自定义链，并在其上进行开发。
+这种做法的问题在于，如果你要集成 Uniswap 等部署在主网上的协议，就很难在本地链上模拟，因为主网上的智能合约并不存在于本地链上。
+
+另一种做法是使用 Ethereum Goerli 之类的测试网。虽然大多数协议（包括 Uniswap）都在常见测试网上部署了智能合约，但行为上存在一些差异。例如，并非所有主网上的资金池都部署在 Goerli 上。
+此外，很难获得足够的测试网 ETH 来进行实际测试。如果开发环境需要在 Uniswap 上兑换成其他代币，测试网 ETH 不够时就更难完成。
+
+本指南介绍另一种本地开发方式：主网分叉。
+
+主网分叉是一个本地链，会复制指定区块高度下 Ethereum 主网的状态。它还提供一些便捷的测试功能，例如拥有数千 ETH 的钱包，以及可直接替代真实主网 RPC 的 RPC URL。
+
+这种方式结合了其他方案的优点。你既有一条可按需操控的本地链，也能使用所有需要测试和开发 dApp 或智能合约的协议的真实部署。
+
+<Callout type="note">
+本指南以 Ethereum 主网为例。只需将 RPC URL 替换为目标网络的 RPC URL，即可轻松分叉其他链。
+</Callout>
+
+本指南使用以下软件包：
+  
+- [`@uniswap/v3-sdk`](https://www.npmjs.com/package/@uniswap/v3-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+- [`ethers@5`](https://www.npmjs.com/package/ethers)
+
+请注意，本指南使用 ethers 5，因为它仍是最常用的 ethers.js 版本。
+如果你使用 6 版，需要稍微调整下面示例中的语法。
+
+<Callout type="note">
+分叉链需要归档数据和 trace 调用。Infura 和普通 geth 实例默认不提供归档数据。
+你可以从 [Chainnodes](https://www.chainnodes.org/) 获取免费的归档 RPC，用来跟随本指南分叉主网。
+</Callout>
+
+## 使用 Foundry 和 Anvil
+
+有多种开发工具可以分叉主网。
+Foundry 的 [Anvil](https://github.com/foundry-rs/foundry/tree/master/crates/anvil) 是一款新工具，速度快且易于设置。
+本指南将介绍 Anvil。
+
+首先，按照 Foundry Book 中的[安装指南](https://book.getfoundry.sh/getting-started/installation)进行操作。
+
+完成后即可直接分叉主网。在终端运行以下命令：
+
+请确保你已：
+
+- 替换 API Key（前往 [Chainnodes](https://app.chainnodes.org/) 获取）
+- 将区块号替换为较新的区块号；可在 [Etherscan](https://etherscan.io/) 查询
+- 如果你分叉的是非 Ethereum 主网，请在 [Chainlist](https://chainlist.org/) 查询正确的 chain id，并替换下面命令中的两处 chain id
+
+```bash
+anvil --fork-url https://mainnet.chainnodes.org/api_key --fork-block-number 17480237 --fork-chain-id 1 --chain-id 1
+```
+
+运行 `anvil --help` 查看所有可用选项。
+
+完成后，你应该会看到类似下面的输出：
+
+![调用后的 anvil 结果](./images/anvil-result.png)
+
+现在，你的本地主网分叉已经运行！
+
+如上面的截图所示，anvil 会输出一组私钥，每个私钥对应的账户中都有 10k ETH。
+接下来我们会使用这些账户发送交易，包括在 Uniswap 资金池中兑换。
+
+<Callout type="warn">
+安全注意事项：这是主网的一个分叉，并且使用了相同的 chain id。你没有针对 Ethereum 主网的重放保护。因此，你必须：1. 绝不能在真实链上使用 anvil 私钥，也不要向这些私钥对应的账户转入资金（这些私钥已在各处泄露）；2. 不要使用你在 Ethereum 主网或其他真实链上使用的账户，向本地分叉链发送任何交易。
+</Callout>
+
+在终端中向下滚动，在 anvil 日志接近底部的位置可以找到 RPC URL。
+如果你没有更改任何配置，它应该是 `127.0.0.1:8545`。
+现在，你可以在开发环境的任何位置用这个 RPC URL 直接替代主网 RPC，并像使用真实 Ethereum 主网一样与其交互。你可以使用 HTTP provider `http://127.0.0.1:8545`，也可以使用 WebSocket provider `ws://127.0.0.1:8545`。
+
+现在，你可以使用 [Postman](https://www.postman.com/) 向 HTTP provider 发送示例 RPC 请求，如下所示：
+
+POST `http://127.0.0.1:8545`
+
+请求体：
+
+```json
+{
+    "jsonrpc": "2.0",
+    "method": "eth_chainId",
+    "params": [],
+    "id": 1
+}
+```
+
+结果应该如下所示（也可查看下方图片）：
+
+```json
+{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": "0x1"
+}
+```
+
+![调用后的 anvil 结果](./images/postman-chainid-result.png)
+
+如你所见，chain id 是 `1`，与主网相同！
+
+你可以在[这个 Postman 工作区](https://www.postman.com/chainnodes/workspace/uniswap-examples)的“Local Development”下找到以上示例及更多示例。
+
+## 使用你的主网分叉
+
+现在你已经运行了主网分叉，可以在开发环境中随处使用它。
+使用 anvil 提供的某个私钥，你就可以获得足够多的 ETH，随意进行兑换和智能合约调用。
+
+如果你需要其他代币，现在可以将 ETH 兑换成任何已在主网上部署了对应资金池的代币。
+简单来说，就是用测试 ETH 兑换你需要的代币。
+
+查看[兑换指南](/docs/sdks/v3/guides/swapping/swapping)，并像上面那样将 RPC URL 替换为本地 anvil HTTP 链接。
+
+## 接下来
+
+- 在[兑换指南](/docs/sdks/v3/guides/swapping/quoting)中构建路由报价
+- 继续阅读[管理流动性入门](/docs/sdks/v3/guides/managing-liquidity/getting-started)
+- 在[获取资金池数据](/docs/sdks/v3/guides/pool-data)中读取资金池快照
+- 在[将 Uniswap 用作价格预言机](/docs/sdks/v3/guides/price-oracle)中了解预言机计算

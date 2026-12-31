@@ -1,0 +1,20 @@
+---
+title: 汇率与舍入
+description: 了解 ERC4626WrapperHook 如何在执行和报价时将金库作为唯一价格来源，以及如何处理舍入。
+---
+
+金库是唯一的价格来源。执行和报价都会使用金库自身的入口函数，因此兑换结果与直接调用金库时一致：
+
+| 操作 | 执行（wrapper Hook） | 报价（基础 routing twin） |
+| :--- | :--- | :--- |
+| 包装（转入底层资产） | `vault.deposit` | `vault.previewDeposit` |
+| 解包（转入份额） | `vault.redeem` | 对模拟份额余额调用 `vault.redeem` |
+
+基础 routing twin 只会将包装环节重写为预览；它通过在模拟中对 `PoolManager` 假定持有的份额调用真实的 `vault.redeem` 来为解包定价（参见[Routing Twin](/docs/protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/routing-twin)）。
+
+另外还有两个用于精确输出式数量计算的辅助函数。它们虽已定义，但在此 Hook 中无法调用，因为精确输出会回滚；启用精确输出的子类会使用它们：
+
+- `_getWrapInputRequired(wrappedAmount)` 返回 `vault.previewMint(wrappedAmount)`。
+- `_getUnwrapInputRequired(underlyingAmount)` 返回 `vault.previewWithdraw(underlyingAmount)`。
+
+所有舍入都遵循 ERC-4626 语义（存款和赎回均向有利于金库的方向舍入）。对于 rebase 型底层资产，Hook 会测量实际移动的余额，而不依赖请求数量；`SettlementMismatch` 检查可确保结算到池中的数量与测得的数量一致。

@@ -1,0 +1,9 @@
+---
+title: 扩展 Hook
+description: 了解 ERC4626WrapperHook 为子类提供的有限扩展点，包括可重写的解包资产来源。
+---
+
+`ERC4626WrapperHook` 为子类提供了范围明确的扩展点：
+
+- `_redeemToUnderlying(wrappedAmount)` 是解包环节中可重写的资产来源。默认实现会直接从金库赎回。子类可以添加备用资产来源，例如在金库的大部分资产都已投入使用时，强制将流动性调回金库，同时保持份额 `take`、向 `PoolManager` 结算的后续逻辑以及所有记账逻辑不变。进入该函数时，合约持有这些份额；返回时必须持有所收到的底层资产。
+- `_deposit`、预览辅助函数以及 `_supportsExactOutput` / `_supportsExactInput` 均为 `virtual`，可进一步专门化。

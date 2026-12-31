@@ -1,0 +1,169 @@
+---
+description: 使用 SDK 路由参数和路由器 calldata，在 Uniswap v4 上执行单跳兑换。
+title: 执行单跳兑换
+---
+
+本指南将在[报价指南](/docs/sdks/v4/guides/swapping/quoting)的基础上，介绍如何使用报价来构造并执行 Uniswap v4 协议上的交易。本示例将在两种代币之间进行交易：**ETH 和 USDC**。
+
+本指南将介绍：
+
+1. 设置兑换参数和资金池配置
+2. 使用 Universal Router 执行单跳兑换
+
+完成本指南后，你应该能够在 Uniswap v4 上通过单个资金池兑换任意两种代币。
+
+本指南使用以下 Uniswap 软件包：
+
+- [`@uniswap/v4-sdk`](https://www.npmjs.com/package/@uniswap/v4-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+- [`@uniswap/universal-router-sdk`](https://www.npmjs.com/package/@uniswap/universal-router-sdk)
+
+## 设置兑换配置
+
+首先，定义兑换配置。我们将使用报价指南中的相同资金池结构：
+
+```typescript
+import { SwapExactInSingle } from '@uniswap/v4-sdk'
+import { USDC_TOKEN, ETH_TOKEN } from './constants'
+
+export const CurrentConfig: SwapExactInSingle = {
+    poolKey: {
+        currency0: ETH_TOKEN.address,
+        currency1: USDC_TOKEN.address,
+        fee: 500,
+        tickSpacing: 10,
+        hooks: "0x0000000000000000000000000000000000000000",
+    },
+    zeroForOne: true, // The direction of swap is ETH to USDC. Change it to 'false' for the reverse direction
+    amountIn: ethers.utils.parseUnits('1', ETH_TOKEN.decimals).toString(), 
+    amountOutMinimum: "minAmountOut", // Change according to the slippage desired
+    minHopPriceX36: "0", // Per-hop price floor added in Universal Router 2.1.1. "0" disables it, so amountOutMinimum alone enforces slippage
+    hookData: '0x00'
+}
+```
+
+与报价指南一样，所用的资金池由 `constants.ts` 中的一对代币定义。只要实际存在符合配置的资金池，你就可以在配置中更改这两种代币及其他资金池参数。
+
+## 使用 Universal Router 执行单跳兑换
+
+Universal Router 是一种灵活且节省 Gas 的合约，旨在执行包括 Uniswap v4 在内的各种协议上的复杂兑换操作。它充当用户与 Uniswap v4 PoolManager 之间的中介，负责处理兑换执行的复杂细节。
+
+因此，我们为 Universal Router 合约构造一个 **ethers** `Contract` 实例，以便与其交互：
+
+```typescript
+const UNIVERSAL_ROUTER_ADDRESS = "0x23617e59A5925b2A4Bf75d73ff6711cD0b29De85" // Universal Router 2.1.2 on Ethereum mainnet. Change the address as per the chain
+
+const UNIVERSAL_ROUTER_ABI = [
+  {
+    inputs: [
+      { internalType: "bytes", name: "commands", type: "bytes" },
+      { internalType: "bytes[]", name: "inputs", type: "bytes[]" },
+      { internalType: "uint256", name: "deadline", type: "uint256" },
+    ],
+    name: "execute",
+    outputs: [],
+    stateMutability: "payable",
+    type: "function",
+  },
+]
+
+const universalRouter = new ethers.Contract(
+    UNIVERSAL_ROUTER_ADDRESS,
+    UNIVERSAL_ROUTER_ABI,
+    signer
+)
+```
+
+我们可以从 [Uniswap 部署信息](/docs/protocols/v4/deployments)的 Universal Router 2.1.2 条目中获取对应链的 `UNIVERSAL_ROUTER_ADDRESS`。Universal Router 2.1.2 使用与 2.1.1 相同的 calldata，因此 v4 SDK 使用 `URVersion.V2_1_1` 为其编码。
+
+可以像这样创建 signer 对象：
+
+```typescript
+const provider = new ethers.providers.JsonRpcProvider("RPC");
+const signer = new ethers.Wallet(
+  "YOUR PRIVATE KEY",
+  provider
+);
+```
+
+现在，我们来实现处理兑换的主函数。为 Universal Router 编码兑换命令时，需要在两种兑换类型中选择：
+
+- 精确输入兑换：已知要兑换的确切代币数量，并且愿意接受任何高于最低输出数量的结果时，使用此类型。当你想卖出特定数量的代币时，通常会使用它。
+- 精确输出兑换：需要获得特定数量的输出代币，并且愿意最多花费一定数量的输入代币时，使用此类型。当你需要获取精确数量的代币时，这种方式很有用，例如偿还贷款或满足特定要求。
+
+本示例将执行精确输入兑换。
+
+```typescript
+import { Actions, URVersion, V4Planner } from '@uniswap/v4-sdk'
+import { CommandType, RoutePlanner } from '@uniswap/universal-router-sdk'
+
+const v4Planner = new V4Planner()
+const routePlanner = new RoutePlanner()
+
+// Set deadline (1 hour from now)
+const deadline = Math.floor(Date.now() / 1000) + 3600
+
+// Universal Router 2.1.2 shares its calldata with 2.1.1, so encode the actions for URVersion.V2_1_1
+v4Planner.addAction(Actions.SWAP_EXACT_IN_SINGLE, [CurrentConfig], URVersion.V2_1_1);
+v4Planner.addAction(Actions.SETTLE_ALL, [CurrentConfig.poolKey.currency0, CurrentConfig.amountIn], URVersion.V2_1_1);
+v4Planner.addAction(Actions.TAKE_ALL, [CurrentConfig.poolKey.currency1, CurrentConfig.amountOutMinimum], URVersion.V2_1_1);
+
+const encodedActions = v4Planner.finalize()
+
+routePlanner.addCommand(CommandType.V4_SWAP, [v4Planner.actions, v4Planner.params])
+
+// Only needed for native ETH as input currency swaps
+const txOptions: any = {
+    value: CurrentConfig.amountIn
+}
+
+const tx = await universalRouter.execute(
+    routePlanner.commands,
+    [encodedActions],
+    deadline,
+    txOptions
+)
+
+const receipt = await tx.wait()
+console.log('Swap completed! Transaction hash:', receipt.transactionHash)
+```
+
+规划器中的操作定义了 v4 兑换将执行的操作顺序：
+
+- `SWAP_EXACT_IN_SINGLE`：此操作表示我们要通过单个资金池执行精确输入兑换。其 `minHopPriceX36` 字段是 Universal Router 2.1.1 中新增的逐跳价格下限。将其设为 `"0"` 会停用逐跳检查，因此仅由 `amountOutMinimum` 控制滑点。
+- `SETTLE_ALL`：此操作确保兑换涉及的所有输入代币都已正确支付。这是 v4 结算模式的一部分，用于处理代币转账。
+- `TAKE_ALL`：最后，此操作会在兑换完成后收取所有输出代币。
+
+这些操作的顺序很重要，因为它们共同定义了兑换操作从开始到结束的完整流程。如果兑换方向相反，则应交换 `SETTLE_ALL` 和 `TAKE_ALL` 操作的输入与输出币种。
+
+`V4_SWAP` 命令会告知 Universal Router，我们要在 Uniswap v4 资金池中执行兑换。
+
+## 处理 ERC20 兑换的代币授权
+
+兑换 ERC20 代币时，需要通过 Permit2 设置授权。因此，我们为 Permit2 合约构造一个 **ethers** `Contract` 实例，以便与其交互：
+
+```typescript
+const permit2Contract = new ethers.Contract(
+    PERMIT2_ADDRESS, 
+    PERMIT2_ABI, 
+    signer
+)
+```
+
+为 ERC20 代币合约创建类似的实例。如果授权额度不足或授权期限已过期，我们需要先在 ERC20 代币合约中将 Permit2 授权为 spender，然后再在 Permit2 中授权 Universal Router。
+
+```typescript
+const tx1 = await erc20Contract.approve(PERMIT2_ADDRESS, ethers.constants.MaxUint256)
+const tx2 = await permit2Contract.approve(
+  tokenAddress,
+  UNIVERSAL_ROUTER_ADDRESS,
+  ethers.BigNumber.from(2).pow(160).sub(1), // MAX_UINT160
+  deadline
+)
+```
+
+兑换流程的其余部分保持不变。
+
+## 接下来
+
+现在你已经了解单跳兑换，可以继续探索[多跳兑换](/docs/sdks/v4/guides/swapping/multi-hop-swapping)，了解如何在代币之间没有直接资金池或流动性不足时进行交易。

@@ -1,0 +1,42 @@
+---
+title: 治理常见问题
+description: 关于 UNI 代币、协议费用、UNI 销毁机制和 DUNI 成员资格的常见问题解答。
+---
+
+## UNI 代币
+
+### UNI 是什么？
+
+UNI 是 Uniswap Protocol 的治理代币。有关供应量、分配和合约地址，请参阅 [UNI 代币](/docs/ecosystem/governance/uni)页面。
+
+### UNI 的总供应量会增加吗？
+
+治理有权每年增发最多相当于总供应量 2% 的 UNI，但截至目前，治理尚未行使这项权力。未来任何增发都需要经过治理投票。
+
+### UNI 当前的流通供应量是多少？
+
+自 2025 年 12 月销毁机制启用以来，总供应量一直在下降。截至 2026 年 7 月 6 日，流通中的 UNI 仍有 892,876,000 枚。你可以通过[此 Dune 仪表板](https://dune.com/uniswaplabs/uni-burn-tracker-l1l2/183143e7-2210-4b4d-82df-41220958a26b)查看协议费用和 UNI 流通供应量的数据。
+
+## 协议费用与 UNI 销毁
+
+### UNI 持有者能分得协议费用吗？
+
+不能。协议费用仅用于永久销毁 UNI，从而逐步减少供应量。UNI 持有者对协议收入不享有个人或按比例分配的权利，也不会获得任何形式的直接分发。
+
+### 销毁机制如何运作？
+
+链上收取的协议费用会转入各个已启用网络上的一个收集器合约（TokenJar）。外部参与者（通常称为 Searcher）会领取这些费用，并以 UNI 付款。支付的 UNI 随后会被永久销毁，从而减少总供应量。
+
+### 目前哪些产品和链已启用协议费用？
+
+协议费用于 2025 年 12 月开始在 Ethereum 主网上的 v2 和 v3 启用。目前，[UNI 合约地址表](/docs/ecosystem/governance/uni#contract-addresses)中列出的 12 条链上的所有 Uniswap v2 和 v3 池均已启用协议费用。未来若要在其他 Uniswap 版本或产品（如 v4、UniswapX 等）上启用协议费用，都需要经过治理投票。
+
+## 参与治理与 DUNI
+
+### DUNI 是什么？它与 UNI 有什么关系？
+
+DUNI 是 Uniswap Governance 对怀俄明州 DUNA 的实现。DUNA 是一个在治理流程中代表 UNI 持有者的法律实体。值得注意的是，DUNI 为其成员提供有限责任保护。要成为 DUNI 成员，你必须持有 UNI 代币（数量大于 0）并参与 Uniswap Governance（例如委托投票权、发布提案或对提案投票）。有关其结构和权限的完整说明，请参阅 [DUNI](/docs/ecosystem/governance/overview#duni)。
+
+### 如何使用 UNI 参与治理？
+
+在治理流程进行期间，可以使用 UNI 对提案投票。投票前必须先委托 UNI；详情请参阅[投票指南](/docs/ecosystem/governance/guide-to-voting)。如需了解完整治理流程，请参阅[治理流程](/docs/ecosystem/governance/governance-process)。

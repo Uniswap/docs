@@ -1,0 +1,264 @@
+---
+title: 读取池状态
+description: 使用 StateLibrary 模式和 extsload 安全读取 Uniswap v4 池状态。
+---
+
+## 简介
+
+与先前版本不同，v4 使用了不同的池数据存储和访问方式，因此需要了解 `StateLibrary` 和 `extsload` 的用法。
+
+## 了解 PoolManager 架构
+
+### Singleton 设计
+
+在 Uniswap v4 中，所有池都由单个 `PoolManager` 合约管理，而 v3 中每个池都是单独的合约。这种设计简化了管理，因为现在可以通过一个合约访问所有池。
+
+这种方式显著降低了部署成本，简化了协议升级，并使跨池交互更加高效。此外，它还可以更轻松地同时为所有池实现新功能。
+
+### 作为库调用的池
+
+在 v4 中，池以复杂结构体的形式存储，并由 Solidity 库处理状态变更。`PoolManager` 合约使用这些库对池状态执行操作：
+
+```solidity
+contract PoolManager {
+    using Pool for Pool.State;
+    mapping(PoolId => Pool.State) internal pools;
+
+    function swap(PoolId id, ...) external {
+        pools[id].swap(...); // Library call
+    }
+}
+```
+
+这种设计让所有 AMM 逻辑都封装在 `PoolManager` 合约中。
+
+## 在 v4 中读取池状态
+
+在 Uniswap v4 中读取池状态涉及一些与先前版本不同的关键概念和机制。新结构的核心是 PoolManager 合约中的复杂映射：
+
+```solidity
+mapping(PoolId id => Pool.State) internal _pools;
+```
+
+此映射代表池数据存储方式的一项根本变化：
+
+1. 每个池都由唯一的 `PoolId` 标识。
+2. `Pool.State` 是一个结构体，包含单个池的所有状态变量。
+3. 该结构体本身包含多个嵌套映射和复杂数据结构。
+
+例如，`Pool.State` 结构体可能如下所示（为便于说明，已简化）：
+
+```solidity
+struct State {
+    uint160 sqrtPriceX96;
+    int24 tick;
+    uint128 liquidity;
+    uint256 feeGrowthGlobal0X128;
+    uint256 feeGrowthGlobal1X128;
+    mapping(int24 => TickInfo) ticks;
+    mapping(bytes32 => Position.Info) positions;
+    // ... other fields
+}
+```
+
+这种复杂结构可以在单个合约中高效存储多个池及其相关数据。然而，这也意味着传统 getter 函数无法高效或实用地访问这些数据，尤其是 `ticks` 和 `positions` 等嵌套映射。
+
+为解决这一问题，Uniswap v4 引入了 StateLibrary，以及使用 `extsload` 读取池状态的方式。这些机制可以高效访问复杂结构中存储的数据。
+
+### StateLibrary 和 `extsload`
+
+```solidity
+abstract contract Extsload is IExtsload {
+    /// @inheritdoc IExtsload
+    function extsload(bytes32 slot) external view returns (bytes32) {
+        assembly ("memory-safe") {
+            mstore(0, sload(slot))
+            return(0, 0x20)
+        }
+    }
+
+    // [...]
+}
+```
+
+`StateLibrary` 是 Uniswap v4 中读取池状态的重要组件。它使用 `extsload` 函数；该函数是 `SLOAD` 操作码的外部封装，可高效读取任意存储槽。
+
+**`extsload` 的工作方式：**
+
+- 接收一个存储槽作为输入。
+- 使用 `SLOAD` 直接读取合约存储中该槽的值。
+- 以 `bytes32` 形式返回该值。
+
+尤其是在读取多个存储槽时，这种方式比传统 getter 函数更节省 gas。
+
+此外，与手写 Solidity view 函数相比，使用 `extsload` 可以缩小合约字节码。此优化对 Uniswap v4 尤其重要，因为核心合约的大小已经接近 Ethereum 的合约大小上限。
+
+### TransientStateLibrary 和 `exttload`
+
+```solidity
+abstract contract Exttload is IExttload {
+    /// @inheritdoc IExttload
+    function exttload(bytes32 slot) external view returns (bytes32) {
+        assembly ("memory-safe") {
+            mstore(0, tload(slot))
+            return(0, 0x20)
+        }
+    }
+
+    // [...]
+}
+```
+
+`StateLibrary` 处理持久化存储，而 `TransientStateLibrary` 用于处理瞬时存储。EIP-1153 引入了瞬时存储，用于保存仅在交易期间需要的数据，因此适合临时数据。
+
+它使用 `exttload` 函数，类似于 `extsload`，但用于瞬时存储；它是 `TLOAD` 操作码的外部封装。
+
+## 实现 `PoolStateReader` 合约
+
+我们来创建一个 `PoolStateReader` 合约，演示读取池状态的不同方法。对于每个函数，我们会说明其用途、工作方式，并提供示例用例。
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
+import {PoolKey} from "v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "v4-core/src/types/PoolId.sol";
+
+contract PoolStateReader {
+    using PoolIdLibrary for PoolKey;
+
+    IPoolManager public immutable poolManager;
+
+    constructor(IPoolManager _poolManager) {
+        poolManager = _poolManager;
+    }
+
+    // Functions will be implemented here
+}
+```
+
+开始之前，需要从 v4-core 提供的库中导入 `StateLibrary`。
+
+```solidity
+import {StateLibrary} from "v4-core/src/libraries/StateLibrary.sol";
+```
+
+接下来关注需要添加的重要代码行：
+
+```solidity
+using StateLibrary for IPoolManager;
+```
+
+对于 PoolStateReader 合约来说，这行代码至关重要，因为它允许我们像调用 IPoolManager 接口的方法一样调用 StateLibrary 函数。例如，现在可以调用 `poolManager.getSlot0()`。
+
+现在逐个介绍要添加到辅助合约中的封装函数，解释 PoolManager 读取状态的函数用途，并通过用例帮助理解其作用：
+
+### `getSlot0()`
+
+```solidity
+function getPoolState(PoolKey calldata key) external view returns (
+    uint160 sqrtPriceX96,
+    int24 tick,
+    uint24 protocolFee,
+    uint24 lpFee
+) {
+    return poolManager.getSlot0(key.toId());
+}
+```
+
+**说明：**
+
+此函数获取池的当前状态，包括价格、tick 和费用设置。它使用 `StateLibrary` 中的 `getSlot0()` 函数，可通过单个存储槽高效读取这些值。
+
+- `sqrtPriceX96`：当前价格，以平方根形式编码，并按 2^96 缩放。此编码可在 Uniswap 算法中高效计算价格。
+- `tick`：当前 tick，代表量化后的价格。使用 tick 可以高效跟踪并更新流动性头寸。
+- `protocolFee`：当前协议费用，以 1/100 个基点表示（即 0.0001% 单位）。
+- `lpFee`：当前流动性提供者费用，同样以 1/100 个基点表示。
+
+**用例：**
+
+任何需要了解 Uniswap v4 池当前状态的应用都需要此函数。例如：
+
+- 价格预言机可以通过它获取当前池价格。
+- 交易机器人可以根据当前价格和费用判断交易是否有利可图。
+- 流动性管理系统可以使用 `tick` 来决定将新流动性放在哪里。
+
+### `getLiquidity()`
+
+```solidity
+function getPoolLiquidity(PoolKey calldata key) external view returns (uint128 liquidity) {
+    return poolManager.getLiquidity(key.toId());
+}
+```
+
+**说明：**
+
+此函数获取池中的当前总流动性。在 Uniswap v4 中，流动性表示当前价格范围内可用于交易的资产数量。
+
+**用例：**
+
+了解总流动性对以下场景至关重要：
+
+- 评估市场深度以及大额交易可能产生的滑点。
+- 监控池的深度和随时间的增长情况。
+
+### `getPositionInfo`
+
+```solidity
+function getPositionInfo(
+    PoolKey calldata key,
+    address owner,
+    int24 tickLower,
+    int24 tickUpper,
+    bytes32 salt
+) external view returns (
+    uint128 liquidity,
+    uint256 feeGrowthInside0LastX128,
+    uint256 feeGrowthInside1LastX128
+) {
+    return poolManager.getPositionInfo(key.toId(), owner, tickLower, tickUpper, bytes32(salt));
+}
+```
+
+**说明：**
+
+此函数获取特定流动性头寸的信息，返回：
+
+- `liquidity`：该头寸中的流动性数量。
+- `feeGrowthInside0LastX128` 和 `feeGrowthInside1LastX128`：每种代币单位流动性所赚取费用的最后记录累计值。
+
+**用例：**
+
+对于需要管理或分析单个流动性头寸的应用，此函数至关重要：
+
+- 流动性管理仪表板可以用它显示用户当前头寸和已赚取的费用。
+- 自动提供流动性的系统可以用它决定何时重新平衡或复投奖励。
+- 分析工具可以用它计算不同流动性提供策略的表现。
+
+### `getFeeGrowthGlobal`
+
+```solidity
+function getFeeGrowthGlobal(PoolKey calldata key) external view returns (
+    uint256 feeGrowthGlobal0X128,
+    uint256 feeGrowthGlobal1X128
+) {
+    return poolManager.getFeeGrowthGlobal(key.toId());
+}
+```
+
+**说明：**
+
+此函数获取池中两种代币的全局费用增长值。这些值代表自池创建以来每单位流动性的累计费用。
+
+**用例：**
+
+全局费用增长对多种高级操作都很重要：
+
+- 计算长期持有的头寸赚取的费用。
+- 分析池在其生命周期内产生的总体费用。
+- 比较不同池或费用档位的表现。
+
+---
+
+如需其他参考资料，请参阅 `StateLibrary` 和 `Extsload`

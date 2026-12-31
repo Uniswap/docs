@@ -1,0 +1,31 @@
+---
+title: '必须使用数字链 ID'
+description: '发布于：2026 年 11 月 3 日 | 生效日期：2026 年 11 月 18 日'
+type: changelog
+datePublished: '2026-11-03'
+---
+
+从 2026 年 11 月 18 日起，所有接收链 ID 的 Trading API 端点（包括 `/lp/` 下的[流动性端点](/docs/liquidity/liquidity-provisioning-api/integration-guide)，但不包括 `POST /wallet/encode_7702`）都将按以下说明处理链 ID。目前，`/lp/` 端点接受链名称，并拒绝字符串形式的数字。
+
+**有哪些变化？**
+
+- 以数字形式发送的链 ID（例如 `"chainId": 1`）会被接受。
+- 以数字字符串形式发送的链 ID（例如 `"chainId": "1"` 或 `?chainId=1`）会被接受。API 会将其按数字读取。
+- 以名称形式发送的链 ID（例如 `"chainId": "MAINNET"`）会导致 `400` 校验错误。
+- 相同的三条规则适用于 `POST /swap`、`POST /swap_5792` 和 `POST /swap_7702` 上的 `permitData.domain.chainId`。该字段不会检查链是否受支持，因此任何数字都会被接受。
+
+目前，在大多数端点上，链名称会得到 `200` 或 `500` 响应；少数字段现在已经返回 `400`。生效日期之后，除 `/lp/` 外的端点会针对链名称返回带有 `errorCode` `RequestValidationError` 的 `400`；除 `permitData.domain.chainId` 外，未知数字链 ID 也会得到相同响应。
+
+如果端点会指出无效字段，例如 `GET /v1/tokens` 和 `POST /v1/quote`，`detail` 消息将只列出可接受的数字链 ID，例如 `"tokenInChainId" must be one of [1, 10, 137, …]`；目前该消息会列出链名称和数字。对于 `/v1/swap*` 端点，`detail` 是通用消息，不会列出链 ID，与之前相同。请参阅[常见错误](/docs/trading/swapping-api/common-errors#400-request-validation-error)。
+
+`/lp/` 端点会以不同格式返回 `400` 错误：`{"code": "invalid_argument", "message": "…", "details": […]}`，不包含 `errorCode` 或 `detail` 字段。`message` 会指出无效字段并列出可接受的数字链 ID。
+
+**为什么要做这些更改？**
+
+目前，包含链名称的请求在某些端点上返回 `200`，在其他端点上返回 `500`，在少数字段上返回 `400`。此更改让这些端点以统一方式接受链 ID，从而降低 API 的复杂度。
+
+**我需要做什么？**
+
+在 2026 年 11 月 18 日之前，请发送[支持的链](/docs/trading/swapping-api/supported-chains)中的数字链 ID，例如 Ethereum 主网使用 `1`，Base 使用 `8453`。
+
+API 返回的报价已经包含数字链 ID，因此原样发送回去无需额外处理。

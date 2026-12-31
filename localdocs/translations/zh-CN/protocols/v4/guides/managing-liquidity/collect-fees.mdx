@@ -1,0 +1,90 @@
+---
+title: 收取手续费
+description: 通过 PositionManager 操作收取现有 Uniswap v4 头寸中累积的手续费。
+---
+
+### 设置
+
+请参阅[设置指南](/docs/protocols/v4/guides/managing-liquidity/getting-started)
+
+## 指南
+
+要收取手续费，集成方必须使用 `PositionManager` 合约执行编码后的操作。**请注意**，没有
+`COLLECT` 命令；开发者必须通过将流动性变更量设为零来减少流动性。
+
+### 1. 导入并定义 `IPositionManager`
+
+```solidity
+import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
+// inside a contract, test, or foundry script:
+IPositionManager posm = IPositionManager(<address>);
+```
+
+### 2. 编码操作
+
+收取手续费需要执行以下操作：
+* 减少流动性 - 从核心合约中收取手续费
+* 提取代币对 - 将手续费收入以两种代币的形式转给接收方
+
+```solidity
+import {Actions} from "v4-periphery/src/libraries/Actions.sol";
+bytes memory actions = abi.encodePacked(uint8(Actions.DECREASE_LIQUIDITY), uint8(Actions.TAKE_PAIR));
+```
+
+### 3. 编码参数
+
+```solidity
+bytes[] memory params = new bytes[](2);
+```
+
+`DECREASE_LIQUIDITY` 操作需要以下参数：
+
+| 参数         | 类型      | 说明                                                                   |
+|--------------|-----------|------------------------------------------------------------------------|
+| `tokenId`    | _uint256_ | 头寸标识符                                                             |
+| `liquidity`  | _uint256_ | 要提取的流动性数量                                                     |
+| `amount0Min` | _uint128_ | msg.sender 预期收回的 currency0 流动性最小数量                    |
+| `amount1Min` | _uint128_ | msg.sender 预期收回的 currency1 流动性最小数量                    |
+| `hookData`   | _bytes_   | 将转发给 hook 函数的任意数据                                           |
+
+**请注意**，为收取手续费，`liquidity`、`amount0Min` 和 `amount1Min` 默认均设为 0。
+由于手续费收取不会受到抢跑攻击操纵，因此可以安全地将滑点
+值 `amount0Min, amount1Min` 设为 `0`。
+
+```solidity
+/// @dev collecting fees is achieved with liquidity=0, the second parameter
+params[0] = abi.encode(tokenId, 0, 0, 0, hookData);
+```
+
+`TAKE_PAIR` 操作需要以下参数：
+
+* `currency0` - _Currency_，msg.sender 要支付的代币之一
+* `currency1` - _Currency_，msg.sender 要支付的另一种代币
+* `recipient` - _address_，两种代币手续费收入的接收地址
+
+```solidity
+Currency currency0 = Currency.wrap(<tokenAddress1>); // tokenAddress1 = 0 for native ETH
+Currency currency1 = Currency.wrap(<tokenAddress2>);
+params[1] = abi.encode(currency0, currency1, recipient);
+```
+
+### 4. 提交调用
+
+所有流动性操作的入口点都是 `modifyLiquidities()`。
+
+```solidity
+uint256 deadline = block.timestamp + 60;
+
+uint256 valueToPass = currency0.isAddressZero() ? amount0Max : 0;
+
+posm.modifyLiquidities{value: valueToPass}(
+    abi.encode(actions, params),
+    deadline
+);
+```
+
+## 补充说明：
+
+* 要获取收到的手续费数量，调用方应在调用 `.modifyLiquidities()` 前后读取
+代币余额。
+

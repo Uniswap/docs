@@ -1,0 +1,280 @@
+---
+title: 单跳兑换
+description: 使用精确输入和精确输出兑换模式，在 Uniswap v3 上实现单跳兑换。
+---
+
+兑换是与 Uniswap 协议最常见的交互方式。以下示例将演示如何实现一个单路径兑换合约，其中包含你创建的两个函数：
+
+- `swapExactInputSingle`
+- `swapExactOutputSingle`
+
+`swapExactInputSingle` 函数用于执行_精确输入_兑换，即用固定数量的一种代币兑换尽可能多的另一种代币。此函数使用 `ExactInputSingleParams` 结构体和 `ISwapRouter` 接口中的 `exactInputSingle` 函数。
+
+`swapExactOutputSingle` 函数用于执行_精确输出_兑换，即用尽可能少的一种代币兑换固定数量的另一种代币。此函数使用 `ExactOutputSingleParams` 结构体和 `ISwapRouter` 接口中的 `exactOutputSingle` 函数。
+
+为简化示例，代币合约地址被写死；但如下文进一步说明，可以修改合约，以便针对每笔交易更换资金池和代币。
+
+通过智能合约交易时，最重要的是要记住必须接入外部价格来源。否则，交易可能遭到抢跑并造成重大损失。
+
+**注意：**这些兑换示例代码尚未达到生产就绪状态，且为便于学习而采用了简化实现。
+
+## 配置合约
+
+声明用于编译合约的 Solidity 版本，并启用 `abicoder v2`，以便对任意嵌套的数组和结构体
+进行编码与解码；执行兑换时会用到此功能。
+
+```solidity
+// SPDX-License-Identifier: GPL-2.0-or-later
+pragma solidity =0.7.6;
+pragma abicoder v2;
+```
+
+从 npm 安装的包中导入两个相关合约
+
+```solidity
+import '@uniswap/v3-periphery/contracts/interfaces/ISwapRouter.sol';
+import '@uniswap/v3-periphery/contracts/libraries/TransferHelper.sol';
+```
+
+创建名为 `SwapExamples` 的合约，并声明一个 `ISwapRouter` 类型的不可变公共变量 `swapRouter`。
+这样我们就可以调用 `ISwapRouter` 接口中的函数。
+
+```solidity
+contract SwapExamples {
+    // For the scope of these swap examples,
+    // we will detail the design considerations when using `exactInput`, `exactInputSingle`, `exactOutput`, and  `exactOutputSingle`.
+    // It should be noted that for the sake of these examples we pass in the swap router as a constructor argument instead of inheriting it.
+    // More advanced example contracts will detail how to inherit the swap router safely.
+    // This example swaps DAI/WETH9 for single path swaps and DAI/USDC/WETH9 for multi path swaps.
+
+    ISwapRouter public immutable swapRouter;
+```
+
+在示例中将代币合约地址和资金池费率档位写死。在生产环境中，你可能会使用输入参数并将其传入内存变量，使合约能够针对每笔交易更改交互的资金池和代币；但为简化概念，此处将其写死。
+
+```solidity
+    address public constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
+    address public constant WETH9 = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
+    address public constant USDC = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
+
+    // For this example, we will set the pool fee to 0.3%.
+    uint24 public constant poolFee = 3000;
+
+    constructor(ISwapRouter _swapRouter) {
+        swapRouter = _swapRouter;
+    }
+```
+
+## 精确输入兑换
+
+执行兑换时，调用方必须 `approve` 本合约从调用地址的账户中提取代币。请记住，由于
+本合约本身是一个独立合约，并非调用方的扩展；因此，从调用地址提取代币并由本合约持有后，我们还必须授权 Uniswap 协议路由器合约使用这些代币。
+
+然后，将 `amount` 数量的 Dai 从调用地址转入本合约，并将 `amount` 作为第二次 `approve` 调用的值。
+
+```solidity
+    /// @notice swapExactInputSingle swaps a fixed amount of DAI for a maximum possible amount of WETH9
+    /// using the DAI/WETH9 0.3% pool by calling `exactInputSingle` in the swap router.
+    /// @dev The calling address must approve this contract to spend at least `amountIn` worth of its DAI for this function to succeed.
+    /// @param amountIn The exact amount of DAI that will be swapped for WETH9.
+    /// @return amountOut The amount of WETH9 received.
+    function swapExactInputSingle(uint256 amountIn) external returns (uint256 amountOut) {
+        // msg.sender must approve this contract
+
+        // Transfer the specified amount of DAI to this contract.
+        TransferHelper.safeTransferFrom(DAI, msg.sender, address(this), amountIn);
+
+        // Approve the router to spend DAI.
+        TransferHelper.safeApprove(DAI, address(swapRouter), amountIn);
+
+```
+
+### 兑换输入参数
+
+要执行兑换函数，我们需要用必要的兑换数据填充 `ExactInputSingleParams`。这些参数定义在智能合约接口中，可在[此处](https://github.com/Uniswap/v3-periphery/blob/main/contracts/interfaces/ISwapRouter.sol)查看。
+
+参数简要说明：
+
+- `tokenIn`：输入代币的合约地址
+- `tokenOut`：输出代币的合约地址
+- `fee`：资金池的费率档位，用于确定执行兑换的正确资金池合约
+- `recipient`：输出代币的接收地址
+- `deadline`：超过此 Unix 时间后兑换将失败，用于防止交易长时间待处理期间价格剧烈波动
+- `amountOutMinimum`：本示例将其设为零，但在生产环境中这会带来重大风险。真实部署时，应使用我们的 SDK 或链上价格预言机计算此值，以降低因抢跑夹击或其他价格操纵而以异常不利价格成交的风险。
+- `sqrtPriceLimitX96`：本示例将其设为零，因此此参数不生效。在生产环境中，可以用此值设置兑换可将资金池价格推至的界限，从而帮助防范价格影响，或用于构建各种与价格相关的机制逻辑。
+
+  **警告：如果传入非零的 `sqrtPriceLimitX96`，实际兑换的代币数量可能少于 `amountIn` 指定的数量**。任何使用非零 `sqrtPriceLimitX96` 参数的合约都需要退还未兑换的代币。
+
+### 调用函数
+
+```solidity
+        // Naively set amountOutMinimum to 0. In production, use an oracle or other data source to choose a safer value for amountOutMinimum.
+        // We also set the sqrtPriceLimitx96 to be 0 to ensure we swap our exact input amount.
+        ISwapRouter.ExactInputSingleParams memory params =
+            ISwapRouter.ExactInputSingleParams({
+                tokenIn: DAI,
+                tokenOut: WETH9,
+                fee: poolFee,
+                recipient: msg.sender,
+                deadline: block.timestamp,
+                amountIn: amountIn,
+                amountOutMinimum: 0,
+                sqrtPriceLimitX96: 0
+            });
+
+        // The call to `exactInputSingle` executes the swap.
+        amountOut = swapRouter.exactInputSingle(params);
+    }
+```
+
+## 精确输出兑换
+
+精确输出兑换会用尽可能少的输入代币换取固定数量的输出代币。这种兑换方式较少见，但在多种情况下都很有用。
+
+由于此示例会预先将输入资产转入合约，兑换执行后可能会剩余部分输入代币，因此我们会在兑换结束时将其退还给调用地址。
+
+### 调用函数
+
+```solidity
+/// @notice swapExactOutputSingle swaps a minimum possible amount of DAI for a fixed amount of WETH.
+/// @dev The calling address must approve this contract to spend its DAI for this function to succeed. As the amount of input DAI is variable,
+/// the calling address will need to approve for a slightly higher amount, anticipating some variance.
+/// @param amountOut The exact amount of WETH9 to receive from the swap.
+/// @param amountInMaximum The amount of DAI we are willing to spend to receive the specified amount of WETH9.
+/// @return amountIn The amount of DAI actually spent in the swap.
+function swapExactOutputSingle(uint256 amountOut, uint256 amountInMaximum) external returns (uint256 amountIn) {
+        // Transfer the specified amount of DAI to this contract.
+        TransferHelper.safeTransferFrom(DAI, msg.sender, address(this), amountInMaximum);
+
+        // Approve the router to spend the specified `amountInMaximum` of DAI.
+        // In production, you should choose the maximum amount to spend based on oracles or other data sources to achieve a better swap.
+        TransferHelper.safeApprove(DAI, address(swapRouter), amountInMaximum);
+
+        ISwapRouter.ExactOutputSingleParams memory params =
+            ISwapRouter.ExactOutputSingleParams({
+                tokenIn: DAI,
+                tokenOut: WETH9,
+                fee: poolFee,
+                recipient: msg.sender,
+                deadline: block.timestamp,
+                amountOut: amountOut,
+                amountInMaximum: amountInMaximum,
+                sqrtPriceLimitX96: 0
+            });
+
+        // Executes the swap returning the amountIn needed to spend to receive the desired amountOut.
+        amountIn = swapRouter.exactOutputSingle(params);
+
+        // For exact output swaps, the amountInMaximum may not have all been spent.
+        // If the actual amount spent (amountIn) is less than the specified maximum amount, we must refund the msg.sender and approve the swapRouter to spend 0.
+        if (amountIn < amountInMaximum) {
+            TransferHelper.safeApprove(DAI, address(swapRouter), 0);
+            TransferHelper.safeTransfer(DAI, msg.sender, amountInMaximum - amountIn);
+        }
+    }
+
+```
+
+## 完整的单跳兑换合约
+
+```solidity
+// SPDX-License-Identifier: GPL-2.0-or-later
+pragma solidity =0.7.6;
+pragma abicoder v2;
+
+import '@uniswap/v3-periphery/contracts/libraries/TransferHelper.sol';
+import '@uniswap/v3-periphery/contracts/interfaces/ISwapRouter.sol';
+
+contract SwapExamples {
+    // For the scope of these swap examples,
+    // we will detail the design considerations when using
+    // `exactInput`, `exactInputSingle`, `exactOutput`, and  `exactOutputSingle`.
+
+    // It should be noted that for the sake of these examples, we purposefully pass in the swap router instead of inherit the swap router for simplicity.
+    // More advanced example contracts will detail how to inherit the swap router safely.
+
+    ISwapRouter public immutable swapRouter;
+
+    // This example swaps DAI/WETH9 for single path swaps and DAI/USDC/WETH9 for multi path swaps.
+
+    address public constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
+    address public constant WETH9 = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
+    address public constant USDC = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
+
+    // For this example, we will set the pool fee to 0.3%.
+    uint24 public constant poolFee = 3000;
+
+    constructor(ISwapRouter _swapRouter) {
+        swapRouter = _swapRouter;
+    }
+
+    /// @notice swapExactInputSingle swaps a fixed amount of DAI for a maximum possible amount of WETH9
+    /// using the DAI/WETH9 0.3% pool by calling `exactInputSingle` in the swap router.
+    /// @dev The calling address must approve this contract to spend at least `amountIn` worth of its DAI for this function to succeed.
+    /// @param amountIn The exact amount of DAI that will be swapped for WETH9.
+    /// @return amountOut The amount of WETH9 received.
+    function swapExactInputSingle(uint256 amountIn) external returns (uint256 amountOut) {
+        // msg.sender must approve this contract
+
+        // Transfer the specified amount of DAI to this contract.
+        TransferHelper.safeTransferFrom(DAI, msg.sender, address(this), amountIn);
+
+        // Approve the router to spend DAI.
+        TransferHelper.safeApprove(DAI, address(swapRouter), amountIn);
+
+        // Naively set amountOutMinimum to 0. In production, use an oracle or other data source to choose a safer value for amountOutMinimum.
+        // We also set the sqrtPriceLimitx96 to be 0 to ensure we swap our exact input amount.
+        ISwapRouter.ExactInputSingleParams memory params =
+            ISwapRouter.ExactInputSingleParams({
+                tokenIn: DAI,
+                tokenOut: WETH9,
+                fee: poolFee,
+                recipient: msg.sender,
+                deadline: block.timestamp,
+                amountIn: amountIn,
+                amountOutMinimum: 0,
+                sqrtPriceLimitX96: 0
+            });
+
+        // The call to `exactInputSingle` executes the swap.
+        amountOut = swapRouter.exactInputSingle(params);
+    }
+
+    /// @notice swapExactOutputSingle swaps a minimum possible amount of DAI for a fixed amount of WETH.
+    /// @dev The calling address must approve this contract to spend its DAI for this function to succeed. As the amount of input DAI is variable,
+    /// the calling address will need to approve for a slightly higher amount, anticipating some variance.
+    /// @param amountOut The exact amount of WETH9 to receive from the swap.
+    /// @param amountInMaximum The amount of DAI we are willing to spend to receive the specified amount of WETH9.
+    /// @return amountIn The amount of DAI actually spent in the swap.
+    function swapExactOutputSingle(uint256 amountOut, uint256 amountInMaximum) external returns (uint256 amountIn) {
+        // Transfer the specified amount of DAI to this contract.
+        TransferHelper.safeTransferFrom(DAI, msg.sender, address(this), amountInMaximum);
+
+        // Approve the router to spend the specified `amountInMaximum` of DAI.
+        // In production, you should choose the maximum amount to spend based on oracles or other data sources to achieve a better swap.
+        TransferHelper.safeApprove(DAI, address(swapRouter), amountInMaximum);
+
+        ISwapRouter.ExactOutputSingleParams memory params =
+            ISwapRouter.ExactOutputSingleParams({
+                tokenIn: DAI,
+                tokenOut: WETH9,
+                fee: poolFee,
+                recipient: msg.sender,
+                deadline: block.timestamp,
+                amountOut: amountOut,
+                amountInMaximum: amountInMaximum,
+                sqrtPriceLimitX96: 0
+            });
+
+        // Executes the swap returning the amountIn needed to spend to receive the desired amountOut.
+        amountIn = swapRouter.exactOutputSingle(params);
+
+        // For exact output swaps, the amountInMaximum may not have all been spent.
+        // If the actual amount spent (amountIn) is less than the specified maximum amount, we must refund the msg.sender and approve the swapRouter to spend 0.
+        if (amountIn < amountInMaximum) {
+            TransferHelper.safeApprove(DAI, address(swapRouter), 0);
+            TransferHelper.safeTransfer(DAI, msg.sender, amountInMaximum - amountIn);
+        }
+    }
+}
+```

@@ -1,0 +1,79 @@
+---
+title: OpenZeppelin Uniswap Hooks
+description: OpenZeppelin 提供的 Uniswap v4 模块化 Solidity hooks 和基础合约。
+---
+
+[OpenZeppelin Uniswap Hooks](https://docs.openzeppelin.com/uniswap-hooks) 是一个 Solidity 库，提供用于 Uniswap v4 hooks 的安全、模块化构件。它包含基础合约、可直接使用的 hooks 和实用工具，帮助团队基于经过审计的基础构件发布自定义池扩展。
+
+<Callout type="info">
+
+此库由 [OpenZeppelin](https://www.openzeppelin.com/) 维护，并非 Uniswap Labs 官方产品。此库按原样提供，不附带任何形式的保证，包括向后兼容性保证。在生产环境中使用任何版本前，请锁定版本并进行审计；升级前请查看发行说明。
+
+</Callout>
+
+## 提供的功能
+
+- **基础实现**：用于自定义记账、异步兑换和自定义曲线
+- **费用管理合约**：例如 `BaseDynamicFee`，可通过程序更新 LP 费用
+- **可直接使用的 hooks**：例如三明治攻击防护
+- **实用工具和库**：用于常见的 hook 开发模式
+
+## 安装
+
+```bash
+forge install OpenZeppelin/uniswap-hooks
+```
+
+在 `remappings.txt` 中添加 remapping：
+
+```text
+@openzeppelin/uniswap-hooks/=lib/uniswap-hooks/src/
+```
+
+## 快速入门
+
+下面的示例将 `BaseDynamicFee` 与 `Ownable` 配合使用，以便所有者在运行时更新 LP 费用。
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {BaseDynamicFee, IPoolManager, PoolKey} from "src/fee/BaseDynamicFee.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+
+/**
+ * @dev A hook that allows the owner to dynamically update the LP fee.
+ */
+contract DynamicLPFeeHook is BaseDynamicFee, Ownable {
+    uint24 public fee;
+
+    constructor(IPoolManager _poolManager) BaseDynamicFee(_poolManager) Ownable(msg.sender) {
+    }
+
+    /**
+     * @inheritdoc BaseDynamicFee
+     */
+    function _getFee(PoolKey calldata) internal view override returns (uint24) {
+        return fee;
+    }
+
+    /**
+     * @notice Sets the LP fee, denominated in hundredths of a bip.
+     */
+    function setFee(uint24 _fee) external onlyOwner {
+        fee = _fee;
+    }
+}
+```
+
+<Callout type="warn">
+
+`BaseDynamicFee.poke()` 可由任何人调用。如果你的费用逻辑依赖外部条件，请限制访问权限，或设计 `_getFee` 以抵御短期操纵。
+
+</Callout>
+
+## 资源
+
+- [文档](https://docs.openzeppelin.com/uniswap-hooks)
+- [GitHub 仓库](https://github.com/OpenZeppelin/uniswap-hooks)
+- [OpenZeppelin](https://www.openzeppelin.com/)

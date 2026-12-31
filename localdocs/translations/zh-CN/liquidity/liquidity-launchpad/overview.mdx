@@ -1,0 +1,175 @@
+---
+title: 流动性启动平台（CCA）概览
+sidebarTitle: 概览
+description: 了解 Uniswap 流动性启动平台如何利用 CCA 拍卖和策略，为 Uniswap v4 资金池启动流动性。
+keywords:
+  - 连续清算拍卖
+  - 流动性启动平台
+  - 价格发现
+  - submitBid
+  - 流动性引导
+faqs:
+  - question: 什么是连续清算拍卖（CCA）？
+    answer: |-
+      连续清算拍卖是 Uniswap 流动性启动平台采用的价格发现机制。它将统一价格拍卖推广到连续时间：代币会在整个拍卖期间出售给当前的活跃参与者；每个区块都会按照释放计划分配一部分供应量，并优先分配给最高出价的投标。由于投标会随时间自动分散，任何参与者都无法将需求集中在某个时间点，因此可以减少时机博弈和狙击。详情请参阅 CCA 概念页面。
+  - question: 如何在 CCA 中提交投标？
+    answer: |-
+      在拍卖合约上调用 submitBid 即可提交投标。投标主要包含两项内容：最高价格（你愿意支付的最高价格，必须严格高于当前清算价格）以及你出价的币种金额。任何买入的代币或退款币种都会发送到 owner 地址。完整流程请参阅“提交投标”指南。
+  - question: CCA 如何发现价格？
+    answer: |-
+      每笔投标最多愿意按某个最高价格购买代币，因此会有一个清算价格，使总需求恰好能买下全部待售代币。只有新投标加入时，这个均衡才会变化。每次提交投标时，拍卖都会遍历价格刻度，寻找仍有足够需求买下全部供应量的最高价格。该价格会成为此区块的清算价格，该区块内所有活跃参与者都按此价格支付。详细示例请参阅“价格发现”指南。
+  - question: 什么是清算价格？谁需要支付该价格？
+    answer: |-
+      清算价格是某个区块中所有活跃竞拍者都需要支付的同一价格，与统一价格拍卖中使用的概念相同。CCA 中的清算价格并非一次性得出，而是随时间逐步发现：每次新投标加入时，拍卖都会按需求仍能覆盖全部供应量的最高价格结算。当投标的最高价格低于清算价格时，该投标会从拍卖中移除。
+  - question: CCA 拍卖结束后，筹集的资金会如何处理？
+    answer: |-
+      拍卖完成清算状态并结算筹集的资金后，流动性策略会将收益迁移到 Uniswap v4 资金池。在示例流程中，达到配置的 migration block 后调用 migrate()，以初始化资金池及其中的流动性头寸；之后，参与者可以在 claim block 之后领取代币。这样就能将已完成的拍卖从价格发现阶段转入具有初始深度的活跃 v4 交易。详情请参阅“流动性策略”概念页面。
+---
+
+## 什么是 Uniswap 流动性启动平台？
+
+Uniswap 流动性启动平台是一个框架，利用透明的价格发现为 Uniswap v4 资金池启动初始流动性（参阅[白皮书](/whitepaper_cca.pdf)）。它将以下三种功能组合为一个可组合的流程：
+
+1. **价格发现**：使用新型连续清算拍卖（CCA）机制运行公平拍卖，以确定市场价格。
+2. **流动性引导**：根据发现的价格，自动将拍卖收益注入 Uniswap v4 资金池。
+3. **代币创建**（可选）：部署带元数据的新 ERC-20 代币，或集成现有代币。
+
+不同于依赖中心化做市商或利用时机优势的方法，该系统提供了开放机制，可在去中心化交易所中启动深度流动性。
+
+此系统支持组合使用，也可以扩展加入其他拍卖和策略实现。
+
+### 主要优势
+
+- **公平发现价格**：连续清算拍卖可减少时机博弈并改善价格发现。
+- **立即获得深度流动性**：从价格发现阶段转入活跃的 Uniswap v4 交易，并具有较大的初始深度。
+- **无需许可**：任何人都可以在没有准入把关的情况下启动流动性或参与价格发现。
+- **透明**：设置后，所有参数都不可更改。
+- **可组合**：模块化架构支持多种拍卖格式和分发策略。
+- **Gas 效率高**：通过 Permit2、multicall 和高效数据结构优化实现。
+
+## 核心组件
+
+Uniswap 流动性启动平台框架由三个协同组件构成：
+
+1. [Liquidity Launcher](https://github.com/Uniswap/liquidity-launcher) 负责协调分发和流动性部署。
+2. [Token Factory](https://github.com/Uniswap/uerc20-factory) 可选择创建带元数据的新 ERC-20 代币。
+3. **流动性策略**定义如何将拍卖结果迁移为资金池流动性。请参阅[自定义策略指南](/docs/liquidity/liquidity-launchpad/concepts/liquidity-strategies#writing-a-custom-strategy)。
+
+每个组件都支持组合使用和扩展，因此你可以自定义启动流程，同时保留清晰的链上行为。
+
+可通过 [Uniswap Launch Auction 页面](https://app.uniswap.org/liquidity/launch-auction?utm_medium=eco&utm_source=docs&utm_campaign=launch-auction-202606)自定义并启动代币拍卖。
+
+## 高层架构
+
+![Token Launcher 架构](./images/liquidity-launchpad.svg)
+
+架构和实现详情请参阅[流动性策略](/docs/liquidity/liquidity-launchpad/concepts/liquidity-strategies)和[部署信息](/docs/liquidity/liquidity-launchpad/deployments)。
+
+### 使用 Uniswap Web 应用启动拍卖
+
+通过 [Uniswap Launch Auction 页面](https://app.uniswap.org/liquidity/launch-auction?utm_medium=eco&utm_source=docs&utm_campaign=launch-auction-202606)，使用现有代币或新创建的代币配置并启动拍卖。界面会引导你完成以下三个步骤：
+
+1. **添加代币信息**：导入现有代币，或提供代币代码、项目名称、代币图片和启动网络等信息来创建新代币。
+2. **配置拍卖**：设置币种、供应量、拍卖时长等拍卖参数。
+3. **自定义资金池**：配置拍卖后的流动性设置，包括流动性提供者（LP）的分配和资金池参数。这有助于在拍卖结束后，从代币分发阶段过渡到可用的流动性。
+
+高级设置包括价格范围选择、自定义资金分配、身份要求和验证。
+
+如需审核并在[拍卖页面](https://app.uniswap.org/explore/auctions)上获得认证列表，请[申请认证列表](/cca)。
+
+### 示例流程
+
+如果你想手动配置并部署合约，可以使用以下示例流程：
+
+1. **准备代币**（可选）：创建或配置代币分发输入。
+2. **部署策略**：调用 `LiquidityLauncher.distributeToken()` 部署策略和拍卖合约。
+3. **拍卖完成**：CCA 完成清算状态和筹集资金的结算。
+4. **注入流动性**：在 `migrationBlock` 之后调用 `migrate()`，以初始化 Uniswap v4 资金池和流动性头寸。
+5. **迁移后**：参与者在 `claimBlock` 之后领取代币，策略和拍卖合约的余额则按配置提取。
+
+## 常见问题
+
+<details>
+  <summary>什么是连续清算拍卖（CCA）？</summary>
+
+  <FaqAnswer>
+
+  [连续清算拍卖](/docs/liquidity/liquidity-launchpad/concepts/cca)是 Uniswap 流动性启动平台采用的价格发现机制。它将统一价格拍卖推广到连续时间：代币会在整个拍卖期间出售给当前的活跃参与者；每个区块都会按照释放计划分配一部分供应量，并优先分配给最高出价的投标。
+
+  由于投标会随时间自动分散：
+
+  * 任何参与者都无法将需求集中在某个时间点。
+  * 出价时机不如估值重要。
+  * 狙击和最后时刻操纵会失去效果。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>如何在 CCA 中提交投标？</summary>
+
+  <FaqAnswer>
+
+  在拍卖合约上调用 `submitBid` 即可提交投标。投标主要包含两项内容：
+
+  * `maxPrice`：你愿意支付的最高价格，必须严格高于当前清算价格。
+  * `amount`：你出价的币种金额。
+
+  任何买入的代币或退款币种都会发送到 `owner` 地址。完整流程（包括函数签名和脚本示例）请参阅[提交投标](/docs/liquidity/liquidity-launchpad/guides/submit-bid)指南。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>CCA 如何发现价格？</summary>
+
+  <FaqAnswer>
+
+  每笔投标最多愿意按某个最高价格购买代币，因此会有一个清算价格，使总需求恰好能买下全部待售代币。只有新投标加入时，这个均衡才会变化。
+
+  每次提交投标时，拍卖都会遍历价格刻度，寻找仍有足够需求买下全部供应量的最高价格。该价格会成为此区块的清算价格，该区块内所有活跃参与者都按此价格支付。详细示例请参阅[价格发现](/docs/liquidity/liquidity-launchpad/guides/price-discovery)指南。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>什么是清算价格？谁需要支付该价格？</summary>
+
+  <FaqAnswer>
+
+  清算价格是某个区块中所有活跃竞拍者都需要支付的同一价格，与统一价格拍卖中使用的概念相同。CCA 中的清算价格并非一次性得出，而是随时间逐步发现。
+
+  每次新投标加入时，拍卖都会按需求仍能覆盖全部供应量的最高价格结算。当投标的最高价格低于清算价格时，该投标会从拍卖中移除。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>CCA 拍卖结束后，筹集的资金会如何处理？</summary>
+
+  <FaqAnswer>
+
+  拍卖完成清算状态并结算筹集的资金后，[流动性策略](/docs/liquidity/liquidity-launchpad/concepts/liquidity-strategies)会将收益迁移到 Uniswap v4 资金池。在示例流程中：
+
+  * 达到配置的 `migrationBlock` 后调用 `migrate()`，以初始化资金池和流动性头寸。
+  * 参与者在 `claimBlock` 之后领取代币。
+
+  这样就能将已完成的拍卖从价格发现阶段转入具有初始深度的活跃 v4 交易。
+
+  </FaqAnswer>
+
+</details>
+
+## 后续步骤
+
+- 阅读 [CCA 白皮书](/whitepaper_cca.pdf)
+- 了解[连续清算拍卖](/docs/liquidity/liquidity-launchpad/concepts/cca)机制
+- 使用[即时启动](/docs/liquidity/liquidity-launchpad/concepts/instant-launch)创建无需拍卖的资金池
+- 通过[代币工厂](/docs/liquidity/liquidity-launchpad/concepts/token-factory)创建代币（UERC20 和兼容 Superchain 的 USUPERC20）
+- 完整地址表和版本请参阅[部署信息](/docs/liquidity/liquidity-launchpad/deployments)
+- 正在 Uniswap 上构建启动平台？[提交你的启动平台](/launches)，申请在[启动项目页面](https://app.uniswap.org/launches)上接受审核
+- 使用 CCA 启动代币？可在[拍卖页面](https://app.uniswap.org/explore/auctions)上[申请认证列表](/cca)

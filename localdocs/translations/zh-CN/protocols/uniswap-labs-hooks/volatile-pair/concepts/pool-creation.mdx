@@ -1,0 +1,70 @@
+---
+title: 资金池创建与配置
+description: 了解 VolatilePair 资金池为何只能由 Uniswap Labs 创建，以及各资金池费用参数的存储位置。
+---
+
+## 资金池 key
+
+Uniswap v4 资金池由其 pool key 标识：两种货币、费用字段、tick 间距和 Hook。key 不同的资金池就是不同的资金池。
+
+对于动态费用 Hook，费用字段中存放的是一个标志。该标志告知 v4，费用由 Hook 在兑换时设置。
+
+## 费用参数
+
+VolatilePair 将每个资金池的费用参数存储在 Hook 的存储空间中，并以资金池 ID 为键。所有值都以 pip 为单位（`1_000_000` 表示 100%）。
+
+| 参数 | 说明 |
+| :--- | :--- |
+| `restingSpreadE6` | 买入侧永久费用与卖出侧永久费用之和，即平静区块中的价差。 |
+| `skewRateE6` | 每单位价格影响对应的永久费用步进。 |
+| `maxSkewStepE6` | 每个区块内最大的永久费用步进。 |
+| `maxSkewE6` | 任一方向的最高永久费用。 |
+| `restoreFractionE6` | 临时费用补回回跑方向永久费用降幅的比例。 |
+| `restoreThresholdE6` | 启用恢复部分所需的最低价格影响。 |
+| `backrunCaptureFractionE6` | 向回跑方向收取的价格变动比例。临时费用和区块内回跑附加费用都会使用该值。 |
+| `backrunThresholdE6` | 启用捕获部分所需的最低价格影响。 |
+| `midFadeRateE6` | 价格沿区块内变动方向前进时，区块内附加费用的增长率。 |
+| `maxMidFadeE6` | 最大延续变动区块内附加费用。 |
+
+`feeConfig(poolId)` 会返回资金池参数。`feeState(poolId)` 会返回当前费用状态。
+
+费用参数不属于 pool key。一个交易对、tick 间距和 Hook 共同标识一个采用单一配置的资金池。
+
+## 验证
+
+最高费用是 Hook 常量 `MAX_FEE_E6`，即 999,998 pip。每次写入配置时都会检查：
+
+- 静息价差不为零，且不超过最高费用的两倍。
+- `maxSkewE6` 在静息价差的一半至完整静息价差之间，且不超过最高费用。
+- `maxSkewStepE6` 不超过永久费用可变动区间的宽度。
+- `maxMidFadeE6` 不超过最高费用。
+- 捕获比例和恢复比例均不超过 100%，且两个阈值都低于 100%。
+
+`skewRateE6` 和 `midFadeRateE6` 没有上限。`maxSkewStepE6`、`maxMidFadeE6` 和最高费用会限制它们的影响。
+
+每次写入也会重置资金池的费用状态。两侧永久费用都会恢复为静息价差的一半，临时费用归零，下一笔兑换以当前资金池价格作为起始价格。
+
+## 资金池创建
+
+v4 对每个 pool key 只允许存在一个资金池。如果任何人都可以创建资金池，就可能有人抢在 Uniswap Labs 之前创建某个交易对的资金池并选择其费用设置。之后只有治理投票才能更改这些设置。
+
+为避免这种情况，除 Hook 自身以外的所有调用者都会在 Hook 的 `beforeInitialize` 回调中回滚。使用此 Hook 调用 `PoolManager.initialize` 会回滚。资金池通过 Hook 的 `initializePool` 函数创建。只有 Uniswap Labs Safe 持有可以调用此函数的角色。`initializePool` 会在一笔交易中验证费用配置、保存配置并创建资金池。
+
+## 角色
+
+| 操作 | 执行方 |
+| :--- | :--- |
+| 创建资金池并设置初始参数 | Uniswap Labs Safe |
+| 更改资金池参数 | Uniswap governance |
+| 升级 Hook | Uniswap governance |
+
+有关信任模型，请参阅 [VolatilePair 安全](/docs/protocols/uniswap-labs-hooks/volatile-pair/security)。
+
+## 一个 Hook 服务所有资金池
+
+Hook 的每个函数都会接收 pool key，因此一个部署即可服务所有交易对。每条链上都有一个 VolatilePair Hook 地址。参见[部署信息](/docs/protocols/uniswap-labs-hooks/volatile-pair/deployments)。
+
+## 后续阅读
+
+- [动态费用](/docs/protocols/uniswap-labs-hooks/volatile-pair/concepts/dynamic-fees)
+- [VolatilePair 部署](/docs/protocols/uniswap-labs-hooks/volatile-pair/deployments)

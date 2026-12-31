@@ -1,0 +1,157 @@
+---
+title: 铸造新头寸
+description: 通过代币授权、范围和头寸参数铸造新的 Uniswap v3 流动性头寸。
+---
+
+## 输入参数
+
+若要铸造新头寸，我们使用 `nonFungiblePositionManager` 并调用 `mint`。
+
+为便于演示，本示例将要铸造的代币数量写死。在生产环境中，这应当是用户可配置的函数参数。
+
+```solidity
+    /// @notice Calls the mint function defined in periphery, mints the same amount of each token. For this example we are providing 1000 DAI and 1000 USDC in liquidity
+    /// @return tokenId The id of the newly minted ERC721
+    /// @return liquidity The amount of liquidity for the position
+    /// @return amount0 The amount of token0
+    /// @return amount1 The amount of token1
+    function mintNewPosition()
+        external
+        returns (
+            uint256 tokenId,
+            uint128 liquidity,
+            uint256 amount0,
+            uint256 amount1
+        )
+    {
+        // For this example, we will provide equal amounts of liquidity in both assets.
+        // Providing liquidity in both assets means liquidity will be earning fees and is considered in-range.
+        uint256 amount0ToMint = 1000;
+        uint256 amount1ToMint = 1000;
+```
+
+## 调用 Mint
+
+此处我们授权 `nonfungiblePositionManager` 使用合约中的代币，然后填充 `MintParams` 结构体并赋给局部变量 `params`；调用 `mint` 时会将该变量传给 `nonfungiblePositionManager`。
+
+- 使用 `TickMath.MIN_TICK` 和 `TickMath.MAX_TICK` 可以在资金池的整个范围内提供流动性。它们对应的最小刻度为 `-887272`，最大刻度为 `887272`。这对 0.01% 资金池可以直接使用；其他资金池则需要使用对应的刻度间距。各资金池的刻度间距为 `0.01% == 1 tick spacing, 0.3% == 60 tick spacing, 0.05 == 10 tick spacing, 1% == 200 tick spacing`。因此，设置刻度间距不同的资金池时，所用刻度必须能被该间距整除。可以将资金池地址转换为合约类型并调用 `tickSpacing()` 来获取刻度间距。在生产环境中，你可能希望指定更集中的头寸，即在当前活跃刻度范围周围取 x 个此类刻度间距。
+
+```solidity
+    tickLower: (TickMath.MIN_TICK / tickSpacing) * tickSpacing,
+    tickUpper: (TickMath.MAX_TICK / tickSpacing) * tickSpacing,
+```
+
+- 本示例将 `amount0Min` 和 `amount1Min` 设为零，但在生产环境中这会造成漏洞。调用 `mint` 时若没有滑点保护，就容易受到抢跑攻击，导致 `mint` 调用以不准确的价格执行。
+- 为提高安全性，开发者需要实现滑点估算流程。
+
+- 请注意，此函数不会初始化尚不存在的资金池。
+
+```solidity
+        // Approve the position manager
+        TransferHelper.safeApprove(DAI, address(nonfungiblePositionManager), amount0ToMint);
+        TransferHelper.safeApprove(USDC, address(nonfungiblePositionManager), amount1ToMint);
+
+        INonfungiblePositionManager.MintParams memory params =
+            INonfungiblePositionManager.MintParams({
+                token0: DAI,
+                token1: USDC,
+                fee: poolFee,
+                tickLower: TickMath.MIN_TICK,
+                tickUpper: TickMath.MAX_TICK,
+                amount0Desired: amount0ToMint,
+                amount1Desired: amount1ToMint,
+                amount0Min: 0,
+                amount1Min: 0,
+                recipient: address(this),
+                deadline: block.timestamp
+            });
+
+        // Note that the pool defined by DAI/USDC and fee tier 0.3% must already be created and initialized in order to mint
+        (tokenId, liquidity, amount0, amount1) = nonfungiblePositionManager.mint(params);
+
+```
+
+## 更新存款映射并向调用地址退款
+
+现在可以调用我们之前在[配置合约](/docs/protocols/v3/guides/managing-liquidity/getting-started)中编写的内部函数。之后，可以将铸造后剩余的流动性退还给 `msg.sender`。
+
+```solidity
+        // Create a deposit
+        _createDeposit(msg.sender, tokenId);
+
+        // Remove allowance and refund in both assets.
+        if (amount0 < amount0ToMint) {
+            TransferHelper.safeApprove(DAI, address(nonfungiblePositionManager), 0);
+            uint256 refund0 = amount0ToMint - amount0;
+            TransferHelper.safeTransfer(DAI, msg.sender, refund0);
+        }
+
+        if (amount1 < amount1ToMint) {
+            TransferHelper.safeApprove(USDC, address(nonfungiblePositionManager), 0);
+            uint256 refund1 = amount1ToMint - amount1;
+            TransferHelper.safeTransfer(USDC, msg.sender, refund1);
+        }
+    }
+```
+
+## 完整示例
+
+```solidity
+    /// @notice Calls the mint function defined in periphery, mints the same amount of each token. For this example we are providing 1000 DAI and 1000 USDC in liquidity
+    /// @return tokenId The id of the newly minted ERC721
+    /// @return liquidity The amount of liquidity for the position
+    /// @return amount0 The amount of token0
+    /// @return amount1 The amount of token1
+    function mintNewPosition()
+        external
+        returns (
+            uint256 tokenId,
+            uint128 liquidity,
+            uint256 amount0,
+            uint256 amount1
+        )
+    {
+        // For this example, we will provide equal amounts of liquidity in both assets.
+        // Providing liquidity in both assets means liquidity will be earning fees and is considered in-range.
+        uint256 amount0ToMint = 1000;
+        uint256 amount1ToMint = 1000;
+
+        // Approve the position manager
+        TransferHelper.safeApprove(DAI, address(nonfungiblePositionManager), amount0ToMint);
+        TransferHelper.safeApprove(USDC, address(nonfungiblePositionManager), amount1ToMint);
+
+        INonfungiblePositionManager.MintParams memory params =
+            INonfungiblePositionManager.MintParams({
+                token0: DAI,
+                token1: USDC,
+                fee: poolFee,
+                tickLower: TickMath.MIN_TICK,
+                tickUpper: TickMath.MAX_TICK,
+                amount0Desired: amount0ToMint,
+                amount1Desired: amount1ToMint,
+                amount0Min: 0,
+                amount1Min: 0,
+                recipient: address(this),
+                deadline: block.timestamp
+            });
+
+        // Note that the pool defined by DAI/USDC and fee tier 0.3% must already be created and initialized in order to mint
+        (tokenId, liquidity, amount0, amount1) = nonfungiblePositionManager.mint(params);
+
+        // Create a deposit
+        _createDeposit(msg.sender, tokenId);
+
+        // Remove allowance and refund in both assets.
+        if (amount0 < amount0ToMint) {
+            TransferHelper.safeApprove(DAI, address(nonfungiblePositionManager), 0);
+            uint256 refund0 = amount0ToMint - amount0;
+            TransferHelper.safeTransfer(DAI, msg.sender, refund0);
+        }
+
+        if (amount1 < amount1ToMint) {
+            TransferHelper.safeApprove(USDC, address(nonfungiblePositionManager), 0);
+            uint256 refund1 = amount1ToMint - amount1;
+            TransferHelper.safeTransfer(USDC, msg.sender, refund1);
+        }
+    }
+```

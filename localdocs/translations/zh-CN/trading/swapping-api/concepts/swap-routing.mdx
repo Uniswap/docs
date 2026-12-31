@@ -1,0 +1,29 @@
+---
+title: Uniswap API 中的兑换路由
+sidebarTitle: 兑换路由
+description: 使用 Uniswap API 路由字段选择协议路径，并为你的集成返回最高效的报价流程。
+---
+## 路由原则
+为获得合适的兑换路由，应仔细考虑通过 `/quote` 的 `protocols` 和 `routingPreference` 字段提交的取值。我们建议列出你愿意使用的所有 `protocols`，以指定期望的兑换路由，并将 `routingPreference` 字段留空。
+
+- `protocols` 字段用于指定报价会考虑哪些协议，以及最终可能通过哪些协议执行兑换。此字段的可能值为 `V2`、`V3`、`V4`、`UNISWAPX_V2` 和 `UNISWAPX_V3`
+- `routingPreference` 字段用于指定首选匹配策略。此字段的可能值为 `BEST_PRICE` 和 `FASTEST`
+
+有关 `protocols` 和 `routingPreference` 字段可用值及组合的完整信息，请参阅[通过 Uniswap API 兑换](/docs/trading/swapping-api/getting-started)。下方提供了摘要：
+
+## 路由结果
+
+- 如果只使用 Uniswap 协议资金池流动性进行兑换，请将 `protocols` 指定为 `V2`、`V3` 和/或 `V4`。
+- 如果只使用 UniswapX 协议流动性进行兑换，请将 `protocols` 指定为 `UNISWAPX_V2` **或** `UNISWAPX_V3`。请注意，同一请求不能指定多个 UniswapX 协议。
+- 要执行包装、解包或桥接操作，请不要指定 `protocols` 或 `routingPreference` 的值。请注意，UniswapX 协议完全不支持包装或解包；如果 `protocols` 设为任意 UniswapX 协议时请求包装或解包，请求会失败。
+- 要根据当前输入，从所有协议或指定的有限 `protocols` 集合中获取最高效的路由，请将 `routingPreference` 设为 `BEST_PRICE`。
+- 要从所有协议或指定的有限 `protocols` 集合中获取最快的报价，请将 `routingPreference` 设为 `FASTEST`。（请注意，这不会考虑 UniswapX 协议提供的私有流动性。）
+
+## 跨链路由
+
+会更换代币的跨链交易无法通过单次兑换完成结算。API 提供以下两种需选择启用的方式：
+
+- 通过一次存入发起[桥接兑换](/docs/trading/swapping-api/concepts/bridge-swaps)（`"routing": "BRIDGE_SWAP"`）。通过 `x-bridge-swap-enabled: true` 和 `bridgeProviders` 中的 `RELAY` 启用。
+- 使用[链式操作](/docs/trading/swapping-api/concepts/chained-actions)（`"routing": "CHAINED"`），通过 `/plan` 端点按顺序执行一系列步骤。通过 `x-chained-actions-enabled: true` 启用。
+
+请参阅[跨链兑换](/docs/trading/swapping-api/concepts/cross-chain-swaps)，比较这两种方式并选择一种。

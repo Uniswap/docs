@@ -1,0 +1,312 @@
+---
+title: v4 查询示例
+description: 从 Uniswap v4 subgraph 获取分析数据的 GraphQL 查询示例。
+---
+
+本指南通过编写 subgraph GraphQL 查询，介绍如何查询 Uniswap v4 分析数据。你可以获取以下数据点：
+
+- [头寸详情](#general-position-data)
+- 资金池的[当前流动性](#pool-data)
+- [某一天的交易量](#historical-global-data)
+
+要运行查询，请将其复制并粘贴到 [v4 explorer](https://thegraph.com/explorer/subgraphs/DiYPVdygkfjDWhbxGSqAQxwBKmfKnkWQojqeM2rkLb3G?view=Query&chain=arbitrum-one)，以获取最新数据。
+
+## 全局数据
+
+全局数据是指整个 Uniswap v4 协议的数据点，例如总锁定价值、已部署资金池总数和交易总笔数。
+
+要查询全局数据，请传入 PoolManager 地址 `0x000000000004444c5dc75cb358380d2e3de08a90`，并选择所需字段。完整字段列表见 [poolManager schema](https://github.com/Uniswap/v4-subgraph/blob/main/schema.graphql#L1)。所有受支持链的 PoolManager 地址列在[部署](/docs/protocols/v4/deployments)部分。
+
+### 当前全局数据
+
+查询资金池总数、交易笔数，以及以美元和 ETH 计的总交易量示例：
+
+```graphql
+{
+  poolManager(id: "0x000000000004444c5dc75cb358380d2e3de08a90") {
+    poolCount
+    txCount
+    totalVolumeUSD
+    totalVolumeETH
+  }
+}
+```
+
+### 全局历史数据
+
+也可以指定区块号来查询历史数据。
+
+```graphql
+{
+  poolManager(
+    id: "0x000000000004444c5dc75cb358380d2e3de08a90"
+    block: { number: 22451931 }
+  ) {
+    poolCount
+    txCount
+    totalVolumeUSD
+    totalVolumeETH
+  }
+}
+```
+
+## 资金池数据
+
+要获取某个资金池的数据，请传入资金池地址。完整字段见 [Pool schema](https://github.com/Uniswap/v4-subgraph/blob/main/schema.graphql#L76)，并可根据需要调整查询字段。
+
+### 一般资金池查询
+
+以下查询会返回 ETH-USDC 资金池的 feeTier、现货价格和流动性。
+
+```graphql
+{
+  pool(id: "0x21c67e77068de97969ba93d4aab21826d33ca12bb9f565d8496e8fda8a82ca27") {
+    tick
+    token0 {
+      symbol
+      id
+      decimals
+    }
+    token1 {
+      symbol
+      id
+      decimals
+    }
+    feeTier
+    sqrtPrice
+    liquidity
+  }
+}
+```
+
+### 所有可能的资金池
+
+每次最多可以查询 1000 项。要获取所有资金池，可以通过循环使用 skip 变量。也可以像下面这样设置 skip，查询前 1000 个之外的资金池。
+
+### 跳过前 1000 个资金池
+
+本查询设置 skip 值，并返回前 1000 个结果之后的前 10 条记录。
+
+```graphql
+{
+  pools(first: 10, skip: 1000) {
+    id
+    token0 {
+      id
+      symbol
+    }
+    token1 {
+      id
+      symbol
+    }
+  }
+}
+```
+
+### 创建 skip 变量
+
+下面的查询会设置一个 skip 变量。在你选择的语言和环境中，可以通过循环每次查询 1000 个资金池，并让 skip 每次增加 1000，直到返回所有资金池结果。
+
+可以参考我们的界面中的[此示例](https://github.com/Uniswap/v3-info/blob/770a05dc1a191cf229432ebc43c1f2ceb3666e3b/src/data/pools/chartData.ts#L14)；它以类似方式处理 poolDayData。
+
+<Callout type="note">
+此查询无法在 Graph Explorer 中运行；它更接近通过 Apollo 等 GraphQL 中间件执行的查询结构。
+</Callout>
+
+```graphql
+query pools($skip: Int!) {
+  pools(first: 1000, skip: $skip, orderDirection: asc) {
+    id
+    sqrtPrice
+    token0 {
+      id
+    }
+    token1 {
+      id
+    }
+  }
+}
+```
+
+### 流动性最高的资金池
+
+获取流动性最高的前 1000 个资金池。也可以用类似设置按兑换笔数或交易量等其他变量排序。
+
+```graphql
+{
+  pools(first: 1000, orderBy: liquidity, orderDirection: desc) {
+    id
+  }
+}
+```
+
+### 资金池每日汇总数据
+
+本查询返回 UNI-ETH 资金池从指定时间戳开始的前 10 天每日汇总数据。有关计算 `poolId` 的方法，请参阅 [PoolId Library](https://github.com/Uniswap/v4-core/blob/main/src/types/PoolId.sol)。
+
+```graphql
+{
+  poolDayDatas(
+    first: 10
+    orderBy: date
+    where: {
+      pool: "0x21c67e77068de97969ba93d4aab21826d33ca12bb9f565d8496e8fda8a82ca27"
+      date_gt: 1735689600
+    }
+  ) {
+    date
+    liquidity
+    sqrtPrice
+    token0Price
+    token1Price
+    volumeToken0
+    volumeToken1
+  }
+}
+```
+
+## 兑换数据
+
+### 一般兑换数据
+
+要查询某笔兑换，请传入交易哈希、`-` 和该交易数组中 swaps 的索引。完整字段见 [Swap schema](https://github.com/Uniswap/v4-subgraph/blob/main/schema.graphql#L186)。
+
+此查询会获取指定兑换的发送方、金额、交易数据、时间戳和代币信息。
+
+```graphql
+{
+  swap(id: "0x0000329e0d864d8e7c93627b76f6b5b99bd776cb18d9f8829e7da469f563e7d4-212") {
+    sender
+    amount0
+    amount1
+    transaction {
+      id
+      blockNumber
+      gasUsed
+      gasPrice
+    }
+    timestamp
+    token0 {
+      id
+      symbol
+    }
+    token1 {
+      id
+      symbol
+    }
+  }
+}
+```
+
+### 某个资金池中的近期兑换
+
+可以设置 `where` 字段，按资金池地址筛选兑换数据。本例按时间戳排序，获取 ETH-USDT 资金池中的多笔兑换数据。
+
+```graphql
+{
+  swaps(
+    orderBy: timestamp
+    orderDirection: desc
+    where: {
+      pool: "0x21c67e77068de97969ba93d4aab21826d33ca12bb9f565d8496e8fda8a82ca27"
+    }
+  ) {
+    pool {
+      token0 {
+        id
+        symbol
+      }
+      token1 {
+        id
+        symbol
+      }
+    }
+    sender
+    amount0
+    amount1
+  }
+}
+```
+
+## 代币数据
+
+输入代币合约地址即可获取代币数据。可以查询存在于至少一个 Uniswap v4 资金池中的任意代币。输出会汇总包含该代币的所有 v4 资金池数据。
+
+### 一般代币数据
+
+此查询获取 UNI 代币的小数位数、符号、名称、资金池数量和美元交易量。所有可查询字段见完整的 [Token schema](https://github.com/Uniswap/v4-subgraph/blob/main/schema.graphql#L37)。
+
+```graphql
+{
+  token(id: "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984") {
+    symbol
+    name
+    decimals
+    volumeUSD
+    poolCount
+  }
+}
+```
+
+### 代币每日汇总数据
+
+可以获取某个代币在 24 小时周期内的汇总数据。本查询按从早到晚的顺序，获取 UNI 代币 10 天的 24 小时交易量数据。
+
+```graphql
+{
+  tokenDayDatas(
+    first: 10
+    where: { token: "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984" }
+    orderBy: date
+    orderDirection: asc
+  ) {
+    date
+    token {
+      id
+      symbol
+    }
+    volumeUSD
+  }
+}
+```
+
+### 所有代币
+
+与获取所有资金池类似，可以使用 skip 获取所有代币。
+
+<Callout type="note">
+此查询无法在 Graph Explorer 中运行；它更接近通过 Apollo 等 GraphQL 中间件执行的查询结构。
+</Callout>
+
+```graphql
+query tokens($skip: Int!) {
+  tokens(first: 1000, skip: $skip) {
+    id
+    symbol
+    name
+  }
+}
+```
+
+## 头寸数据
+
+### 一般头寸数据
+
+要获取特定头寸的数据，请输入 NFT tokenId。本查询获取 tokenId 为 3 的头寸的 subscriptions、unsubscriptions 和 transfers。所有字段见完整的 [Position schema](https://github.com/Uniswap/v4-subgraph/blob/main/schema.graphql#416)。
+
+```graphql
+{
+  position(id: 3) {
+    id
+    subscriptions {
+      id
+    }
+    unsubscriptions {
+      id
+    }
+    transfers {
+      id
+    }
+  }
+}
+```

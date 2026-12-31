@@ -1,0 +1,34 @@
+---
+title: 'Guidestar 路由 Beta 版'
+description: '发布于：2026 年 10 月 22 日'
+type: changelog
+datePublished: '2026-10-22'
+---
+
+Uniswap 全新路由引擎 Guidestar 现已通过 API 的 `/quote` 端点提供 Beta 版。
+
+**有哪些变化？**
+
+在 `/quote` 请求中添加两个标头即可选择使用 Guidestar 路由：`x-api-experimental: true` 和 `x-universal-router-swapsteps: true`。请求正文无需更改。Beta 期间，Guidestar 支持在 Ethereum（1）、Base（8453）和 Robinhood Chain（4663）上进行同链 `EXACT_INPUT` 兑换。
+
+Guidestar 报价的响应结构与标准 `CLASSIC` 报价相同，但有以下三处差异：
+
+| 字段 | Guidestar 报价 |
+| --- | --- |
+| `quote.swapSteps` | 新增数组，按执行顺序描述 Universal Router 兑换步骤 |
+| `quote.route` | 空数组（`[]`） |
+| `quote.routeString` | 面向调试的自由格式摘要文本，不是标准路径格式 |
+
+Guidestar 请求不会回退到标准路由。超出支持范围的请求会返回 HTTP 400 `InputValidationError`；Guidestar 无法完成路由的受支持请求会返回 HTTP 404。Beta 期间，建议并行请求 Guidestar 路由和标准路由，以免错过报价。
+
+**为什么要做这些更改？**
+
+与标准路由相比，Guidestar 返回报价的延迟更低，执行质量更高。Guidestar 报价通过与标准报价相同的 Universal Router 和 Permit2 合约执行。
+
+**我需要做什么？**
+
+无需更改。不带新标头的请求会继续使用标准路由。
+
+要试用 Guidestar，请在受支持的 `/quote` 请求中添加这两个标头。如果你读取 `route` 或 `routeString` 来显示或验证报价，请针对 Guidestar 报价改用 `swapSteps`。如果 Guidestar 请求返回错误，请去掉这两个标头后重试，以获取标准报价。`/swap` 请求无需更改。
+
+有关集成详情、支持的请求和错误处理，请参阅 [Guidestar 路由](/docs/trading/swapping-api/amm-vs-uniswapx-routing#guidestar-routing-beta)。有关 Guidestar 的更多信息，请参阅 [Guidestar Github](https://github.com/Uniswap/guidestar-public)。

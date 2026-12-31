@@ -1,0 +1,52 @@
+---
+title: 即时启动
+description: 了解即时启动如何创建 Uniswap v4 资金池，并将全部代币供应量作为单边头寸投入资金池。
+---
+
+## 工作原理
+
+与其他策略相同，可通过 `LiquidityLauncher.distributeToken()` 调用 [InstantLaunchStrategy](https://github.com/Uniswap/liquidity-launcher/blob/main/src/strategies/InstantLaunchStrategy.sol)。它会在一笔交易中执行以下操作：
+
+1. 从 [Liquidity Launcher](https://github.com/Uniswap/liquidity-launcher/blob/main/src/LiquidityLauncher.sol) 提取全部代币供应量到策略合约
+2. 使用策略的固定参数，初始化一个无 Hook 的 Uniswap v4 资金池，将原生 ETH 与代币配对
+3. 铸造一个单边头寸，将全部代币供应量存入其中
+4. 如果部署该即时启动策略合约时提供了 [BeneficiaryVault](https://github.com/Uniswap/liquidity-launcher/blob/main/src/periphery/BeneficiaryVault.sol) 地址，则在 `configData` 中的 `InstantLaunchConfig` 结构体里注册指定的费用受益方
+5. 将头寸转移给 [FeeSplitter](https://github.com/Uniswap/liquidity-launcher/blob/main/src/periphery/FeeSplitter.sol)。FeeSplitter 会永久持有该头寸，并且只允许收取手续费或增加头寸规模
+
+启动后，代币可立即在该资金池中交易。
+
+## 固定代币和启动参数
+
+在创建资金池之前，策略会调用 `token.totalSupply()` 和 `token.decimals()`，确认其返回值符合所需启动参数。所有资金池参数在策略部署时固定，因此从某个即时启动部署中进行的每次启动都会使用相同参数。
+
+| 参数 | 值 |
+| -------------- | ----------------------------------- |
+| 总供应量 | 1,000,000,000（18 位小数） |
+| 资金池 | 原生 ETH / 代币，无 Hook |
+| LP 手续费 | 0.25%（`2500`） |
+| Tick 间距 | 25 |
+| 头寸范围 | `MIN_LAUNCH_TICK` 到 `initialTick` |
+| `initialTick` | 在策略部署时固定 |
+
+## LP 手续费
+
+LP 手续费会累积到启动头寸中；该头寸由 `FeeSplitter` 持有，且无法转出。任何人都可以收取手续费。收取的金额会按照部署时设置且不可变的份额进行拆分；原生代币侧和代币侧分别设置基点比例。
+
+- **[UERC20BeneficiaryVault](https://github.com/Uniswap/liquidity-launcher/blob/main/src/periphery/UERC20BeneficiaryVault.sol)** 持有创建者所得的份额。注册时会铸造一个可转让的 ERC-721；只有持有者可以领取。注册不必在启动时完成：领取未注册头寸的费用会为其自动注册，但调用方必须与代币的 graffiti 相符。
+- **[CompoundingClaimRecipient](https://github.com/Uniswap/liquidity-launcher/blob/main/src/periphery/CompoundingClaimRecipient.sol)** 允许任何调用方通过实现 [IClaimExecutor](https://github.com/Uniswap/liquidity-launcher/blob/main/src/interfaces/IClaimExecutor.sol) 的合约，将已收取的兑换手续费复投到锁定头寸中。请参阅[收取并复投手续费](/docs/liquidity/liquidity-launchpad/guides/collect-and-compound-fees)。
+- **[BuybackAndBurnClaimRecipient](https://github.com/Uniswap/liquidity-launcher/blob/main/src/periphery/BuybackAndBurnClaimRecipient.sol)** 会累积分配给它的手续费份额，并向任何销毁固定数量代币的调用方释放这些手续费。请参阅[回购并销毁](/docs/liquidity/liquidity-launchpad/guides/buyback-and-burn)。
+
+## 与 CCA 的对比
+
+| | 即时启动 | CCA |
+| ----------------- | ------------------------- | ---------------------------------------- |
+| 价格 | 部署时固定 | 由拍卖发现 |
+| 启动资金 | 仅需代币 | 拍卖筹集的币种 |
+| 供应量 | 全部注入资金池 | 在拍卖和 LP 之间拆分 |
+| 头寸 | 恰好一个单边头寸 | 加权计划加全范围回退头寸 |
+
+## 后续步骤
+
+- [收取并复投手续费](/docs/liquidity/liquidity-launchpad/guides/collect-and-compound-fees)
+- [流动性策略](/docs/liquidity/liquidity-launchpad/concepts/liquidity-strategies)
+- [部署信息](/docs/liquidity/liquidity-launchpad/deployments)

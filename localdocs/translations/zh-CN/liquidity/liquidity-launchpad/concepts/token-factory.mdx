@@ -1,0 +1,158 @@
+---
+title: 代币工厂
+description: 在 Uniswap 流动性启动平台流程中，用于创建新 UERC20 和兼容 Superchain 的 USUPERC20 代币的代币工厂。
+---
+
+流动性启动平台支持在创建新的 CCA 拍卖或流动性策略的同一流程中创建新代币。
+
+[`uerc20-factory`](https://github.com/Uniswap/uerc20-factory) 代码库中包含两个代币工厂：UERC20Factory 和 USUPERC20Factory。
+
+## 用法
+
+所有代币工厂都必须实现 `ITokenFactory` 接口。
+
+```solidity
+interface ITokenFactory {
+    /// @notice Creates a new token contract
+    /// @param name          The ERC20-style name of the token.
+    /// @param symbol        The ERC20-style symbol of the token.
+    /// @param decimals      The number of decimal places for the token.
+    /// @param initialSupply The initial supply to mint upon creation.
+    /// @param recipient     The recipient of the initial supply.
+    /// @param data          Additional factory-specific data required for token creation.
+    /// @param graffiti      Additional data to be included in the token's salt
+    /// @return tokenAddress The address of the newly created token.
+    function createToken(
+        string calldata name,
+        string calldata symbol,
+        uint8 decimals,
+        uint256 initialSupply,
+        address recipient,
+        bytes calldata data,
+        bytes32 graffiti
+    ) external returns (address tokenAddress);
+}
+```
+
+其他数据（例如代币图片、URL 等）可以放入 `data` 参数，供代币工厂使用。`graffiti` 参数的作用类似于 [CREATE2 salt](https://eips.ethereum.org/EIPS/eip-1014)。它会参与生成代币地址，因此不同调用方使用相同的工厂输入也会生成不同的部署地址。这对于证明代币是以特定方式分发的情况尤其有用。
+
+## [UERC20Factory](https://github.com/Uniswap/uerc20-factory/blob/main/src/factories/UERC20Factory.sol)
+
+_建议用于 Ethereum 主网及其他非 Superchain 网络_
+
+[UERC20](https://github.com/Uniswap/uerc20-factory/blob/main/src/tokens/UERC20.sol) 代币是 [ERC20](https://eips.ethereum.org/EIPS/eip-20) 标准的扩展。
+
+最显著的实现差异是，UERC20 代币不接收任何构造函数参数，而是从部署它们的工厂合约中读取这些参数。这样工厂便能更灵活、更可控地生成代币地址。
+
+UERC20 代币还带有一个元数据结构体，可用于存储代币的其他信息。
+
+```solidity
+struct UERC20Metadata {
+    string description;
+    string website;
+    string image;
+}
+
+UERC20Metadata memory metadata;
+bytes memory data = abi.encode(metadata);
+```
+
+该元数据会经过 ABI 编码，并设置在 `createToken` 函数的 `data` 参数中。如果不想设置元数据，请传入由空字符串组成的编码结构体。
+
+## [USUPERC20Factory](https://github.com/Uniswap/uerc20-factory/blob/main/src/factories/USUPERC20Factory.sol)
+
+_仅支持 Superchain 网络_
+
+[USUPERC20](https://github.com/Uniswap/uerc20-factory/blob/main/src/tokens/USUPERC20.sol) 代币扩展了 [ERC20](https://eips.ethereum.org/EIPS/eip-20) 标准，并兼容 Superchain 跨链互操作。详情请参阅 [Superchain ERC20 文档](https://docs.optimism.io/app-developers/tutorials/tokens/custom-superchain-erc20)。
+
+这些代币通过 [IERC7802](https://eips.ethereum.org/EIPS/eip-7802) 接口实现了 `crosschainMint` 和 `crosschainBurn` 函数：
+
+```solidity
+/// @notice Reverts if the caller is not the Superchain Token Bridge
+modifier onlySuperchainTokenBridge() {
+    if (msg.sender != Predeploys.SUPERCHAIN_TOKEN_BRIDGE) {
+        revert NotSuperchainTokenBridge(msg.sender, Predeploys.SUPERCHAIN_TOKEN_BRIDGE);
+    }
+    _;
+}
+
+/// @inheritdoc IERC7802
+function crosschainMint(address _to, uint256 _amount) external onlySuperchainTokenBridge {
+    if (_to == address(0)) {
+        revert RecipientCannotBeZeroAddress();
+    }
+    _mint(_to, _amount);
+
+    emit CrosschainMint(_to, _amount, msg.sender);
+}
+
+/// @inheritdoc IERC7802
+function crosschainBurn(address _from, uint256 _amount) external onlySuperchainTokenBridge {
+    _burn(_from, _amount);
+
+    emit CrosschainBurn(_from, _amount, msg.sender);
+}
+```
+
+要通过工厂创建新的 USUPERC20 代币，请传入 `ITokenFactory` 接口中定义的所有必需参数，以及按以下方式编码的 `data` 参数：
+
+```solidity
+struct UERC20Metadata {
+    string description;
+    string website;
+    string image;
+}
+
+UERC20Metadata memory metadata;
+bytes memory data = abi.encode(homeChainId, creator, metadata);
+```
+
+`homeChainId` 是创建代币所在网络的链 ID。`creator` 是创建代币的账户。`metadata` 是代币的元数据（例如描述、网站、图片）。如果不想设置元数据，请传入由空字符串组成的编码结构体。
+
+以下是主链与其他 Superchain 网络之间的差异：
+
+- 代币元数据**仅**在主链上设置。
+- `createToken` 的交易发送方在主链上**必须**是 `creator`，在其他网络上则可以是任意账户。
+- 在其他网络上，`recipient` 和 `totalSupply` 可以为零。
+
+更多详情请参阅 [Superchain ERC20 文档](https://docs.optimism.io/app-developers/tutorials/tokens/custom-superchain-erc20)。
+
+## 在流动性启动平台中创建代币
+
+[LiquidityLauncher](https://github.com/Uniswap/liquidity-launcher/blob/main/src/LiquidityLauncher.sol) 合约支持在创建新 CCA 拍卖或流动性策略的同一流程中创建新代币。
+
+此操作通过 `createToken` 函数完成：
+
+```solidity
+/// @inheritdoc ILiquidityLauncher
+function createToken(
+    address factory,
+    string calldata name,
+    string calldata symbol,
+    uint8 decimals,
+    uint128 initialSupply,
+    address recipient,
+    bytes calldata tokenData
+) external override returns (address tokenAddress) {
+    if (recipient == address(0)) {
+        revert RecipientCannotBeZeroAddress();
+    }
+    tokenAddress = ITokenFactory(factory)
+        .createToken(name, symbol, decimals, initialSupply, recipient, tokenData, getGraffiti(msg.sender));
+
+    emit TokenCreated(tokenAddress);
+}
+
+/// @inheritdoc ILiquidityLauncher
+function getGraffiti(address originalCreator) public pure returns (bytes32 graffiti) {
+    graffiti = keccak256(abi.encode(originalCreator));
+}
+```
+
+`factory` 是要使用的代币工厂地址。`name`、`symbol`、`decimals`、`initialSupply` 和 `recipient` 与传给代币工厂 `createToken` 函数的参数相同。`tokenData` 是要传给代币工厂的数据。默认情况下，`graffiti` 会设为交易的 `msg.sender`，以防代币部署被抢先执行。
+
+建议使用内置的 `multicall` 函数，在一笔交易中部署并分发代币。
+
+已部署的工厂地址（UERC20Factory 和 USUPERC20Factory）请参阅[流动性启动平台部署信息](/docs/liquidity/liquidity-launchpad/deployments)页面。
+
+正在基于这些代币工厂构建启动平台？可[提交你的启动平台](/launches)，申请在 Uniswap 界面的[启动项目页面](https://app.uniswap.org/launches)上接受审核。

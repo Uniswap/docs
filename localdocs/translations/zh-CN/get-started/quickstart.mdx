@@ -1,0 +1,339 @@
+---
+title: "快速入门"
+description: 使用自定义链接、Uniswap API、SDK 或 Solidity，几分钟内在 Uniswap 上完成首次代币兑换。
+---
+
+Uniswap 提供多种将兑换功能集成到应用中的方式。选择哪种方式，取决于你对自定义能力、控制权和开发资源的具体需求。
+
+## 选择实现方式
+
+<ImplementationTabs>
+
+<ImplementationTab value="customlinking">
+
+| 适用场景 | 复杂度 | 完整指南 |
+| :--- | :--- | :--- |
+| 简单推荐 | 极低 | [自定义链接](/docs/trading/custom-interface-links) |
+
+使用 URL 查询参数将用户带到 Uniswap，并预先填入兑换设置。这适合简单推荐和轻量级集成。
+
+### 第 1 步：选择流程
+选择用户应进入的页面：`swap`、`add` 或 `remove`。
+
+### 第 2 步：构建并测试 URL
+设置所需参数，并确认链接打开后显示预期的预填值。
+
+```bash
+https://app.uniswap.org/#/swap?inputCurrency=ETH&field=input&value=1
+```
+
+### 第 3 步：将链接添加到产品中
+在行动号召（CTA）、营销活动或通知流程中使用该链接。
+
+### 接下来可以做什么
+
+- [开始使用自定义界面链接](/docs/trading/custom-interface-links)
+- [开始使用 API 兑换流程](/docs/trading/swapping-api/getting-started)
+
+</ImplementationTab>
+
+<ImplementationTab value="api">
+
+| 适用场景 | 复杂度 | 完整指南 |
+| :--- | :--- | :--- |
+| DApp、钱包、代理程序、机器人 | 低 | [Uniswap API](https://developers.uniswap.org/dashboard) |
+
+使用 Uniswap API 可以快速集成兑换功能，无需自行实现路由逻辑。
+
+### 第 1 步：获取 API 密钥
+在 [developers.uniswap.org/dashboard](https://developers.uniswap.org/dashboard/welcome?utm_medium=eco&utm_source=platform&utm_campaign=20260404-dev-platform&utm_content=callout&utm_term=self-serve) 创建 API 密钥。
+
+### 第 2 步：对请求进行身份验证
+所有请求都需要 API 密钥。
+
+```bash
+curl --request POST \
+  --url https://trade-api.gateway.uniswap.org/v1/quote \
+  --header 'x-api-key: YOUR_API_KEY' \
+  --header 'Content-Type: application/json' \
+  --header 'Accept: application/json' \
+  --data '{"tokenIn":"0x...","tokenOut":"0x...","amount":"1000000","type":"EXACT_INPUT","tokenInChainId":1,"tokenOutChainId":1,"swapper":"0x..."}'
+```
+
+### 第 3 步：请求报价
+调用 `/quote`，根据当前输入和预期输出获取最高效的路由。
+
+```typescript
+const response = await fetch('https://trade-api.gateway.uniswap.org/v1/quote', {
+  method: 'POST',
+  headers: {
+    'x-api-key': 'YOUR_API_KEY',
+    'Content-Type': 'application/json',
+    'Accept': 'application/json',
+  },
+  body: JSON.stringify({
+    tokenIn: '0x0000000000000000000000000000000000000000', // ETH
+    tokenOut: '0xdAC17F958D2ee523a2206206994597C13D831ec7', // USDT
+    tokenInChainId: 1,
+    tokenOutChainId: 1,
+    type: 'EXACT_INPUT',
+    amount: '1000000000000000000', // 1 ETH in wei
+    swapper: '0x...', // User wallet
+    slippageTolerance: 0.5, // 0.5%
+  }),
+})
+
+const quote = await response.json()
+```
+
+如果首次请求返回错误，请参阅[故障排除](/docs/trading/swapping-api/common-errors)。
+
+### 第 4 步：构建执行请求
+根据 `/quote` 返回的 `routing` 值选择下一个端点：
+
+```text
+DUTCH_V2, DUTCH_V3, PRIORITY -> call POST /order
+CLASSIC, WRAP, UNWRAP, BRIDGE -> call POST /swap
+```
+
+### 第 5 步：签名并提交
+对于 `POST /swap`，使用用户的钱包签名，并通过你的 RPC 提供商广播返回的交易。
+对于 `POST /order`，对订单负载签名并提交，然后使用 `GET /orders` 监控状态。
+你的应用仍需处理 nonce 策略、错误处理和状态跟踪。
+
+### 接下来可以做什么
+
+- [开始使用 API 兑换流程](/docs/trading/swapping-api/getting-started)
+- [实施端到端集成指南](/docs/trading/swapping-api/start-building/integration-guide)
+- [通过 WebSocket 实时传输代币价格](/docs/ecosystem/stream/guides/token-price)
+
+</ImplementationTab>
+
+<ImplementationTab value="sdk">
+
+| 适用场景 | 复杂度 | 完整指南 |
+| :--- | :--- | :--- |
+| 前端、脚本、自定义交互 | 中 | [Uniswap v4 SDK](/docs/sdks/v4/overview) |
+
+如果你希望在 TypeScript/JavaScript 中直接控制池配置、报价和 Universal Router 执行流程，请使用 v4 SDK。
+
+### 第 1 步：安装 SDK 软件包
+
+安装当前 v4 指南中使用的软件包：
+ 
+```bash
+npm install @uniswap/v4-sdk
+npm install @uniswap/sdk-core
+npm install @uniswap/universal-router-sdk
+```
+
+### 第 2 步：构建配置并获取报价
+
+使用 SDK 执行兑换前，先定义可复用的兑换配置，并通过 Quoter 模拟交易。
+
+首先创建一个 `CurrentConfig` 对象。至少应包含：
+- `poolKey`：标识池（`currency0`、`currency1`、`fee`、`tickSpacing`、`hooks`）
+- `zeroForOne`：兑换方向（例如 ETH -> USDC）
+- `amountIn`：精确输入金额
+- `amountOutMinimum`：可接受的最低输出金额（根据报价和滑点策略设置）
+- `hookData`：hook 负载（未使用时为 `0x00`）
+
+```typescript
+import { SwapExactInSingle } from '@uniswap/v4-sdk'
+import { parseUnits } from 'ethers'
+import { ETH_TOKEN, USDC_TOKEN } from './constants'
+
+export const CurrentConfig: SwapExactInSingle = {
+  poolKey: {
+    currency0: ETH_TOKEN.address,
+    currency1: USDC_TOKEN.address,
+    fee: 500,
+    tickSpacing: 10,
+    hooks: '0x0000000000000000000000000000000000000000',
+  },
+  zeroForOne: true, // ETH -> USDC
+  amountIn: parseUnits('1', ETH_TOKEN.decimals).toString(),
+  amountOutMinimum: '0', // TODO: replace with quote result minus slippage before production use
+  hookData: '0x00',
+}
+```
+
+然后使用 Quoter（callStatic）模拟兑换，在不发送交易的情况下获取预期输出：
+
+```typescript
+const quotedAmountOut = await quoterContract.callStatic.quoteExactInputSingle({
+  poolKey: CurrentConfig.poolKey,
+  zeroForOne: CurrentConfig.zeroForOne,
+  exactAmount: CurrentConfig.amountIn,
+  hookData: CurrentConfig.hookData,
+})
+```
+
+使用报价验证路由是否可行，并在执行前设置更安全的 `amountOutMinimum`。
+
+[获取报价](/docs/sdks/v4/guides/swapping/quoting)
+
+### 第 3 步：通过 Universal Router 执行
+
+使用 `V4Planner` 构建操作、对其编码，然后通过 Universal Router 执行。
+
+[执行单跳兑换](/docs/sdks/v4/guides/swapping/single-hop-swapping)
+
+### 第 4 步：添加授权和生产环境数据流
+
+对于 `ERC20` 兑换，请加入 `Permit2` 授权，并读取生产级别的 `pool/state` 数据。
+
+- [获取池数据](/docs/sdks/v4/guides/pool-data)
+- [创建池](/docs/sdks/v4/guides/create-pool)
+- [铸造头寸](/docs/sdks/v4/guides/managing-liquidity/position-minting)
+
+### 接下来可以做什么
+
+- [开始阅读 v4 SDK 概览](/docs/sdks/v4/overview)
+- [开始学习报价](/docs/sdks/v4/guides/swapping/quoting)
+- [执行首次单跳兑换](/docs/sdks/v4/guides/swapping/single-hop-swapping)
+
+</ImplementationTab>
+
+<ImplementationTab value="solidity">
+
+| 适用场景 | 复杂度 | 完整指南 |
+| :--- | :--- | :--- |
+| 链上集成、套利、协议逻辑 | 高 | [v4 兑换指南](/docs/protocols/v4/guides/swapping/swapping) |
+
+如果兑换执行必须在合约逻辑中以原子方式完成，并且你需要直接进行链上组合调用，请使用 Solidity。
+
+### 第 1 步：安装依赖并导入接口
+
+安装所需软件包：
+
+```bash
+forge install uniswap/v4-core
+forge install uniswap/v4-periphery
+forge install uniswap/permit2
+forge install uniswap/universal-router
+forge install OpenZeppelin/openzeppelin-contracts
+```
+然后导入 Uniswap 路由器接口：
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import { UniversalRouter } from "@uniswap/universal-router/contracts/UniversalRouter.sol";
+import { Commands } from "@uniswap/universal-router/contracts/libraries/Commands.sol";
+import { IV4Router } from "@uniswap/v4-periphery/src/interfaces/IV4Router.sol";
+import { Actions } from "@uniswap/v4-periphery/src/libraries/Actions.sol";
+import { IPermit2 } from "@uniswap/permit2/src/interfaces/IPermit2.sol";
+import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
+import { Currency } from "@uniswap/v4-core/src/types/Currency.sol";
+```
+
+### 第 2 步：设置合约
+
+创建一个保存 Universal Router 和 Permit2，并提供授权辅助函数的合约：
+
+```solidity
+contract V4SwapExample {
+    UniversalRouter public immutable router;
+    IPermit2 public immutable permit2;
+
+    constructor(address _router, address _permit2) {
+        router = UniversalRouter(payable(_router));
+        permit2 = IPermit2(_permit2);
+    }
+
+    function approveTokenWithPermit2(
+        address token,
+        uint160 amount,
+        uint48 expiration
+    ) external {
+        IERC20(token).approve(address(permit2), type(uint256).max);
+        permit2.approve(token, address(router), amount, expiration);
+    }
+}
+```
+
+### 第 3 步：构建兑换命令
+
+对 V4_SWAP 和 v4 操作（SWAP_EXACT_IN_SINGLE、SETTLE_ALL、TAKE_ALL）进行编码，然后执行：
+
+```solidity
+function swapExactInputSingle(
+    PoolKey calldata key,
+    bool zeroForOne,
+    uint128 amountIn,
+    uint128 minAmountOut,
+    uint256 deadline
+) external payable {
+    bytes memory commands = abi.encodePacked(uint8(Commands.V4_SWAP));
+
+    bytes memory actions = abi.encodePacked(
+        uint8(Actions.SWAP_EXACT_IN_SINGLE),
+        uint8(Actions.SETTLE_ALL),
+        uint8(Actions.TAKE_ALL)
+    );
+
+    bytes[] memory params = new bytes[](3);
+
+    params[0] = abi.encode(
+        IV4Router.ExactInputSingleParams({
+            poolKey: key,
+            zeroForOne: zeroForOne,
+            amountIn: amountIn,
+            amountOutMinimum: minAmountOut,
+            hookData: bytes("")
+        })
+    );
+
+    Currency inputCurrency = zeroForOne ? key.currency0 : key.currency1;
+    Currency outputCurrency = zeroForOne ? key.currency1 : key.currency0;
+
+    params[1] = abi.encode(inputCurrency, amountIn);
+    params[2] = abi.encode(outputCurrency, minAmountOut);
+
+    bytes[] memory inputs = new bytes[](1);
+    inputs[0] = abi.encode(actions, params);
+
+    router.execute{ value: msg.value }(commands, inputs, deadline);
+}
+```
+
+### 第 4 步：部署并测试
+
+```bash
+forge create src/V4SwapExample.sol:V4SwapExample \
+  --rpc-url $SEPOLIA_RPC \
+  --private-key $PRIVATE_KEY \
+  --constructor-args <UNIVERSAL_ROUTER_ADDRESS> <PERMIT2_ADDRESS>
+```
+
+然后进行测试：
+
+- 对 `ERC20` 输入调用 `approveTokenWithPermit2(...)`
+- 使用有效的 `PoolKey` 调用 `swapExactInputSingle(...)`
+- 验证 `tx` 和收到的输出
+
+<Callout type="warn" title="Gas 费用">
+链上兑换需要支付 gas。条件允许时，可以考虑使用 Uniswap API 和 UniswapX 进行免 gas 执行。
+</Callout>
+
+### 可选方式：使用 hooks 自定义兑换行为
+如果你的目标是扩展兑换行为本身（例如动态费用、兑换时预言机、限价订单或访问控制），请构建 Hook 合约，而不是只通过兑换执行进行路由。
+
+Hooks 可以在关键生命周期节点运行逻辑，例如：
+- `beforeSwap`
+- `afterSwap`
+
+### 接下来可以做什么
+
+- [开始阅读 v4 协议指南](/docs/protocols/v4/guides/getting-started)
+- [开始使用 v4 兑换集成](/docs/protocols/v4/guides/swapping/getting-started)
+- [开始使用 hooks](/docs/protocols/v4/guides/hooks/getting-started)
+
+</ImplementationTab>
+
+</ImplementationTabs>
+
+如需开发者支持，请通过 <HelpCenter>帮助表单</HelpCenter> 联系我们的团队。

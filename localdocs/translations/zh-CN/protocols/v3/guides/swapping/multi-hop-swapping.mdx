@@ -1,0 +1,240 @@
+---
+title: 多跳兑换
+description: 使用 exactInput 和 exactOutput 在 Uniswap v3 上实现多跳兑换。
+---
+
+以下示例实现了 v3 支持的两种多跳兑换方式。这些示例代码尚未达到生产就绪状态，且为便于学习而采用了简化实现。
+
+## 配置合约
+
+声明用于编译合约的 Solidity 版本，并启用 `abicoder v2`，以便对 calldata 中任意嵌套的数组和结构体进行编码与解码；执行兑换时会用到此功能。
+
+```solidity
+// SPDX-License-Identifier: GPL-2.0-or-later
+pragma solidity =0.7.6;
+pragma abicoder v2;
+```
+
+从 npm 安装的包中导入所需的两个合约。
+
+```solidity
+import '@uniswap/v3-periphery/contracts/interfaces/ISwapRouter.sol';
+import '@uniswap/v3-periphery/contracts/libraries/TransferHelper.sol';
+```
+
+创建名为 `SwapExamples` 的合约，并声明一个 `ISwapRouter` 类型的不可变公共变量 `swapRouter`。这样我们就可以调用 `ISwapRouter` 接口中的函数。
+
+```solidity
+contract SwapExamples {
+    ISwapRouter public immutable swapRouter;
+```
+
+在示例中将代币合约地址和资金池费率档位写死。在生产环境中，你可能会使用输入参数并将其传入内存变量，使合约能够针对每笔交易更改交互的资金池和代币；但为简化概念，此处将其写死。
+
+```solidity
+    address public constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
+    address public constant WETH9 = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
+    address public constant USDC = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
+
+    // For this example, we will set the pool fee to 0.3%.
+    uint24 public constant poolFee = 3000;
+
+    constructor(ISwapRouter _swapRouter) {
+        swapRouter = _swapRouter;
+    }
+```
+
+## 精确输入多跳兑换
+
+精确输入多跳兑换会用给定数量的输入代币换取尽可能多的输出代币，并且可以包含任意数量的中间兑换。
+
+### 输入参数
+
+- `path`：路径由一系列（`tokenAddress` - `fee` - `tokenAddress`）组成，这些变量用于计算兑换序列中各资金池的合约地址。多跳兑换路由器代码会据此自动找到正确的资金池，并在序列中的每个资金池执行所需兑换。
+- `recipient`：输出资产的接收地址。
+- `deadline`：超过此 Unix 时间后交易将回滚，用于防止交易延迟过久以及期间大幅价格波动概率增加。
+- `amountIn`：输入资产的数量。
+- `amountOutMin`：输出资产的最小数量；若实际数量低于此值，交易将回滚。为便于示例，我们将其设为 `0`。在生产环境中，需要使用 SDK 获取预期报价，或在更高级的抗操纵系统中使用链上价格预言机。
+
+### 调用函数
+
+```solidity
+    /// @notice swapExactInputMultihop swaps a fixed amount of DAI for a maximum possible amount of WETH9 through an intermediary pool.
+    /// For this example, we will swap DAI to USDC, then USDC to WETH9 to achieve our desired output.
+    /// @dev The calling address must approve this contract to spend at least `amountIn` worth of its DAI for this function to succeed.
+    /// @param amountIn The amount of DAI to be swapped.
+    /// @return amountOut The amount of WETH9 received after the swap.
+    function swapExactInputMultihop(uint256 amountIn) external returns (uint256 amountOut) {
+        // Transfer `amountIn` of DAI to this contract.
+        TransferHelper.safeTransferFrom(DAI, msg.sender, address(this), amountIn);
+
+        // Approve the router to spend DAI.
+        TransferHelper.safeApprove(DAI, address(swapRouter), amountIn);
+
+        // Multiple pool swaps are encoded through bytes called a `path`. A path is a sequence of token addresses and poolFees that define the pools used in the swaps.
+        // The format for pool encoding is (tokenIn, fee, tokenOut/tokenIn, fee, tokenOut) where tokenOut/tokenIn parameter is the shared token across the pools.
+        // Since we are swapping DAI to USDC and then USDC to WETH9 the path encoding is (DAI, 0.3%, USDC, 0.3%, WETH9).
+        ISwapRouter.ExactInputParams memory params =
+            ISwapRouter.ExactInputParams({
+                path: abi.encodePacked(DAI, poolFee, USDC, poolFee, WETH9),
+                recipient: msg.sender,
+                deadline: block.timestamp,
+                amountIn: amountIn,
+                amountOutMinimum: 0
+            });
+
+        // Executes the swap.
+        amountOut = swapRouter.exactInput(params);
+    }
+```
+
+## 精确输出多跳兑换
+
+精确输出兑换会使用数量不定的输入代币换取固定数量的输出代币。这是较少使用的多跳兑换方式。兑换代码基本相同，但有一个明显区别：`Path` 需要反向编码，因为精确输出兑换按相反顺序执行，以便沿交易链传递所需变量。
+
+### 输入参数
+
+- `path`：路径是一系列 `tokenAddress`、`Fee`、`tokenAddress`，并且_按相反顺序编码_。这些变量用于计算兑换序列中各资金池的合约地址。多跳兑换路由器代码会据此自动找到正确的资金池，并在序列中的每个资金池执行所需兑换。
+- `recipient`：输出资产的接收地址。
+- `deadline`：超过此 Unix 时间后交易将回滚，用于防止交易延迟过久以及期间大幅价格波动概率增加。
+- `amountOut`：所需的 WETH9 数量。
+- `amountInMaximum`：为换取指定数量的 WETH9，愿意兑换的 DAI 最大数量。
+
+### 调用函数
+
+```solidity
+    /// @notice swapExactOutputMultihop swaps a minimum possible amount of DAI for a fixed amount of WETH through an intermediary pool.
+    /// For this example, we want to swap DAI for WETH9 through a USDC pool but we specify the desired amountOut of WETH9. Notice how the path encoding is slightly different in for exact output swaps.
+    /// @dev The calling address must approve this contract to spend its DAI for this function to succeed. As the amount of input DAI is variable,
+    /// the calling address will need to approve for a slightly higher amount, anticipating some variance.
+    /// @param amountOut The desired amount of WETH9.
+    /// @param amountInMaximum The maximum amount of DAI willing to be swapped for the specified amountOut of WETH9.
+    /// @return amountIn The amountIn of DAI actually spent to receive the desired amountOut.
+    function swapExactOutputMultihop(uint256 amountOut, uint256 amountInMaximum) external returns (uint256 amountIn) {
+        // Transfer the specified `amountInMaximum` to this contract.
+        TransferHelper.safeTransferFrom(DAI, msg.sender, address(this), amountInMaximum);
+        // Approve the router to spend  `amountInMaximum`.
+        TransferHelper.safeApprove(DAI, address(swapRouter), amountInMaximum);
+
+        // The parameter path is encoded as (tokenOut, fee, tokenIn/tokenOut, fee, tokenIn)
+        // The tokenIn/tokenOut field is the shared token between the two pools used in the multiple pool swap. In this case USDC is the "shared" token.
+        // For an exactOutput swap, the first swap that occurs is the swap which returns the eventual desired token.
+        // In this case, our desired output token is WETH9 so that swap happens first, and is encoded in the path accordingly.
+        ISwapRouter.ExactOutputParams memory params =
+            ISwapRouter.ExactOutputParams({
+                path: abi.encodePacked(WETH9, poolFee, USDC, poolFee, DAI),
+                recipient: msg.sender,
+                deadline: block.timestamp,
+                amountOut: amountOut,
+                amountInMaximum: amountInMaximum
+            });
+
+        // Executes the swap, returning the amountIn actually spent.
+        amountIn = swapRouter.exactOutput(params);
+
+        // If the swap did not require the full amountInMaximum to achieve the exact amountOut then we refund msg.sender and approve the router to spend 0.
+        if (amountIn < amountInMaximum) {
+            TransferHelper.safeApprove(DAI, address(swapRouter), 0);
+            TransferHelper.safeTransfer(DAI, msg.sender, amountInMaximum - amountIn);
+        }
+    }
+```
+
+## 完整合约
+
+```solidity
+// SPDX-License-Identifier: GPL-2.0-or-later
+pragma solidity =0.7.6;
+pragma abicoder v2;
+
+import '@uniswap/v3-periphery/contracts/libraries/TransferHelper.sol';
+import '@uniswap/v3-periphery/contracts/interfaces/ISwapRouter.sol';
+
+contract SwapExamples {
+    // For the scope of these swap examples,
+    // we will detail the design considerations when using
+    // `exactInput`, `exactInputSingle`, `exactOutput`, and  `exactOutputSingle`.
+
+    // It should be noted that for the sake of these examples, we purposefully pass in the swap router instead of inherit the swap router for simplicity.
+    // More advanced example contracts will detail how to inherit the swap router safely.
+
+    ISwapRouter public immutable swapRouter;
+
+    // This example swaps DAI/WETH9 for single path swaps and DAI/USDC/WETH9 for multi path swaps.
+
+    address public constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
+    address public constant WETH9 = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
+    address public constant USDC = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
+
+    // For this example, we will set the pool fee to 0.3%.
+    uint24 public constant poolFee = 3000;
+
+    constructor(ISwapRouter _swapRouter) {
+        swapRouter = _swapRouter;
+    }
+
+    /// @notice swapInputMultiplePools swaps a fixed amount of DAI for a maximum possible amount of WETH9 through an intermediary pool.
+    /// For this example, we will swap DAI to USDC, then USDC to WETH9 to achieve our desired output.
+    /// @dev The calling address must approve this contract to spend at least `amountIn` worth of its DAI for this function to succeed.
+    /// @param amountIn The amount of DAI to be swapped.
+    /// @return amountOut The amount of WETH9 received after the swap.
+    function swapExactInputMultihop(uint256 amountIn) external returns (uint256 amountOut) {
+        // Transfer `amountIn` of DAI to this contract.
+        TransferHelper.safeTransferFrom(DAI, msg.sender, address(this), amountIn);
+
+        // Approve the router to spend DAI.
+        TransferHelper.safeApprove(DAI, address(swapRouter), amountIn);
+
+        // Multiple pool swaps are encoded through bytes called a `path`. A path is a sequence of token addresses and poolFees that define the pools used in the swaps.
+        // The format for pool encoding is (tokenIn, fee, tokenOut/tokenIn, fee, tokenOut) where tokenOut/tokenIn parameter is the shared token across the pools.
+        // Since we are swapping DAI to USDC and then USDC to WETH9 the path encoding is (DAI, 0.3%, USDC, 0.3%, WETH9).
+        ISwapRouter.ExactInputParams memory params =
+            ISwapRouter.ExactInputParams({
+                path: abi.encodePacked(DAI, poolFee, USDC, poolFee, WETH9),
+                recipient: msg.sender,
+                deadline: block.timestamp,
+                amountIn: amountIn,
+                amountOutMinimum: 0
+            });
+
+        // Executes the swap.
+        amountOut = swapRouter.exactInput(params);
+    }
+
+    /// @notice swapExactOutputMultihop swaps a minimum possible amount of DAI for a fixed amount of WETH through an intermediary pool.
+    /// For this example, we want to swap DAI for WETH9 through a USDC pool but we specify the desired amountOut of WETH9. Notice how the path encoding is slightly different in for exact output swaps.
+    /// @dev The calling address must approve this contract to spend its DAI for this function to succeed. As the amount of input DAI is variable,
+    /// the calling address will need to approve for a slightly higher amount, anticipating some variance.
+    /// @param amountOut The desired amount of WETH9.
+    /// @param amountInMaximum The maximum amount of DAI willing to be swapped for the specified amountOut of WETH9.
+    /// @return amountIn The amountIn of DAI actually spent to receive the desired amountOut.
+    function swapExactOutputMultihop(uint256 amountOut, uint256 amountInMaximum) external returns (uint256 amountIn) {
+        // Transfer the specified `amountInMaximum` to this contract.
+        TransferHelper.safeTransferFrom(DAI, msg.sender, address(this), amountInMaximum);
+        // Approve the router to spend  `amountInMaximum`.
+        TransferHelper.safeApprove(DAI, address(swapRouter), amountInMaximum);
+
+        // The parameter path is encoded as (tokenOut, fee, tokenIn/tokenOut, fee, tokenIn)
+        // The tokenIn/tokenOut field is the shared token between the two pools used in the multiple pool swap. In this case USDC is the "shared" token.
+        // For an exactOutput swap, the first swap that occurs is the swap which returns the eventual desired token.
+        // In this case, our desired output token is WETH9 so that swap happens first, and is encoded in the path accordingly.
+        ISwapRouter.ExactOutputParams memory params =
+            ISwapRouter.ExactOutputParams({
+                path: abi.encodePacked(WETH9, poolFee, USDC, poolFee, DAI),
+                recipient: msg.sender,
+                deadline: block.timestamp,
+                amountOut: amountOut,
+                amountInMaximum: amountInMaximum
+            });
+
+        // Executes the swap, returning the amountIn actually spent.
+        amountIn = swapRouter.exactOutput(params);
+
+        // If the swap did not require the full amountInMaximum to achieve the exact amountOut then we refund msg.sender and approve the router to spend 0.
+        if (amountIn < amountInMaximum) {
+            TransferHelper.safeApprove(DAI, address(swapRouter), 0);
+            TransferHelper.safeTransfer(DAI, msg.sender, amountInMaximum - amountIn);
+        }
+    }
+}
+```

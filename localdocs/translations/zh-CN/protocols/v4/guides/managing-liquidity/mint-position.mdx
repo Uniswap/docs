@@ -1,0 +1,111 @@
+---
+title: 铸造头寸
+description: 使用 PositionManager 命令编码铸造新的 Uniswap v4 流动性头寸。
+---
+
+与 Uniswap v3 类似，流动性头寸以 ERC-721 代币的形式铸造，并依赖一个 *periphery* 合约。
+v4 的 `PositionManager` 合约将用于管理流动性。
+
+## 背景
+
+请注意，`PositionManager` 是基于命令的合约，集成方需要对命令及其对应参数进行编码。
+
+## 设置
+
+请参阅[设置指南](/docs/protocols/v4/guides/managing-liquidity/getting-started)
+
+## 指南
+
+以下是使用 *solidity* 铸造 v4 流动性头寸的分步指南。
+
+### 1. 导入并定义 `IPositionManager`
+
+```solidity
+import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
+
+// inside a contract, test, or foundry script:
+IPositionManager posm = IPositionManager(<address>);
+```
+
+### 2. 编码操作
+
+铸造头寸需要执行两个操作：
+
+* 铸造操作——创建流动性头寸
+* 结算代币对——由 msg.sender 支付的两种代币
+
+**如果提供 ETH 流动性，则需要执行第三个操作：**
+* sweep——取回发送到 position manager 的多余 ETH
+
+```solidity
+import {Actions} from "v4-periphery/src/libraries/Actions.sol";
+
+bytes memory actions = abi.encodePacked(uint8(Actions.MINT_POSITION), uint8(Actions.SETTLE_PAIR));
+
+// For ETH liquidity positions
+bytes memory actions = abi.encodePacked(uint8(Actions.MINT_POSITION), uint8(Actions.SETTLE_PAIR), uint8(Actions.SWEEP));
+```
+
+### 3. 编码参数
+
+```solidity
+bytes[] memory params = new bytes[](2); // new bytes[](3) for ETH liquidity positions
+```
+
+`MINT_POSITION` 操作需要以下参数：
+
+| 参数          | 类型      | 说明                                      |
+|--------------|-----------|-------------------------------------------|
+| `poolKey`    | _PoolKey_ | 要向其中添加流动性的池                    |
+| `tickLower`  | _int24_   | 头寸的下限 tick                           |
+| `tickUpper`  | _int24_   | 头寸的上限 tick                           |
+| `liquidity`  | _uint256_ | 要铸造的流动性单位数量                    |
+| `amount0Max` | _uint128_ | msg.sender 愿意支付的 currency0 最大数量  |
+| `amount1Max` | _uint128_ | msg.sender 愿意支付的 currency1 最大数量  |
+| `recipient`  | _address_ | 接收流动性头寸（ERC-721）的地址            |
+| `hookData`   | _bytes_   | 转发给 hook 函数的任意数据                 |
+
+```solidity
+Currency currency0 = Currency.wrap(<tokenAddress1>); // tokenAddress1 = 0 for native ETH
+Currency currency1 = Currency.wrap(<tokenAddress2>);
+PoolKey poolKey = PoolKey(currency0, currency1, 3000, 60, IHooks(hook));
+
+params[0] = abi.encode(poolKey, tickLower, tickUpper, liquidity, amount0Max, amount1Max, recipient, hookData);
+```
+
+`SETTLE_PAIR` 操作需要以下参数：
+
+* `currency0` - _Currency_，由 msg.sender 支付的其中一种代币
+* `currency1` - _Currency_，由 msg.sender 支付的另一种代币
+
+```solidity
+params[1] = abi.encode(currency0, currency1);
+```
+
+`SWEEP` 操作需要以下参数：
+
+* `currency` - _Currency_，要 sweep 的代币，通常是原生 Ether：`CurrencyLibrary.ADDRESS_ZERO`
+* `recipient` - _address_，接收多余代币的地址
+
+```solidity
+params[2] = abi.encode(currency, recipient);
+```
+
+### 4. 提交调用
+
+所有流动性操作的入口点都是 `modifyLiquidities()`。
+
+```solidity
+uint256 deadline = block.timestamp + 60;
+
+uint256 valueToPass = currency0.isAddressZero() ? amount0Max : 0;
+
+posm.modifyLiquidities{value: valueToPass}(
+    abi.encode(actions, params),
+    deadline
+);
+```
+
+## 补充说明：
+
+* 如需获取余额变化，调用方应在调用 `.modifyLiquidities()` 前后读取代币余额。

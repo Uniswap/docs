@@ -1,0 +1,177 @@
+---
+title: Uniswap 协议术语表
+sidebarTitle: 术语表
+description: Uniswap 协议、AMM 设计、无需许可的架构和协议版本中的常用术语。
+type: glossary
+terms:
+  - name: 自动做市商 (AMM)
+    description: 一种部署在 Ethereum 上、持有流动性储备的智能合约。用户可以按照固定公式确定的价格与这些储备进行交易。任何人都可以向这些智能合约提供流动性，并按比例获得交易手续费。
+  - name: Uniswap 协议
+    description: 一组不可变的链上智能合约，可在不同协议版本中实现基于 AMM 的交易和流动性功能。
+  - name: 恒定乘积公式
+    description: 早期 Uniswap 版本使用的 AMM 模型。在 v1 和 v2 中，该公式通常写作 x * y = k，其中 k 是不变量。
+  - name: 池
+    description: 由 v4 工厂合约部署、将两种 ERC-20 资产配对的合约。即使包含相同的代币对，不同的池也可以设置不同的手续费。在支持多种手续费选项之前，池曾称为 Pair。
+  - name: 流动性
+    description: 存放在 Uniswap 池合约中的代币资金，交易者可以使用这些资金进行兑换。
+  - name: 流动性提供者 (LP)
+    description: 向流动性池存入 ERC-20 代币的人。流动性提供者承担价格风险，并通过交易手续费获得补偿。
+  - name: 集中流动性
+    description: 分配在特定价格区间内的流动性。
+  - name: 头寸
+    description: 由下限和上限 tick，以及分配到该区间的流动性数量定义的一份流动性。
+  - name: 兑换
+    description: 通过流动性池将一种代币换成另一种代币的操作。
+  - name: 兑换手续费
+    description: 兑换过程中收取、并根据池规则分配给流动性提供者的手续费。
+  - name: 协议手续费
+    description: 收取后分配给协议本身，而非流动性提供者的手续费。
+  - name: 价格影响
+    description: 由交易规模相对于池内流动性造成的中间价与执行价格之间的差异。这是 AMM 中恒定乘积公式的预期结果。
+  - name: 滑点
+    description: 提交交易时的预期价格与实际执行价格之间的总差异；其中可能包括价格影响，以及交易被打包前发生的其他市场变动。
+  - name: 无常损失
+    description: 当代币价格发生变化时，流动性提供者相对于单纯持有代币所承受的机会成本。
+  - name: Tick
+    description: 离散价格点之间的边界。
+  - name: Tick 间隔
+    description: 最近两个激活 tick 之间的价格区间。
+  - name: 区间
+    description: 任意两个 tick 之间的区间。
+  - name: 区间订单
+    description: 一种限价订单的近似实现：在指定区间内以单一资产的形式提供流动性，并在现货价格穿过该区间时转换资产敞口。
+  - name: 储备
+    description: 池中的流动性余额，尤其指恒定乘积模型中的余额。
+  - name: 核心合约
+    description: 实现池状态转换和结算逻辑的基础协议合约。每次部署新的核心合约，都对应一个新的协议版本。
+    url: https://github.com/Uniswap/v4-core
+  - name: 外围合约
+    description: 用于简化协议交互的外部智能合约（例如路由器和头寸管理器）。
+    url: https://github.com/Uniswap/v4-periphery
+  - name: Universal Router
+    description: 一种路由合约，可在单笔交易中跨不同 Uniswap 系统执行复杂的多步代币操作。
+    url: https://github.com/Uniswap/universal-router
+  - name: 工厂合约
+    description: 根据特定版本的规则，为代币对初始化池实例的智能合约。
+  - name: 单例架构
+    description: v4 引入的一种设计，所有池都由单个合约管理，从而降低部署成本并支持更强的可组合性。
+  - name: PoolManager
+    description: v4 中负责在单例架构下管理所有池的中心合约。
+  - name: Hooks
+    description: 可自定义的智能合约，可在兑换或流动性变更等池操作之前或之后执行逻辑。
+  - name: 闪电记账
+    description: v4 的一种结算机制，允许执行过程中暂时出现代币余额不平衡，前提是交易结束时余额净值为零。这与闪电兑换不同。
+  - name: ERC-20
+    description: Ethereum 上的同质化代币标准。Uniswap 广泛集成符合标准的 ERC-20 实现。
+  - name: ERC-721
+    description: 非同质化代币标准。在 v3 中，头寸以 ERC-721 NFT 表示；在 v4 中，头寸流程由 PositionManager 管理，并可在外围工作流中通过代币 ID 表示。
+  - name: ERC-6909
+    description: v4 使用的一种多代币标准，用于表示单例架构中的内部债权。
+  - name: 闪电兑换
+    description: v2 中的一种模式：用户可以先收到代币再偿还，只要借入的代币在同一笔交易中归还即可。这与 v4 的闪电记账不同。
+  - name: 路由方式
+    description: 在 API 响应中，报价采用的执行机制，由 routing 字段描述（例如 CLASSIC、DUTCH_V2、DUTCH_V3 或 PRIORITY）。
+  - name: Unichain
+    description: 一条兼容 EVM 的链，旨在支持高性能 DeFi 应用和原生 Uniswap 基础设施。
+  - name: UNI 代币
+    description: 用于参与 Uniswap 治理决策的治理代币。
+  - name: Uniswap 协议（复数）
+    description: 在 API 语境中，指通过 Uniswap v2、Uniswap v3 和 Uniswap v4 流动性进行的基于池的路由（API 不支持 v1）。
+  - name: Classic
+    description: API 路由术语，指通过 Uniswap 协议流动性（v2/v3/v4）执行的基于池的路径，而非 UniswapX RFQ 路由。
+  - name: UniswapX
+    description: 基于意图的 RFQ 兑换机制。UniswapX 有两个版本：UniswapX_V2 和 UniswapX_V3。在 API 响应中，UniswapX 报价的 routing 字段会返回 DUTCH_V2 或 DUTCH_V3。部分 API 负载和工具也将它们称为 DutchQuoteV2 和 DutchQuoteV3。
+  - name: Permit2
+    description: 一种用于简化代币授权共享与管理的智能合约。所有 Uniswap 工作流都会使用 Permit2：Uniswap 协议使用 AllowanceTransfer，UniswapX 使用 SignatureTransfer。用户签署 Permit2 消息，允许 Permit2 合约从用户钱包中支出代币。Permit2 消息可以包含限制条件，将支出限定为单笔交易、特定时间段或特定代币数量。
+---
+
+## 核心协议概念
+
+- **自动做市商 (AMM)** 是一种部署在 Ethereum 上、持有流动性储备的智能合约。用户可以按照固定公式确定的价格与这些储备进行交易。任何人都可以向这些智能合约提供流动性，并按比例获得交易手续费。
+
+- **Uniswap 协议** 是一组不可变的链上智能合约，可在不同协议版本中实现基于 AMM 的交易和流动性功能。
+
+- **恒定乘积公式** 是早期 Uniswap 版本使用的 AMM 模型。在 v1 和 v2 中，该公式通常写作 `x * y = k`，其中 **k** 是不变量。
+
+- **池** 是由 v4 工厂合约部署、将两种 ERC-20 资产配对的合约。即使包含相同的代币对，不同的池也可以设置不同的手续费。在支持多种手续费选项之前，池曾称为 Pair。
+
+- **流动性** 是存放在 Uniswap 池合约中的代币资金，交易者可以使用这些资金进行兑换。
+
+- **流动性提供者 (LP)** 是向流动性池存入 ERC-20 代币的人。流动性提供者承担价格风险，并通过交易手续费获得补偿。
+
+- **集中流动性** 是分配在特定价格区间内的流动性。
+
+- **头寸** 是由下限和上限 tick，以及分配到该区间的流动性数量定义的一份流动性。
+
+- **兑换** 是通过流动性池将一种代币换成另一种代币的操作。
+
+- **兑换手续费** 是兑换过程中收取、并根据池规则分配给流动性提供者的手续费。
+
+- **协议手续费** 是收取后分配给协议本身，而非流动性提供者的手续费。
+
+- **价格影响** 是中间价与执行价格之间的差异，**由交易规模相对于池内流动性造成**。这是 AMM 中恒定乘积公式的预期结果。
+
+- **滑点** 是提交交易时的预期价格与实际执行价格之间的总差异；其中可能包括价格影响，以及交易被打包前发生的其他市场变动。
+
+- **无常损失** 是当代币价格发生变化时，流动性提供者相对于单纯持有代币所承受的机会成本。
+
+- **Tick** 是离散价格点之间的边界。
+
+- **Tick 间隔** 是最近两个激活 tick 之间的价格区间。
+
+- **区间** 是任意两个 tick 之间的区间。
+
+- **区间订单** 通过在指定区间内以单一资产的形式提供流动性，并在现货价格穿过该区间时转换资产敞口，近似实现限价订单。
+
+- **储备** 指池中的流动性余额，尤其指恒定乘积模型中的余额。
+
+## 智能合约架构
+
+- [**核心合约**](https://github.com/Uniswap/v4-core) 是实现池状态转换和结算逻辑的基础协议合约。每次部署新的核心合约，都对应一个新的协议版本。
+
+- [**外围合约**](https://github.com/Uniswap/v4-periphery) 是用于简化协议交互的外部智能合约（例如路由器和头寸管理器）。
+
+- [**Universal Router**](https://github.com/Uniswap/universal-router) 是一种路由合约，可在单笔交易中跨不同 Uniswap 系统执行复杂的多步代币操作。
+
+- **工厂合约** 是根据特定版本的规则，为代币对初始化池实例的智能合约。
+
+
+## Uniswap v4 概念
+
+- **单例架构** 是 v4 引入的一种设计，所有池都由单个合约管理，从而降低部署成本并支持更强的可组合性。
+
+- **PoolManager** 是 v4 中负责在单例架构下管理所有池的中心合约。
+
+- **Hooks** 是可自定义的智能合约，可在兑换或流动性变更等池操作之前或之后执行逻辑。
+
+- **闪电记账** 是 v4 的一种结算机制，允许执行过程中暂时出现代币余额不平衡，前提是交易结束时余额净值为零。这与**闪电兑换**不同。
+
+## 代币标准
+
+- **ERC-20** 是 Ethereum 上的同质化代币标准。Uniswap 广泛集成符合标准的 ERC-20 实现。
+
+- **ERC-721** 是非同质化代币标准。在 v3 中，头寸以 ERC-721 NFT 表示；在 v4 中，头寸流程由 `PositionManager` 管理，并可在外围工作流中通过代币 ID 表示。
+
+- **ERC-6909** 是 v4 使用的一种多代币标准，用于表示单例架构中的内部债权。
+
+## 交易基础设施
+
+- API 响应中的**路由方式**是报价采用的执行机制，由 `routing` 字段描述（例如 `CLASSIC`、`DUTCH_V2`、`DUTCH_V3` 或 `PRIORITY`）。
+
+## 生态系统术语
+
+- **Unichain** 是一条兼容 EVM 的链，旨在支持高性能 DeFi 应用和原生 Uniswap 基础设施。
+
+- **UNI 代币** 是用于参与 Uniswap 治理决策的治理代币。
+
+## API 术语
+
+以下术语在 Uniswap API 文档中使用：
+
+- 在 API 语境中，**Uniswap 协议（复数）**指通过 Uniswap v2、Uniswap v3 和 Uniswap v4 流动性进行的基于池的路由（API 不支持 v1）。
+
+- 在 API 路由术语中，**Classic** 指通过 Uniswap 协议流动性（v2/v3/v4）执行的基于池的路径，而非 UniswapX RFQ 路由。
+
+- **UniswapX** 指基于意图的 RFQ 兑换机制。UniswapX 有两个版本：**UniswapX_V2** 和 **UniswapX_V3**。在 API 响应中，UniswapX 报价的 `routing` 字段会分别返回 **DUTCH_V2** 或 **DUTCH_V3**。部分 API 负载和工具也将它们称为 **DutchQuoteV2** 和 **DutchQuoteV3**。
+
+- **Permit2** 是一种用于简化代币授权共享与管理的智能合约。[所有 Uniswap 工作流都会使用 Permit2](/docs/trading/swapping-api/concepts/permit2)：Uniswap 协议使用 AllowanceTransfer，UniswapX 使用 SignatureTransfer。简而言之，用户签署 Permit2 消息，允许 Permit2 合约从用户钱包中支出代币。Permit2 消息可以包含限制条件，将支出限定为单笔交易、特定时间段或特定代币数量。

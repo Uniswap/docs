@@ -1,0 +1,349 @@
+---
+title: 使用 Uniswap v4 Flash Accounting 进行构建
+sidebarTitle: Flash Accounting
+description: 了解 delta、结算和 PoolManager 流程，使用 Uniswap v4 flash accounting 进行构建。
+---
+
+## 简介
+
+Flash accounting 是 v4 用于跟踪交易期间代币移动的机制。与传统代币记账会在每次操作后立即更新余额不同，flash accounting 会累积变化（delta），并在交易结束时进行结算。
+
+## Flash Accounting 的工作方式
+
+与 v4 的 PoolManager 交互时，所有代币移动都遵循一致的模式：负值表示代币从用户转移到 PoolManager，正值表示代币从 PoolManager 转移到用户。这种模式适用于兑换和流动性管理等操作：
+
+- 负值表示代币转入 PoolManager
+- 正值表示代币从 PoolManager 转出
+
+这些移动通过表示代币义务的 delta 进行跟踪：
+
+- 负 delta 表示欠 PoolManager 代币
+- 正 delta 表示 PoolManager 欠某个地址代币
+
+## PoolManager 锁定模式
+
+所有访问池流动性的操作都必须在 PoolManager 解锁期间执行。此模式可确保原子执行并正确跟踪 delta：
+
+1. 解锁 PoolManager
+2. 执行操作（产生 delta）
+3. 结算所有 delta
+4. 控制流返回 PoolManager，由其确认没有未结清的 delta
+
+如果 PoolManager 锁定时仍有未结算的 delta，整笔交易就会回滚。这能确保交易结束时所有代币移动均已结清。
+
+## 了解基础知识
+
+在深入了解实现模式之前，我们先看看使用 flash accounting 时需要了解的关键概念。每个示例都包含你在 v4 开发中会遇到的常见场景。
+
+### 处理 delta
+
+v4 中每项涉及代币的操作都会产生 delta。这些 delta 会跟踪执行方欠 PoolManager 的款项，反之亦然：
+
+```solidity
+// Example: Executing a swap
+// Note: This assumes the PoolManager has been unlocked
+function executeSwap(PoolKey calldata key) external {
+    // A swap returns a BalanceDelta
+    BalanceDelta delta = poolManager.swap(
+        key,
+        IPoolManager.SwapParams({
+            zeroForOne: true,
+            amountSpecified: -1e18,  // Negative means spending/providing 1 ETH
+            sqrtPriceLimitX96: MAX_SQRT_RATIO - 1  // Max price willing to accept
+        }),
+        ""
+    );
+
+    // Delta shows:
+    // delta.amount0() = -1e18    (executor owes 1 ETH)
+    // delta.amount1() = +2000e6  (executor receives 2000 USDC)
+}
+```
+
+执行兑换时，PoolManager 会返回一个 `BalanceDelta`，显示你的代币义务。在此示例中，负 delta（-1e18）表示执行方欠 PoolManager 1 ETH，而正 delta（+2000e6）表示执行方有权收到 2000 USDC。交易完成前必须结算这些 delta。
+
+_注意，在 v4 中，负值始终表示代币转入 PoolManager：`amountSpecified` 中的输入金额如此，返回 delta 中欠付的代币也是如此。_
+
+### 读取 delta 状态
+
+一种常见模式是在执行操作前检查当前 delta。`TransientStateLibrary` 可以帮助你跟踪这些余额：
+
+```solidity
+import {TransientStateLibrary} from "@uniswap/v4-core/src/libraries/TransientStateLibrary.sol";
+
+contract DeltaReader {
+    using TransientStateLibrary for IPoolManager;
+
+    function checkDeltaBeforeOperation(
+        Currency currency,
+        address user
+    ) external view returns (int256) {
+        // Important: This shows the current delta for this token/user pair
+        return poolManager.currencyDelta(user, currency);
+        // Negative: User owes tokens
+        // Positive: User can claim tokens
+        // Zero: No outstanding obligations
+    }
+}
+```
+
+`TransientStateLibrary` 提供了用于在交易任意时点检查 delta 当前状态的工具。`currencyDelta` 函数会返回一个 int256：负值表示用户欠 PoolManager 代币，正值表示用户可以从 PoolManager 领取代币，零表示该代币与用户之间没有未结清的义务。
+
+### 结算 delta
+
+交易完成前必须结算所有 delta。主要有两种方式：
+
+**1. 使用 ERC-20 函数**
+
+使用 ERC-20 代币时，需要按特定顺序进行结算：
+
+```solidity
+function resolveWithERC20(
+    Currency currency,
+    uint256 amount
+) external {
+    // For negative deltas (you owe tokens):
+    if (!currency.isAddressZero()) {  // If not ETH
+        poolManager.sync(currency);    // Sync currency balance first
+        IERC20Minimal(Currency.unwrap(currency)).transfer(
+            address(poolManager), 
+            amount
+        );
+        poolManager.settle();          // Complete the settlement
+    }
+
+    // For positive deltas (receiving tokens):
+    poolManager.take(currency, address(this), amount);
+}
+```
+
+使用 ERC-20 代币结算负 delta 时，需要：
+
+1. 使用 `sync()` 同步代币余额
+2. 将代币转给 PoolManager
+3. 使用 `settle()` 完成结算
+
+对于正 delta，只需使用 `take` 从 PoolManager 接收代币。
+
+**2. 使用 ERC-6909 函数**
+
+```solidity
+function resolveWithERC6909(
+    Currency currency,
+    uint256 amount
+) external {
+    // For negative deltas (you owe tokens):
+    poolManager.burn(currency, address(this), amount);
+
+    // For positive deltas (receiving tokens):
+    poolManager.mint(currency, address(this), amount);
+}
+```
+
+在 v4 中，ERC-6909 操作与对应的 ERC-20 操作关系如下：
+
+- 在需要使用 `settle` 时（针对负 delta）使用 `burn`
+- 在需要使用 `take` 时（针对正 delta）使用 `mint`
+
+请注意，这种模式不需要额外的 sync 操作或单独的代币转账。
+
+> **重要：** *每个 delta 都必须在交易结束前结算，否则整笔交易会回滚。使用* `TransientStateLibrary` *确认余额已正确结算。*
+> 
+
+> _Delta 是代币移动产生的净余额，因此不受某一种代币类型限制；也就是说，可以混合使用 ERC-20 函数和 ERC-6909 函数进行结算。_
+
+## 使用 Flash Accounting
+
+要与 PoolManager 交互，我们首先需要创建供用户调用的函数，然后实现执行这些操作所需的 unlock 回调模式。
+
+### 使用 lock/unlock 模式
+
+先创建外部函数。首先，我们需要实现 `PoolManager` 将调用的回调：
+
+```solidity
+function unlockCallback(bytes calldata data) external returns (bytes memory) {
+    // To be implemented later
+}
+```
+
+现在实现用户将调用的外部函数：
+
+```solidity
+function executeSwap(
+    PoolKey calldata key,
+    uint256 amount
+) external returns (int256, int256) {
+    // Encode operation parameters
+    bytes memory data = abi.encode(key, amount);
+
+    // Call unlock with encoded data
+    bytes memory result = poolManager.unlock(data);
+
+    // Optional: Decode any relevant return data
+    return (0, 0); // Replace with actual return values if needed
+}
+```
+
+调用此函数时，流程如下：
+
+1. 在 PoolManager 上调用 `unlock`
+2. PoolManager 回调你的 `unlockCallback`
+3. 你的回调执行操作
+4. 返回前必须结算所有 delta
+5. 逻辑执行完成后返回 PoolManager，由其确认没有未结清的 delta，然后重新锁定
+
+> **警告：** *务必在 unlock 回调中实现适当的访问控制。只有 PoolManager 才能调用它。*
+> 
+
+### 实现 unlock 回调
+
+首先，设置带有正确 unlock 回调实现的合约：
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
+import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
+
+contract FlashAccountingExample {
+    IPoolManager public immutable poolManager;
+
+    constructor(IPoolManager _poolManager) {
+        poolManager = _poolManager;
+    }
+    
+    function executeSwap(
+        PoolKey calldata key,
+        uint256 amount
+    ) external returns (int256, int256) {
+        ...
+    }
+
+    function unlockCallback(bytes calldata data) external returns (bytes memory) {
+        // Important: Must check caller is PoolManager
+        require(msg.sender == address(poolManager), "Not pool manager");
+
+        // Decode and call our executeOperations function which 
+        // we'll implement next
+        (bytes memory result) = executeOperations(data);
+
+        // Important: Must return bytes, even if empty
+        return result;
+    }
+}
+```
+
+此基础合约为使用 v4 的 flash accounting 奠定了基础。任何访问池流动性的操作都需要 `unlockCallback` 函数：当你的合约调用 `poolManager.unlock()` 时，PoolManager 会回调此函数来执行操作。
+
+回调必须确认调用方是 PoolManager，并返回一个 bytes 值（即使内容为空），以免交易失败。实际池操作（例如兑换或流动性变更）将通过 `executeOperations` 函数处理。
+
+> **重要提示：** *开发者最常犯的错误是未从 unlockCallback 返回 bytes 值。这会导致交易回滚。务必返回 bytes 值，即使它为空。*
+> 
+
+接下来添加执行操作的功能：
+
+```solidity
+function executeOperations(
+    bytes calldata data
+) internal returns (bytes memory) {
+    // Decode operation parameters
+    (PoolKey memory key, uint256 amount) = abi.decode(
+        data,
+        (PoolKey, uint256)
+    );
+
+    // Execute operation (e.g. swap)
+    BalanceDelta delta = poolManager.swap(
+        key,
+        IPoolManager.SwapParams({
+            zeroForOne: true,
+            amountSpecified: -int256(amount),
+            sqrtPriceLimitX96: 0
+        }),
+        ""
+    );
+
+    // Resolve deltas
+    if (delta.amount0() < 0) {
+        poolManager.sync(key.currency0);
+        IERC20Minimal(Currency.unwrap(key.currency0)).transfer(
+            address(poolManager),
+            uint256(-delta.amount0())
+        );
+        poolManager.settle();
+    }
+    if (delta.amount1() > 0) {
+        poolManager.take(
+            key.currency1,
+            address(this),
+            uint256(delta.amount1())
+        );
+    }
+
+    return ""; // Return empty bytes if no specific result needed
+}
+```
+
+`executeOperations` 函数处理实际的池操作。它首先解码从 unlock 调用传入的数据，以获取操作参数。
+
+在此示例中，函数执行兑换并产生 delta（代币义务），这些 delta 必须结算。对于负 delta（我们欠付的代币），要按以下顺序操作：先同步代币状态，再将代币转给 PoolManager，最后调用 settle。对于正 delta（我们收到的代币），使用 take 领取。函数返回前必须结算所有 delta，否则交易会回滚。
+
+## 使用 Flash Accounting 管理流动性
+
+在 v4 中添加或移除流动性时，需要使用 `modifyLiquidity`，该函数会产生需要通过 flash accounting 处理的 delta。下面来了解其工作方式。
+
+### 添加流动性
+
+```solidity
+// Example: Adding liquidity creates negative deltas (you need to provide tokens)
+BalanceDelta delta = poolManager.modifyLiquidity(
+    key,
+    IPoolManager.ModifyLiquidityParams({
+        tickLower: tickLower,       // Lower price bound for position
+        tickUpper: tickUpper,       // Upper price bound for position
+        liquidityDelta: liquidityAmount  // Positive for adding liquidity
+    }),
+    ""  // No hook data needed
+);
+
+// Negative deltas for both tokens
+// delta.amount0() = -100  (need to provide token0)
+// delta.amount1() = -200  (need to provide token1)
+```
+
+向池中添加流动性时，你需要提供交易对中的两种代币。`modifyLiquidity` 函数会返回一个 `BalanceDelta`，指明你需要提供多少代币。在此例中：
+
+- delta 中的负值（-100、-200）表示你需要提供对应数量的各类代币
+- 这些数值与当前池价格以及指定的价格范围（tickLower 到 tickUpper）成比例
+- 交易完成前必须提供代币以结算这些 delta
+
+### 移除流动性
+
+```solidity
+// Example: Removing liquidity creates positive deltas (you receive tokens)
+BalanceDelta delta = poolManager.modifyLiquidity(
+    key,
+    IPoolManager.ModifyLiquidityParams({
+        tickLower: tickLower,       // Same position bounds as when added
+        tickUpper: tickUpper,
+        liquidityDelta: -liquidityAmount  // Negative for removing liquidity
+    }),
+    ""  // No hook data needed
+);
+
+// Positive deltas for both tokens
+// delta.amount0() = +100  (receive token0)
+// delta.amount1() = +200  (receive token1)
+```
+
+移除流动性时，流程相反。负的 `liquidityDelta` 表示正在移除流动性，函数会返回正 delta，表示你将收到的代币：
+
+- 正值（+100、+200）表示你将收到的各类代币数量
+- 数量取决于池的当前状态以及你移除的流动性数量
+- 这些正 delta 表示你可以从池中领取代币
+
+> **重要：** *与单代币操作不同，流动性管理通常需要处理池中两种代币的 delta。*
+>

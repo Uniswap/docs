@@ -1,0 +1,73 @@
+---
+title: 使用链式操作兑换
+sidebarTitle: 链式操作
+description: 链式操作将需选择启用的跨链兑换作为按顺序排列的步骤计划，通过 Uniswap API 执行。
+---
+
+链式操作是一种交易，Uniswap API 会按顺序执行多个步骤（例如授权、兑换和桥接），并通过单个 `planId` 统一跟踪。对于无法在一笔交易中结算的跨链交易，[`/quote`](/docs/api-reference/aggregator_quote) 会返回 `"routing": "CHAINED"`。链式操作需要选择启用：在 `/quote` 请求中发送 `x-chained-actions-enabled: true` 标头。API 会选择要执行的步骤，详见[路由模式](#routing-patterns)。
+
+以下是一些常见形式：
+
+- `USDC (Mainnet)` 兑换为 `USDT (Arbitrum)` 会生成先兑换、再桥接的流程。
+- `ETH (Mainnet)` 兑换为 `USDC (Base)` 会生成先桥接、再兑换的流程。
+- `USDC (Mainnet)` 兑换为 `PEPE (Base)` 会生成兑换、桥接、再兑换的流程。
+
+如果没有负责协调的 API，集成方需要手动编排每个环节：请求兑换报价、提交交易、等待确认、请求桥接报价、提交交易、再次等待，并处理任何阶段的失败。链式操作将该序列封装为一个跟踪状态的计划。API 负责路由和报价；你的应用负责执行和用户确认。
+
+如需使用计划端点进行开发，请参阅[链式操作集成指南](/docs/trading/swapping-api/start-building/chained-actions-integration)。如需单次存入的替代方式，请参阅[桥接兑换](/docs/trading/swapping-api/concepts/bridge-swaps)。
+
+## 执行流程
+
+当 `/quote` 返回 `"routing": "CHAINED"` 时，交易会成为链式操作。之后通过三个 `/plan` 端点驱动执行：[`POST /plan`](/docs/api-reference/create_plan) 创建计划，[`PATCH /plan`](/docs/api-reference/update_plan) 会在每个步骤完成时推进计划，而 [`GET /plan`](/docs/api-reference/get_plan) 会报告当前状态。
+
+![链式操作执行流程](../../images/chained-actions-flow.png)
+
+整体流程如下：
+
+1. 使用 `x-chained-actions-enabled: true` 标头调用 `/quote` 并获取链式报价。
+2. 将报价提交到 `POST /plan`，获取 `planId` 和按顺序排列的步骤。
+3. 执行当前步骤，然后通过 `PATCH /plan` 提交证明以推进计划。
+4. 轮询 `GET /plan`，直到该步骤确认完成，然后继续下一步。
+5. 重复以上步骤，直到所有步骤完成且交易结算。
+
+## 计划和步骤
+
+计划是按顺序排列的步骤数组，由唯一的 `planId` 标识。每个步骤都是一项钱包操作：授权、兑换、桥接或 UniswapX 订单。要执行某个步骤，请根据其 `method` 和 `payloadType` 进行分流，详情见[集成指南](/docs/trading/swapping-api/start-building/chained-actions-integration)。
+
+任何时候只有一个步骤处于活动状态。前一步完成之前，其余步骤都会保持阻塞状态。每个后续步骤的金额都根据前一步确认后的输出计算，因此只有当前活动步骤和已完成步骤才会包含已填充的负载。
+
+## 步骤状态
+
+每个步骤都会经历同一组状态：
+
+- **`NOT_READY`**：等待前序步骤完成。前一步确认之前，此步骤的负载为空。
+- **`AWAITING_ACTION`**：可以执行。负载已填充。任何时刻都恰好只有一个步骤处于此状态。
+- **`IN_PROGRESS`**：钱包操作已提交，正在等待确认。
+- **`COMPLETE`**：已确认。下一步会变为 `AWAITING_ACTION`。
+- **`STEP_ERROR`**：失败。要继续执行，必须重新规划。
+
+只有当前序步骤达到 `COMPLETE` 后，下一步才会推进。你的应用负责驱动执行：找到处于 `AWAITING_ACTION` 的步骤，执行它，提交证明，轮询直到确认，然后继续下一步。
+
+## 路由模式
+
+路由器会根据涉及的代币和链自动选择以下三种模式之一。
+
+| 模式 | 条件 | 示例 | 步骤 |
+| --- | --- | --- | --- |
+| **先兑换再桥接（S→B）** | 目标代币存在于来源链上，且与输入代币不同，并且可以桥接 | USDT (Mainnet) to USDC (Base) | `[Approval]` → 兑换 → 桥接 |
+| **先桥接再兑换（B→S）** | 来源代币是原生 ETH，且目标代币无法直接通过它桥接 | ETH (Mainnet) to USDC (Base) | 桥接 → 兑换 |
+| **先兑换、再桥接、再兑换（S→B→S）** | 默认回退模式，以 ETH 作为桥接媒介 | USDC (Mainnet) to PEPE (Base) | `[Approval]` → 兑换 → 桥接 → 兑换 |
+
+AMM 兑换步骤可以通过 Uniswap v2、v3 或 v4 路由。最长计划包含三个生成报价的步骤，此外还可能包含授权步骤。计划也可能以错误结束：参阅集成指南中的[错误处理和恢复](/docs/trading/swapping-api/start-building/chained-actions-integration#error-handling-and-recovery)。
+
+## 限制
+
+- **精确输入行为**：链式操作按精确输入方式运行。`EXACT_OUTPUT` 请求不会被拒绝，但其 `amount` 会作为输入金额使用。不要依赖精确输出行为。
+- **不支持 Solana 链。**
+- 链式报价中的 `permitData` 始终为 `null`。所需的授权会作为计划中的明确步骤出现。
+
+## 后续步骤
+
+- [链式操作集成指南](/docs/trading/swapping-api/start-building/chained-actions-integration)：完整执行流程，包含每个步骤的 `cURL` 示例、提交证明、轮询和错误恢复。
+- [跨链兑换](/docs/trading/swapping-api/concepts/cross-chain-swaps)：链式操作与桥接兑换的比较，以及应发送哪个标头。
+- [兑换路由](/docs/trading/swapping-api/concepts/swap-routing)：如何为底层兑换选择协议和路由偏好。

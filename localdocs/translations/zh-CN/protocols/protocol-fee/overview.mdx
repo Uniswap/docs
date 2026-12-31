@@ -1,0 +1,57 @@
+---
+title: Uniswap 协议手续费
+sidebarTitle: 概览
+description: 了解协议手续费如何从 Uniswap 产品流入 TokenJar，并经由释放器合约处理。
+---
+
+来自各协议版本（v2、v3、v4、UniswapX、Unichain）的手续费会流入各网络上一个统一的链上收集合约。随后由专用合约处理这些资产的释放或转换（例如销毁 UNI）。
+
+## 资产流转
+
+1. **手续费来源**：每个产生手续费的协议组件（v2、v3、v4、UniswapX、Unichain 等）都会通过关联的 Fee Adapter 合约转送手续费。适配器定义手续费的收取方式和时间，并将其发送到同一条链上的 TokenJar。
+2. **TokenJar**：每条链上都有一个名为 TokenJar 的不可变合约。所有手续费来源都会将代币发送到这里。它是原始代币的统一收集点。
+3. **释放器**：释放器定义如何访问 TokenJar 中的代币。最简单的版本会销毁 UNI，以换取收集到的代币。其他释放器可以处理跨链转换或其他价值流转。
+4. **治理控制**：治理可以更新 TokenJar 使用的 Releaser，或调整 Fee Adapter 的配置，但核心合约本身不可变。
+
+## 组件
+
+### TokenJar
+
+在指定链上接收所有手续费来源代币的不可变合约。只有当前激活的 Releaser 才能从中提取代币。
+
+详情请参阅 [TokenJar 合约源代码](https://github.com/Uniswap/protocol-fees/blob/main/src/TokenJar.sol)。
+
+### Fee Adapter
+
+将特定协议版本或产品连接到 TokenJar 的适配器。它们定义手续费的收取方式和时间。
+
+详情请参阅 [Fee Adapter 合约源代码](https://github.com/Uniswap/protocol-fees/tree/main/src/feeAdapters)。
+
+### 释放r
+
+按照既定逻辑将收集到的手续费转换为协议价值的合约。例如 Firepit Releaser 会销毁 UNI 以换取资产。
+
+详情请参阅 [Releaser 合约源代码](https://github.com/Uniswap/protocol-fees/tree/main/src/releasers)。
+
+## 实例
+
+- 假设 Firepit Releaser 的阈值为 100 UNI。
+- 当 TokenJar 中价值最高的 N 种资产总值略高于 100 UNI 时，任何人都有动力调用 `Firepit.release()` 合约来：
+  1. 销毁 100 UNI
+  2. 提取价值略高于 100 UNI 的前 N 种资产
+
+## Firepit 机制
+
+### 阈值
+
+`Firepit.threshold()` 是调用 `release()` 所需的最低 UNI 数量。治理可以通过已配置的治理流程更新此阈值。
+
+### 递减阈值
+
+治理可以将某个 releaser 的阈值交由 `DecayingThresholdSetter` 管理。该设置器会从较高值开始，每经过一个半衰期便将阈值减半，直至下限，然后把控制权交还治理。Searcher 会在调用 `release()` 前，调用该设置器无需许可的 `poke()` 写入当前值。请参阅 [X Layer 递减释放阈值](/docs/protocols/protocol-fee/guides/x-layer-decaying-threshold)。
+
+### 释放
+
+`Firepit.release()` 由用户触发。调用者使用自己的签名者提交交易，并销毁所需数量的 UNI，以从释放器流程中提取已配置的资产。
+
+如需了解 Uniswap 中其他无需许可的 Searcher 机会，请参阅 [Searcher](/docs/ecosystem/searchers)。

@@ -1,0 +1,97 @@
+---
+title: 代理归属（X-Agent-Info）
+sidebarTitle: 代理归属
+description: 发送可选的 X-Agent-Info 标头，标记由代理驱动的 Trading API 流量，并检查 x-agent-info-status 以确认标头已被识别。
+---
+
+Uniswap API 接受可选的 `X-Agent-Info` 请求标头。如果 AI 代理构建或运行你的集成，请发送此标头。它让我们能够将代理驱动的流量与人工驱动的流量分开统计。
+
+<Callout title="此项为可选，不会影响请求" type="info">
+
+`X-Agent-Info` 仅用于分析。人工用户和面向人工用户的客户端可以完全忽略此标头。省略、发送或错误发送该标头都不会影响请求。它绝不会改变响应状态、正文或任何兑换行为。
+
+</Callout>
+
+## 发送标头
+
+除常用的[身份验证](/docs/trading/swapping-api/start-building/integration-guide#authentication)标头外，还要发送 `X-Agent-Info`，其值为 JSON 对象，最多包含三个字段：
+
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `decision_origin` | string | 是 | 必须严格等于 `autonomous` 或 `human_mediated`（区分大小写）。其他任何值都会被标记为格式错误。 |
+| `integration_name` | string | 否 | 集成或代理的名称，例如 `my-trading-bot`。最多 256 个 UTF-16 代码单元，即 JavaScript 的 `String#length`。 |
+| `version` | string | 否 | 集成的软件版本标识。最多 256 个 UTF-16 代码单元。 |
+
+只发送这三个字段。其他键会被丢弃，而不会导致请求被拒绝，因此额外键不会使标头变成格式错误。
+
+`integration_name` 和 `version` 会按请求存储，并在之后用于查询。两者都必须是描述你软件的稳定字符串。绝不要发送用户 ID、钱包地址、电子邮件地址、会话令牌、API 密钥或任何来源于终端用户的值。在我们这边，格式错误的标头绝不会被回显或记录；进入分析系统的也只有上述三个字段。
+
+```bash
+# Fill in your own token addresses and amount. The header is evaluated either way.
+curl -X POST https://trade-api.gateway.uniswap.org/v1/quote \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -H 'X-Agent-Info: {"decision_origin":"autonomous","integration_name":"my-trading-bot","version":"1.4.0"}' \
+  -d '{"tokenIn":"0x...","tokenOut":"0x...","tokenInChainId":1,"tokenOutChainId":1,"type":"EXACT_INPUT","amount":"1000000","swapper":"0x...","slippageTolerance":0.5}'
+```
+
+## 什么情况下标头会被视为格式错误
+
+出现以下任一情况时，标头会被丢弃（标记为格式错误），而不是直接拒绝请求。请求会按照未发送标头的方式处理。如何区分这两种情况，请参阅下方[确认标头是否已收到](#confirming-it-was-received)。
+
+- 原始标头值超过 **1024 字节**；在解析之前测量。JSON 空白字符和 `\u` 转义序列也计入上限。
+- 原始标头值包含可打印 US-ASCII 范围（`0x20`–`0x7E`）之外的任何字节。系统会先检查这一点，再解析 JSON，因为不同 HTTP 堆栈对 `0x7E` 以上字节的解码方式各异。因此，即使值很短，标头中包含字面字符 `é`、表情符号或弯引号也会被视为格式错误。请将非 ASCII 字符转换为 JSON `\u` 转义序列后再发送。
+- 值不是有效 JSON，或虽然是有效 JSON，但不是普通对象（例如数组、字符串、数字、布尔值或 `null`）。
+- 请求包含两行或更多 `X-Agent-Info` 标头。它们会以 `", "` 拼接，而这几乎从来都不是有效 JSON。请设置一次标头，而不要追加，因为一些 HTTP 客户端默认会追加。
+- 缺少 `decision_origin`，或其值不严格等于 `autonomous` 或 `human_mediated`。
+- `integration_name` 或 `version` 已设置，但值不是字符串，或长度超过 256 个 UTF-16 代码单元。该计数使用 JavaScript 的 `String#length`，因此表情符号或其他增补字符占两个单元，而不是一个。
+- `integration_name` 或 `version` 包含不允许的字符。这包括控制字符（C0 `0x00`–`0x1F`、DEL `0x7F`、C1 `0x80`–`0x9F`）、Unicode 行分隔符 U+2028 和 U+2029，以及替换字符 U+FFFD。未配对代理项转义会解码为 U+FFFD，因此也会被拒绝。PDF 中复制的文本或经过有损重新编码后留下的文本，常会在不易察觉的情况下包含这些字符。
+
+完全不发送标头不是错误情况，只表示“无归属信息”；对于不适用此功能的客户端也是同样结果。
+
+## 确认标头是否已收到
+
+无论 `X-Agent-Info` 是否成功解析，请求都会成功。因此，请检查响应中的 `x-agent-info-status` 标头，以确认标头确实被识别：
+
+- **`x-agent-info-status: malformed`：**已收到标头，但未通过上述某项检查，因此被丢弃。该值始终是固定字符串 `malformed`，绝不会回显请求中的任何内容。
+- **完全没有 `x-agent-info-status` 标头：**你的 `X-Agent-Info` 标头已成功解析，或你没有发送该标头。
+
+网关会在路由请求后、发送自身响应前设置此标头。错误响应也会携带该标头，包括针对不存在路径返回的 400、401、403、429 和 404。因此，即使还没有成功获取报价，也可以调试标头。CORS 预检请求不带状态标头，因为网关会在检查 `X-Agent-Info` 之前响应预检请求。
+
+请以服务器到服务器的方式调用 Uniswap API。网关只向少数允许列表中的来源发送 CORS 标头，因此你自己域名上的浏览器页面无法读取此标头。请从服务器或使用 curl 检查。如何通过自己的服务器代理浏览器流量，请参阅[为什么会出现 CORS 错误？](/docs/trading/swapping-api/faqs#cors-errors)。
+
+```typescript
+const response = await fetch('https://trade-api.gateway.uniswap.org/v1/quote', {
+  method: 'POST',
+  headers: {
+    'x-api-key': 'YOUR_API_KEY',
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    'X-Agent-Info': JSON.stringify({
+      decision_origin: 'autonomous',
+      integration_name: 'my-trading-bot',
+      version: '1.4.0',
+    }),
+  },
+  body: JSON.stringify({
+    tokenIn: '0x...',
+    tokenOut: '0x...',
+    tokenInChainId: 1,
+    tokenOutChainId: 1,
+    type: 'EXACT_INPUT',
+    amount: '1000000',
+    swapper: '0x...',
+    slippageTolerance: 0.5,
+  }),
+});
+
+if (response.headers.get('x-agent-info-status') === 'malformed') {
+  // Received but dropped. Check field names, decision_origin value, and length limits above.
+  console.warn('X-Agent-Info was sent but not recognized.');
+}
+
+const quote = await response.json();
+```
+
+标头格式错误的唯一后果是你的流量不会归属于你的集成。

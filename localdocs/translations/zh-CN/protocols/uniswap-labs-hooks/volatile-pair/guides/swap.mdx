@@ -1,0 +1,53 @@
+---
+title: 在 VolatilePair 资金池中兑换
+description: 了解如何在 VolatilePair 资金池中为兑换报价并执行兑换，包括如何读取每个方向的当前动态费用。
+---
+
+在 VolatilePair 资金池中兑换时使用标准 v4 兑换路径。Hook 会在兑换时设置费用，因此应从 Hook 读取费用。
+
+## 构建资金池 key
+
+资金池 key 的费用字段使用 v4 动态费用标志。按费用档位查找资金池的代码将无法找到该资金池。
+
+```solidity
+PoolKey memory key = PoolKey({
+    currency0: Currency.wrap(TOKEN0),
+    currency1: Currency.wrap(TOKEN1),
+    fee: LPFeeLibrary.DYNAMIC_FEE_FLAG, // 0x800000
+    tickSpacing: TICK_SPACING,
+    hooks: IHooks(VOLATILE_PAIR_HOOK)
+});
+```
+
+Hook 地址见[部署信息](/docs/protocols/uniswap-labs-hooks/volatile-pair/deployments)。
+
+## 读取当前费用
+
+`getFee` 会返回各方向的下一笔兑换需要支付的 LP 费用：
+
+```solidity
+function getFee(PoolKey calldata key) external view returns (uint24 feeE6ZeroForOne, uint24 feeE6OneForZero);
+```
+
+`feeE6ZeroForOne` 是买入费（卖出 token0）。`feeE6OneForZero` 是卖出费（买入 token0）。两者均使用 1e6 精度，与 v4 费用精度相同。
+
+无论兑换规模如何，费用都相同。如果同一区块中有其他兑换先执行，费用可能会上升。参见[区块内费用](/docs/protocols/uniswap-labs-hooks/volatile-pair/concepts/mid-block-fees)。
+
+买入费和卖出费可能相差很大。请确保使用与兑换方向对应的费用。
+
+如果资金池不是通过该 Hook 创建的，`getFee` 会因 `PoolNotInitialized` 而回滚。
+
+<Callout type="info">
+返回值是 LP 费用。如果资金池设置了协议费用，v4 会先从输入中扣除协议费用，再从剩余部分扣除 LP 费用。该费用不包括价格影响。执行价格取决于兑换经过的流动性。每项费用最多为 999,998 pip，因此无论协议费用是多少，都支持精确输出兑换。
+</Callout>
+
+## 执行兑换
+
+通过标准 v4 路由器或 `PoolManager` 解锁流程执行兑换。VolatilePair 不具备返回 delta 权限，因此无法更改兑换数量，只会设置 LP 费用。
+
+每笔兑换都应设置滑点上限。同一区块中较早发生的兑换或费用配置更新，都可能在报价后改变费用。
+
+## 后续阅读
+
+- [动态费用](/docs/protocols/uniswap-labs-hooks/volatile-pair/concepts/dynamic-fees)
+- [在 VolatilePair 上提供流动性](/docs/protocols/uniswap-labs-hooks/volatile-pair/guides/provide-liquidity)

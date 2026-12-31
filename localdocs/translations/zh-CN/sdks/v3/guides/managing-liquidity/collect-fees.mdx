@@ -1,0 +1,124 @@
+---
+description: 使用 SDK 生成的 calldata 和选项，从 Uniswap v3 头寸中收取已累积的费用。
+title: 使用 v3 SDK 收取费用
+sidebarTitle: 收取费用
+---
+
+本指南将介绍如何从 Uniswap v3 协议中的流动性头寸收取费用。内容基于[收取费用代码示例](https://github.com/Uniswap/examples/tree/main/v3-sdk/collecting-fees)，该示例位于 Uniswap 代码示例[仓库](https://github.com/Uniswap/examples)中。要运行此示例，请查看示例的[自述文件（README）](https://github.com/Uniswap/examples/blob/main/v3-sdk/collecting-fees/README.md)，并按照其中的设置说明操作。
+
+<Callout type="note">
+> 如果你刚开始阅读本节，请从[管理流动性入门](/docs/sdks/v3/guides/managing-liquidity/getting-started)开始。
+</Callout>
+
+在 Uniswap v3 协议中，流动性头寸由非同质化代币表示。本指南将使用 `NonfungiblePositionManager` 类，为 **USDC - DAI** 交易对创建流动性头寸。随后，我们将尝试收取该头寸在其他交易者使用我们提供的流动性进行交易时累积的费用。本指南的输入包括我们要组成资金池的**两种代币**、我们要组成资金池的每种代币的**数量**、资金池的**费用**，以及我们希望收取的每种代币已累积费用的**最大数量**。
+
+本指南将**介绍**：
+
+1. 设置费用收取
+2. 提交费用收取交易
+
+完成本指南后，给定上述输入，我们应该能够通过按下按钮来收取已创建头寸中累积的费用（如果有），并看到头寸和代币余额中的变化。
+
+本指南使用以下 Uniswap 软件包：
+
+- [`@uniswap/v3-sdk`](https://www.npmjs.com/package/@uniswap/v3-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+
+本指南的核心代码位于 [`collectFees()`](https://github.com/Uniswap/examples/blob/main/v3-sdk/collecting-fees/src/libs/liquidity.ts#L35) 中。
+
+<Callout type="note">
+本指南假设你已熟悉[创建头寸](/docs/sdks/v3/guides/managing-liquidity/position-minting)指南。必须先创建头寸，才能向其中添加或移除流动性，因此在创建头寸之前，这些按钮会处于禁用状态。
+
+另请注意，我们无需授权 `NonfungiblePositionManager` 转移代币，因为创建头寸时已经完成了授权。
+</Callout>
+
+## 设置费用收取
+
+所有费用收取逻辑都位于 [`collectFees`](https://github.com/Uniswap/examples/blob/be67e7df220b0a270c9d18bbaab529e017213adf/v3-sdk/collecting-fees/src/example/Example.tsx#L24) 函数中。请注意，只有在创建头寸后，“收取费用”按钮才会启用。这是因为只有当某个头寸的流动性已被用于交易时，才会有可收取的费用。
+
+首先，我们从 NonfungiblePositionManager 合约中获取头寸，以获取应付给我们的费用：
+
+```typescript
+import { ethers } from 'ethers'
+import JSBI from 'jsbi'
+...
+
+const nfpmContract = new ethers.Contract(NONFUNGIBLE_POSITION_MANAGER_ADDRESS, provider)
+const position = nfpmContract.positions(positionId)
+```
+
+接下来，我们构造一个 [`CollectOptions`](https://github.com/Uniswap/v3-sdk/blob/08a7c050cba00377843497030f502c05982b1c43/src/nonfungiblePositionManager.ts#L105) 类型的选项对象，其中包含要收取的费用数据：
+
+```typescript
+import { CurrencyAmount } from '@uniswap/sdk-core'
+
+const collectOptions: CollectOptions = {
+  tokenId: positionId,
+  expectedCurrencyOwed0: CurrencyAmount.fromRawAmount(
+    CurrentConfig.tokens.token0,
+    JSBI.BigInt(position.tokensOwed0)
+  ),
+  expectedCurrencyOwed1: CurrencyAmount.fromRawAmount(
+    CurrentConfig.tokens.token1,
+    JSBI.BigInt(position.tokensOwed1)
+  ),
+  recipient: address,
+}
+```
+
+在此处进一步了解如何获取头寸信息：[获取头寸](/docs/sdks/v3/guides/managing-liquidity/getting-started#fetching-positions)。
+
+与 `NonfungiblePositionManager` 提供的其他函数类似，我们传入费用的 `tokenId` 和接收方 `recipient`；在本例中，它们分别是函数输入中的头寸 ID 和我们钱包的地址。
+
+另外两个 `CurrencyAmount` 参数（`expectedCurrencyOwed0` 和 `expectedCurrencyOwed1`）定义了我们预期通过收取资金池中每种代币已累积的费用而获得的**最大**数量。我们通过本指南的配置来设置这些参数。
+
+在实际场景中，我们可以通过 NonfungiblePositionManager 合约的 `positions()` 函数，获取应付给该头寸的费用数量。
+我们按照以下代码片段中的方式获取头寸信息；此片段摘自[获取头寸指南](/docs/sdks/v3/guides/managing-liquidity/position-fetching)：
+
+```typescript
+const positionInfos = callResponses.map((position) => {
+    return {
+        tickLower: position.tickLower,
+        tickUpper: position.tickUpper,
+        liquidity: JSBI.BigInt(position.liquidity),
+        feeGrowthInside0LastX128: JSBI.BigInt(position.feeGrowthInside0LastX128),
+        feeGrowthInside1LastX128: JSBI.BigInt(position.feeGrowthInside1LastX128),
+        tokensOwed0: JSBI.BigInt(position.tokensOwed0),
+        tokensOwed1: JSBI.BigInt(position.tokensOwed1),
+  }
+})
+```
+
+`tokensOwed0` 和 `tokensOwed1` 的值就是应付的费用。
+
+在本示例中，这些值硬编码在 [`config.ts`](https://github.com/Uniswap/examples/blob/main/v3-sdk/collecting-fees/src/config.ts) 文件中。
+
+## 提交费用收取交易
+
+接下来，我们通过 `NonfungiblePositionManager`，使用构造好的 `CollectOptions` 获取收取费用所需的调用参数：
+
+```typescript
+const { calldata, value } =
+  NonfungiblePositionManager.collectCallParameters(collectOptions)
+```
+
+上述函数会返回构造收取已累积费用交易所需的 calldata 和 value。现在我们已经有了交易所需的 calldata 和 value，可以构建并执行交易：
+
+```typescript
+const transaction = {
+  data: calldata,
+  to: NONFUNGIBLE_POSITION_MANAGER_CONTRACT_ADDRESS,
+  value: value,
+  from: address,
+  maxFeePerGas: MAX_FEE_PER_GAS,
+  maxPriorityFeePerGas: MAX_PRIORITY_FEE_PER_GAS,
+}
+
+const txRes = await wallet.sendTransaction(transaction)
+```
+
+按下按钮后，如果有人交易过我们的头寸，我们应该会看到收取费用时 USDC 和 DAI 的余额增加。
+
+## 后续阅读
+
+前面的指南详细介绍了创建和管理头寸所需的各个原子步骤。不过，这些方法可能无法用完你希望投入的所有代币。要确保充分使用资金，同时尽量降低 gas 费用，请查看我们的[兑换并添加流动性](/docs/sdks/v3/guides/managing-liquidity/swap-and-add)指南，了解如何在一笔交易中完成这些操作！

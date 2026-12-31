@@ -1,0 +1,49 @@
+---
+title: Tempo 部署
+description: 查看 Uniswap v3 面向 Tempo 集成的部署地址和合约参考信息。
+---
+
+<Callout>
+  所有 Uniswap v3 部署地址也可在统一的[部署信息](/deployments)页面及其 [deployments.json](/deployments.json) 数据源中查看。
+</Callout>
+
+`@uniswap/v3-core`、`@uniswap/v3-periphery` 和 `@uniswap/swap-router-contracts` 的最新版本已部署到下方列出的地址。集成方**不应再假定这些合约在不同链上的部署地址相同**，并应格外谨慎地确认下方的地址对应关系。
+
+| 合约                                                                                                             | Tempo 地址                                                                                                                              |
+| -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| [UniswapV3Factory](https://github.com/Uniswap/uniswap-v3-core/blob/v1.0.0/contracts/UniswapV3Factory.sol)            | [`0x24a3d4757e330890a8b8978028c9e58e04611fd6`](https://explore.tempo.xyz/address/0x24a3d4757e330890a8b8978028c9e58e04611fd6?tab=contract)    |
+| [Multicall](https://explore.tempo.xyz/address/0x64eb6294fd6072b2c20d31a54e39d5d3bf69d982?tab=contract)               | [`0x64eb6294fd6072b2c20d31a54e39d5d3bf69d982`](https://explore.tempo.xyz/address/0x64eb6294fd6072b2c20d31a54e39d5d3bf69d982?tab=contract)    |
+| [TickLens](https://github.com/Uniswap/uniswap-v3-periphery/blob/v1.0.0/contracts/lens/TickLens.sol)                  | [`0x95cb27f323a03b03528096a527ee75704db28ef5`](https://explore.tempo.xyz/address/0x95cb27f323a03b03528096a527ee75704db28ef5?tab=contract)    |
+| [NFTDescriptor](https://github.com/Uniswap/uniswap-v3-periphery/blob/v1.0.0/contracts/libraries/NFTDescriptor.sol)   | [`0x42f22ca73a77ff67bf4ba0480dd060ea0e9864af`](https://explore.tempo.xyz/address/0x42f22ca73a77ff67bf4ba0480dd060ea0e9864af?tab=contract)    |
+| [NonfungiblePositionManager](https://github.com/Uniswap/uniswap-v3-periphery/blob/v1.0.0/contracts/NonfungiblePositionManager.sol) | [`0xb71c33f096ceabdc0229110e0d76a6382d01c633`](https://explore.tempo.xyz/address/0xb71c33f096ceabdc0229110e0d76a6382d01c633?tab=contract)    |
+| [V3Migrator](https://github.com/Uniswap/uniswap-v3-periphery/blob/v1.0.0/contracts/V3Migrator.sol)                   | [`0x2352328bd3313549d6d908646c82c2b7136901a9`](https://explore.tempo.xyz/address/0x2352328bd3313549d6d908646c82c2b7136901a9?tab=contract)    |
+| [QuoterV2](https://github.com/Uniswap/v3-periphery/blob/main/contracts/lens/QuoterV2.sol)                            | [`0x53ab5d7a69db158f621b43ee70423da1e1403c2a`](https://explore.tempo.xyz/address/0x53ab5d7a69db158f621b43ee70423da1e1403c2a?tab=contract)    |
+| [SwapRouter](https://github.com/Uniswap/uniswap-v3-periphery/blob/v1.0.0/contracts/SwapRouter.sol)                   | [`0x6a3988d2366ad79917a2399f18a1a82b157470e1`](https://explore.tempo.xyz/address/0x6a3988d2366ad79917a2399f18a1a82b157470e1?tab=contract)    |
+| [SwapRouter02](https://github.com/Uniswap/swap-router-contracts/blob/main/contracts/SwapRouter02.sol)                | [`0x7e9d53081e961201837336bcd81f52ae92691a8f`](https://explore.tempo.xyz/address/0x7e9d53081e961201837336bcd81f52ae92691a8f?tab=contract)    |
+| [Permit2](https://github.com/Uniswap/permit2)                                                                        | [`0x000000000022D473030F116dDEE9F6B43aC78BA3`](https://explore.tempo.xyz/address/0x000000000022D473030F116dDEE9F6B43aC78BA3?tab=contract)    |
+| [UniversalRouter](https://github.com/Uniswap/universal-router)                                                       | [`0xa2dc7d0266f0cc50b3eeaf36c9bfcecff1beea91`](https://explore.tempo.xyz/address/0xa2dc7d0266f0cc50b3eeaf36c9bfcecff1beea91?tab=contract)    |
+
+这些地址为最终地址，部署时使用了以下 npm 软件包版本：
+
+- [`@uniswap/v3-core@1.0.0`](https://github.com/Uniswap/uniswap-v3-core/tree/v1.0.0)
+- [`@uniswap/v3-periphery@1.0.0`](https://github.com/Uniswap/uniswap-v3-periphery/tree/v1.0.0)
+- [`@uniswap/swap-router-contracts@1.1.0`](https://github.com/Uniswap/swap-router-contracts/tree/v1.1.0)
+
+
+## Uniswap v3 质押合约
+
+`UniswapV3Staker` 合约按链划分的[最新部署地址列表托管在 GitHub](https://github.com/Uniswap/v3-staker/releases/tag/v1.0.2) 上。
+
+## Universal Router
+
+`UniversalRouter` 合约是目前处理 ERC20 代币和 NFT 兑换的首选入口，取代了包括 `SwapRouter02` 在内的其他合约。按链划分的[最新部署地址列表托管在 GitHub](https://github.com/Uniswap/universal-router/tree/main/deploy-addresses) 上。
+
+## Uniswap 资金池部署
+
+每个 Uniswap 资金池都是 `UniswapV3Pool` 合约的独立实例，并部署在各自唯一的地址上。资金池的合约源代码会在区块浏览器上自动验证。你可以在 Tempo Explorer 浏览 [Tempo 合约](https://explore.tempo.xyz/)，以确认任意部署。
+
+你可以在 [Uniswap Info](https://info.uniswap.org/#/) 查询现有资金池的地址，也可以调用 `UniswapV3Factory` 合约中的 `getPool` 函数进行查询。
+
+```solidity
+getPool("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", 3000)
+```

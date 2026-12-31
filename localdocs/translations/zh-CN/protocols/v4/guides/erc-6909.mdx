@@ -1,0 +1,237 @@
+---
+title: 在 Uniswap v4 中使用 ERC-6909
+sidebarTitle: ERC-6909
+description: 在 Uniswap v4 中使用 ERC-6909 原语，高效结算 delta 并管理余额。
+---
+
+## 简介
+
+Uniswap v4 使用 [ERC-6909](/docs/protocols/v4/concepts/erc-6909)，这是一种与协议的 flash accounting 系统协同工作的代币标准。本指南将介绍 ERC-6909 在 v4 中的工作方式、何时使用 mint 而非 burn 操作，以及开发者如何有效实现这些操作。
+
+## 什么是 ERC-6909？
+
+ERC-6909 是一种代币标准，支持在单个合约中为每位用户管理多种代币余额。ERC-20 代币交互需要分别调用 approve 和 transfer，而 ERC-6909 通过 mint/burn 机制原生支持多代币操作，并可与 v4 的 flash accounting 系统集成。
+
+以下是两种方式的区别：
+
+```solidity
+// Traditional ERC-20 approach
+IERC20(tokenA).transferFrom(owner, poolManager, amount);
+
+// ERC-6909 approach in v4
+poolManager.burn(owner, currency.toId(), amount);
+```
+
+### 与 flash accounting 集成
+
+flash accounting 会在整个交易过程中以 delta 的形式跟踪余额变化，而 ERC-6909 则提供了另一种结算 delta 的原语。
+
+这可以实现：
+
+1. 通过直接执行 mint/burn 简化交易流程
+2. 高效处理多步骤操作
+3. 使用 PoolManager 时简化代币管理
+
+### Gas 效率
+
+与 ERC-20 代币相比，ERC-6909 可以节省 gas，因此特别适用于需要频繁转移代币的场景，例如：
+
+- 日内交易操作
+- MEV 机器人交易
+- 主动流动性管理
+
+在短时间内执行多项代币操作时，这种效率尤其有帮助。
+
+### 简化代币管理
+
+传统的 ERC-20 工作流需要谨慎管理授权和转账，往往会导致交易序列复杂，并带来潜在的安全问题。
+
+ERC-6909 采用不同的方式，通过 mint 和 burn 操作直接修改余额。
+
+通过 PoolManager 执行操作后，所有代币操作都可以通过一个接口完成。这意味着你不必管理多项代币授权，也不必跟踪不同合约中的授权额度。你可以专注于应用的核心逻辑，由 PoolManager 处理代币管理。
+
+## 了解 v4 中的 ERC-6909
+
+接下来我们将了解 ERC-6909 如何用于不同的 v4 操作，以及何时使用各项操作。
+
+### 操作与代币移动
+
+不同的池操作会产生不同类型的 delta，需要进行结算：
+
+- **兑换**：为输入代币产生负 delta，为输出代币产生正 delta
+- **添加流动性**：产生负 delta（你需要提供的代币）
+- **移除流动性**：产生正 delta（你收到的代币）
+- **捐赠**：产生负 delta（你捐出的代币）
+
+### 使用 mint 和 burn
+
+选择 mint 还是 burn 操作取决于代币移动的需求：
+
+```solidity
+// When you have positive deltas (withdrawing value from PoolManager):
+poolManager.mint(address(this), currency.toId(), amount);
+
+// When you have negative deltas (transferring value to PoolManager):
+poolManager.burn(address(this), currency.toId(), amount);
+```
+
+这种模式贯穿 v4 的各项操作：
+
+- 从池中提取价值时（例如接收兑换所得代币）使用 mint
+- 向池中转入价值时（例如提供代币）使用 burn
+
+### Hook 集成
+
+构建 hooks 时，可以通过 ERC-6909 操作在 hook 逻辑中管理代币移动：
+
+```solidity
+import {SwapParams} from "v4-core/src/types/PoolOperation.sol";
+
+function _beforeSwap(address, PoolKey calldata key, SwapParams calldata, bytes calldata)
+    internal
+    override
+    onlyPoolManager
+    returns (bytes4, BeforeSwapDelta, uint24)
+{
+    poolManager.mint(address(this), key.currency0.toId(), amount);
+
+    return (
+      BaseHook.beforeSwap.selector,
+      BeforeSwapDeltaLibrary.ZERO_DELTA,
+      0
+    );
+}
+```
+
+其他常见情况包括使用 `mint` 收取费用，或使用 `burn` 分发代币。
+
+## 实现
+
+让我们构建一个合约，使用 ERC-6909 在 v4 中处理捐赠。我们将创建一个遵循以下流程的捐赠路由器：
+
+1. 用户调用我们的捐赠函数并提供所需数量
+2. 合约对这些数据进行打包，并使用 PoolManager 的 unlock 模式
+3. 在回调中解包数据并执行捐赠，同时使用 ERC-6909 处理代币移动
+
+首先，设置合约并导入所需内容，然后创建一个结构体，用于在函数之间传递数据：
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import { IPoolManager } from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import { PoolKey } from "@uniswap/v4-core/src/types/PoolKey.sol";
+import { BalanceDelta } from "@uniswap/v4-core/src/types/BalanceDelta.sol";
+import { Currency } from "@uniswap/v4-core/src/types/Currency.sol";
+
+contract DonationRouter {
+    IPoolManager public immutable poolManager;
+
+    // This struct helps us pack donation parameters to pass through
+    // the unlock/callback pattern
+    struct CallbackData {
+        PoolKey key;
+        uint256 amount0;
+        uint256 amount1;
+        bytes hookData;
+    }
+
+    constructor(IPoolManager _poolManager) {
+        poolManager = _poolManager;
+    }
+}
+```
+
+接下来实现外部捐赠函数。在这里，我们会将参数打包到 CallbackData 结构体中，并启动 unlock 流程：
+
+```solidity
+/// @notice Donates tokens to a pool
+/// @param key The pool to donate to
+/// @param amount0 Amount of token0 to donate
+/// @param amount1 Amount of token1 to donate
+/// @param hookData Optional data to pass to hooks
+function donate(
+    PoolKey memory key,
+    uint256 amount0,
+    uint256 amount1,
+    bytes memory hookData
+) external returns (BalanceDelta delta) {
+    // 1. Create a CallbackData struct with all our parameters
+    CallbackData memory data = CallbackData({
+        key: key,
+        amount0: amount0,
+        amount1: amount1,
+        hookData: hookData
+    });
+
+    // 2. Encode our struct into bytes to pass through unlock
+    bytes memory encodedData = abi.encode(data);
+    
+    // 3. Call unlock with our encoded data
+    // 4. unlock will call our callback, which returns encoded delta
+    // 5. Decode the returned bytes back into a BalanceDelta
+    delta = abi.decode(
+        poolManager.unlock(encodedData),
+        (BalanceDelta)
+    );
+}
+```
+
+PoolManager 调用我们的回调时，我们需要解码数据：
+
+```solidity
+function unlockCallback(
+    bytes calldata rawData
+) external returns (bytes memory) {
+    // Only the PoolManager can trigger our callback
+    require(msg.sender == address(poolManager));
+
+    // Decode the bytes back into our CallbackData struct
+    // (CallbackData) tells abi.decode what type to expect
+    CallbackData memory data = abi.decode(rawData, (CallbackData));
+```
+
+此时 `data` 中包含我们在 donate() 中打包的相同值：
+    - `data.key`：要捐赠到的池
+    - `data.amount0`：第一种代币的数量
+    - `data.amount1`：第二种代币的数量
+    - `data.hookData`：任意 hook 数据
+
+然后就可以执行捐赠：
+
+```solidity
+    // Execute the donation through PoolManager
+    // This creates negative deltas for the tokens we're donating
+    BalanceDelta delta = poolManager.donate(
+        data.key,
+        data.amount0,
+        data.amount1,
+        data.hookData
+    );
+```
+
+通过 PoolManager 执行捐赠后，我们需要处理代币转移。捐赠会产生负 delta，表示我们欠 PoolManager 相应数量的代币。此时可以使用 ERC-6909 的 burn 操作。
+
+我们可以使用 ERC-6909 的 burn 操作来结算这笔债务，而不是执行传统代币转账。检查每种代币的 delta；如果是负数，就 burn 相应数量的 ERC-6909 代币。最后返回编码后的 delta。如下所示：
+
+```solidity
+ // Handle any negative deltas by burning ERC-6909 tokens
+    if (delta.amount0() < 0) {
+        poolManager.burn(
+            address(this),
+            data.key.currency0.toId(),
+            uint256(uint128(-delta.amount0()))
+        );
+    }
+    if (delta.amount1() < 0) {
+        poolManager.burn(
+            address(this),
+            data.key.currency1.toId(),
+            uint256(uint128(-delta.amount1()))
+        );
+    }
+
+    // Encode and return the delta so donate() can decode it
+    return abi.encode(delta);
+}
+```

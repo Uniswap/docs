@@ -1,0 +1,25 @@
+---
+title: 在 StablePair 上提供流动性
+description: 使用标准 Uniswap v4 头寸流程，在 StablePair 资金池中添加和移除流动性。
+---
+
+StablePair 资金池中的流动性操作与其他 Uniswap v4 资金池完全相同。照常使用 `PositionManager`。无需专属于 Hook 的 calldata、许可列表或存款包装器。
+
+## Hook 能做什么以及不能做什么
+
+StablePair 有意不对流动性行使几乎任何控制权：
+
+- 移除流动性的回调已完全关闭，因此 Hook 无法阻止或干扰退出。
+- Hook 不具备 v4 的任何返回 delta 权限，因此无法更改铸造或销毁时的数量。
+- 添加流动性的回调已启用，但不执行任何操作。
+
+Hook 在运行中的资金池里唯一主动执行的操作，是覆盖兑换时的 LP 费用。
+
+## 创建资金池需要许可
+
+任何人都可以提供流动性，但创建资金池需要许可。对该 Hook 调用 `PoolManager.initialize` 会回滚；资金池只能由 Uniswap Labs 创建，并在创建时原子性地设置每个资金池的费用参数。有关原因，请参阅[资金池创建与配置](/docs/protocols/uniswap-labs-hooks/stable-pair/concepts/pool-creation)。
+
+## 后续阅读
+
+- [StablePair 部署](/docs/protocols/uniswap-labs-hooks/stable-pair/deployments)
+- [StablePair 安全](/docs/protocols/uniswap-labs-hooks/stable-pair/security)

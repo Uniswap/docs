@@ -1,0 +1,765 @@
+---
+title: Uniswap API 常见问题
+description: 查找 Uniswap API 集成常见问题的解答，涵盖身份验证、CORS 错误、API 密钥安全、报价、路由、速率限制、Permit2 授权、UniswapX、错误处理、费用和支持。
+keywords:
+  - uniswap-api
+  - 兑换
+  - permit2
+  - uniswapx
+  - 免 gas
+  - 集成
+  - 身份验证
+  - cors
+  - api-key-security
+  - 错误处理
+type: faq
+faqs:
+  - question: 集成 API 需要多长时间？
+    answer: 集成 API 可在不到两周内完成。兑换代码示例指南中提供了示例代码。要开始使用，请通过 Uniswap Developer Platform 申请 API 密钥。
+  - question: API 的速率限制是多少？
+    answer: 默认情况下，每个 API 密钥的速率限制为每秒 6 个请求。如果需要更高的速率，请通过帮助表单申请提高限制。
+  - question: 如何验证 API 请求？
+    answer: "所有请求都需要 API 密钥。每个请求都必须在 x-api-key 标头中提供密钥，同时还要包含 Content-Type: application/json 和 Accept: application/json。"
+  - question: 使用 Uniswap API 时为什么会出现 CORS 错误？
+    answer: "请从服务器调用 Uniswap API，而不是从浏览器调用。网关只向少数允许列表中的来源发送 CORS 标头，因此浏览器会拦截来自你自己域名的请求，并显示类似 No 'Access-Control-Allow-Origin' header is present on the requested resource 的错误。在本地开发期间，开发服务器端口上的 http://localhost 可能允许浏览器调用，例如 http://localhost:3000，但不要依赖这种方式：部署到自己的域名后通常会出现错误。CORS 并不能保护你的 API 密钥。请从后端服务器、无服务器函数或全栈框架的服务端代码调用 API，在服务端环境变量中保存密钥，并让前端调用你自己的路由。使用你自己的身份验证和速率限制保护该路由，转发应用使用的可选标头，并考虑密钥的速率限制，因为现在应用的所有用户都共用一个密钥。"
+  - question: 如何保护 API 密钥？
+    answer: "以下是一般做法，并非完整的安全检查清单。将密钥保存在服务器上的环境变量或密钥管理器中，并在服务器端将它添加到请求中。不要将密钥放进前端或移动应用代码，也不要将它提交到代码库：任何能读取你的网页或应用的人都可以复制密钥，再通过 curl 或自己的服务器使用它，而这些方式不受 CORS 限制。如果通过自己的路由代理请求，请使用自己的身份验证和速率限制保护该路由；仅检查请求来源并不足够，因为浏览器之外的客户端可以发送任意来源。如果密钥泄露，请在 Uniswap Developer Platform 控制面板中创建新密钥，让应用改用新密钥，然后删除已泄露的密钥。新密钥的速率限制会恢复默认值；如果当前密钥的限制更高或有其他自定义设置，请在切换之前通过帮助表单为新密钥申请相同限制。删除密钥后，它可能还会在短时间内继续有效。"
+  - question: 是否有可用于构建客户端的 OpenAPI / OAS 规范？
+    answer: "有。AI 构建工具可以使用完整的 Open API Specification (OAS)：https://trade-api.gateway.uniswap.org/v1/api.json。"
+  - question: 授权时需要将哪个 Permit2 地址加入允许列表？
+    answer: 在受支持的链上，授权 Permit2 合约时使用相同的合约地址；zkSync 使用单独地址。规范合约地址和审计详情请参阅 Permit2 常见问题。
+  - question: 哪个参数决定我是否会收到免 gas 报价？
+    answer: |-
+      当 /quote 端点的 routingPreference 设为 BEST_PRICE 时，端点会尝试找到能为用户提供最佳交易执行价格的报价。假设没有限制 protocols，端点会尝试获取免 gas 订单和 Uniswap Protocol 兑换报价，计算当前哪种方案在计入交易成本后能为用户提供更好的价格，然后返回该报价。只想要免 gas 报价的 API 集成方可以将考虑的协议限制为免 gas 选项（例如 UniswapX）。在某些情况下，即使集成方尝试强制使用免 gas 报价，API 也无法获取此类报价。在支持 UniswapX 的链上，最常见的原因是兑换的 gas 价格相对于交易价值过高。如果 gas 成本占交易总价值的 20% 或以上，API 将始终返回 Uniswap Protocol 兑换报价（若 protocols 允许），否则请求会失败。
+  - question: 报价多久刷新一次？
+    answer: 每次通过 API 请求报价时，系统都会重新检查，以获取最新价格。如需在报价之间显示代币美元价格的变化，请通过 Stream 订阅 WebSocket (wss://rpc.uniswap.org/stream)。
+  - question: 建议如何设置滑点？
+    answer: 我们建议在 /quote 请求中使用自动滑点选项。不过，你也可以使用自己的滑点算法，并在 /quote 请求中直接填写偏好的滑点。自行设置时，我们建议稳定币之间兑换使用较低滑点（例如 20bps），稳定币与非稳定币之间以及非稳定币之间的兑换使用较高滑点（因为这些交易对的价格波动较大）。
+  - question: 应如何处理失败的报价？
+    answer: 报价失败时，响应会包含有助于理解请求问题的信息。最常见的报价失败原因是找不到所请求交易对的路由。这可能有多种原因，包括所有可用路由都会超出滑点容差、所请求报价金额的流动性不足，或指定协议下没有可用路由。我们建议修改所请求报价的一个或多个参数（使用的 protocols、允许的滑点或兑换金额）后重试。
+  - question: 如何为原生代币请求报价？
+    answer: 原生代币兑换详情请参阅支持的链指南。要通过 UniswapX 为原生代币请求报价，必须在报价请求中将 x-erc20eth-enabled 标头设为 true。
+  - question: 为什么 /quote 会返回 404 错误？
+    answer: |-
+      /quote 返回 404 表示请求通过了架构验证，但路由器无法为其返回报价。errorCode 字段会指出原因；完整参考及各取值对应的处理方式见故障排除指南。常见原因包括：交易对流动性不足 (NoRouteFoundError)；仅使用 UniswapX 的请求低于该链的最低可报价金额 (QuoteAmountTooLowError)；代币无法路由 (UnsupportedTokenError)；或该操作不支持此链 (UnsupportedChainError)。只有 UpstreamTimeoutError 可以原样重试。
+  - question: protocols 字段有哪些有效值？
+    answer: "可能的值为 V2、V3、V4、UNISWAPX_V2 和 UNISWAPX_V3。要仅使用 UniswapX 协议流动性进行兑换，请将 protocols 指定为 UNISWAPX_V2 或 UNISWAPX_V3。同一请求不能指定多个 UniswapX 协议。更多信息请参阅兑换路由。"
+  - question: 可以通过 UniswapX 包装或解包代币吗？
+    answer: "不可以。UniswapX 协议完全不支持包装或解包；如果 protocols 设为任意 UniswapX 协议时请求包装或解包，请求会失败。要执行包装、解包或桥接操作，请不要指定 protocols 或 routingPreference 的值。另请注意，目前 UniswapX 只支持 WETH，不支持 ETH。如果输入代币是 ETH，你不会收到 UniswapX 响应。"
+  - question: 广播交易前，报价可以有多新？
+    answer: 价格波动和代币交易对都会影响报价的时效性。Uniswap 建议在广播前刷新超过 30 秒的报价，并使用 deadline 参数避免执行过期报价。
+  - question: 提交前如何模拟兑换？
+    answer: 每次通过我们的端点请求报价时，系统都会自动模拟报价，以确保如果你决定继续兑换，该结果会对应一条可行路由。此外，调用 /swap 端点时，你可以请求模拟我们生成的 calldata，以进一步确认其有效且能够处理。请注意，模拟不能保证兑换一定能在链上成功，因为 gas 和滑点等因素可能会在 /swap 响应返回后、你将交易提交到链上之前发生变化。
+  - question: 获取 /quote 响应后，什么时候调用 /swap，什么时候调用 /order？
+    answer: |-
+      检查 /quote 响应顶层的 routing 字段。如果 routing 为 DUTCH_V2、DUTCH_V3 或 PRIORITY，则调用 POST /order（UniswapX）。如果 routing 为 CLASSIC、WRAP、UNWRAP 或 BRIDGE，则调用 POST /swap（AMM）。如果 routing 为 BRIDGE_SWAP，则执行该报价的 deposit。如果 routing 为 CHAINED，则调用 POST /plan。如果 routing 为 SVM_SWAP（Solana 报价），让兑换方签署 /quote 返回的 swapTransaction，并将它发送到 POST /submit，由该端点广播。
+  - question: /quote 响应中的 routing 字段可能有哪些值？
+    answer: |-
+      可能的值为 CLASSIC（通过 Uniswap 资金池执行标准 AMM 兑换）、DUTCH_V2（UniswapX V2 荷兰式拍卖）、DUTCH_V3（UniswapX V3 荷兰式拍卖）、PRIORITY（受 UniswapX MEV 保护的优先订单）、WRAP（将 ETH 包装为 WETH）、UNWRAP（将 WETH 解包为 ETH）、BRIDGE（跨链桥）、BRIDGE_SWAP（通过一笔存入交易完成跨链桥接和兑换，需选择启用）、CHAINED（跨链步骤计划，需选择启用）以及 SVM_SWAP（通过 /submit 执行的 Solana 兑换）。
+  - question: /swap_5792 和 /swap_7702 端点是什么？
+    answer: POST /swap_5792 会为 EIP-5792 生成批量交易。POST /swap_7702 会生成兑换 calldata，供 Uniswap 7702 委托合约执行（不一定适用于任意 EIP-7702 委托合约）。如果你确定终端用户使用 Uniswap 7702 钱包委托，可以通过此端点获取 calldata，让兑换方享受更顺畅的体验，包括批量或链式交易。
+  - question: 为什么绝不能修改兑换响应的 data 字段？
+    answer: 'data 字段包含编码后的合约调用，必须始终存在且为非空十六进制字符串（不能是 "" 或 "0x"）。API 端点会返回经过预验证且正确的数据；修改其值可能导致资金损失或链上交易回滚。'
+  - question: /quote 响应中的 permitData 何时会返回？
+    answer: '执行兑换必须签署许可时，API 会在 /quote 响应中返回 permitData。不需要签署许可时，API 会在 /quote 响应中返回 "permitData": null。'
+  - question: permitAmount 参数接受哪些值？
+    answer: "permitAmount 参数接受 'FULL' 或 'EXACT'。'FULL' 表示该代币的最大 uint256 数量，'EXACT' 表示仅限本次兑换使用的指定代币数量。（精确输入兑换中的 'EXACT' 数量就是你将花费的数量；精确输出兑换中的数量会略高于所需金额，以便计入滑点。）"
+  - question: 可以重复使用上一个报价的 Permit2 签名吗？
+    answer: 不可以。/quote 返回的 Permit2 签名只适用于对应的特定报价。如果你获取了新报价，也必须使用新的 Permit2 消息。重复使用旧签名会导致兑换失败。务必使用你要提交给 /swap 端点的那个 /quote 响应中的 Permit2 签名。
+  - question: API 会返回哪些 HTTP 状态码？
+    answer: "200：请求成功。400：请求无效（验证错误）。401：API 密钥无效。429：超出速率限制。500：API 错误（采用退避方式重试）。503：暂时不可用（重试）。"
+  - question: HTTP 400“请求验证错误”是什么意思？
+    answer: "如果请求缺少最低必需字段，或存在其他语法错误，则会返回请求验证错误。例如，未填写必需字段（例如 /quote 端点中的 autoSlippage），或地址缺少字符（例如长度为 39 而不是 40）。这类错误通常会包含具体错误消息，指出无法解析的字段。"
+  - question: HTTP 401“未授权”错误是什么意思？
+    answer: "所有 API 请求都必须在请求标头中包含有效的 API 密钥以完成身份验证。如果你还没有 API 密钥，可以通过 Uniswap Developer Platform 创建。如果请求的必需标头格式错误或缺失，或标头包含不受支持的值，也可能返回 401 错误。API 会严格验证请求标头，尤其要确保 accept 和 content-type 标头只包含 application/json 值。"
+  - question: '为什么 POST /order 会返回“Onchain validation failed: UnknownError”？'
+    answer: "订单服务模拟了你的已签名订单成交，但模拟回滚，且 UniswapX SDK 无法识别回滚原因。如果回滚携带数据，错误末尾会附带 4 字节选择器，例如 (revert 0x12345678)；你可以在订单涉及的合约 ABI 中查找该选择器。拒绝签名的智能账户或 EIP-7702 钱包会返回 InvalidSignature。故障排除指南列出了所有 /order 验证错误，以及联系支持时应提供的信息。"
+  - question: 可以查询所有可交易代币吗？
+    answer: 目前不可以，我们没有提供用于查询所有可交易代币的端点。可交易代币信息请参阅支持的链和代币指南。
+  - question: 钱包或应用应将哪个 Universal Router 地址加入允许列表？
+    answer: "支持的链和代币指南发布了各链完整的 Universal Router 地址列表（你可能需要将地址加入钱包或应用的允许列表）。为避免歧义，最新路由器列表也会在 GitHub 上维护。"
+  - question: 新代币多久会加入？创建后能立即交易吗？
+    answer: 新代币创建后会被自动检测，并在创建后的几分钟内开放兑换。新代币可能不会立即支持兑换，因为是否能兑换取决于资金池中是否有充足的流动性。[已验证代币列表]会随着主要中心化交易所支持新代币而定期更新。
+  - question: 在哪里可以找到不受支持代币的列表？
+    answer: "Uniswap Labs 在 https://unsupportedtokens.uniswap.org/ 维护着一份“不受支持”代币清单。由于法律或监管限制，清单中的代币不允许通过任何方式兑换。如果兑换对中的一种或两种代币列于该清单中，则不会返回报价。"
+  - question: 支持哪些测试网？
+    answer: "支持的测试网包括 Unichain Sepolia（链 ID 1301）、Base Sepolia（84532）和 Ethereum Sepolia（11155111）。所有列出的测试网都可以通过 API 访问；只有 Ethereum Sepolia 和 Unichain Sepolia 可在 Uniswap Web 界面中作为测试网使用。相应的 Universal Router 地址请参阅支持的链和代币。"
+  - question: 为什么 UniswapX 报价的滑点会超过我设置的容差？
+    answer: |-
+      UniswapX 报价的工作方式与 Uniswap AMM 不同。AMM 报价返回市场价格，并为滑点留出一定缓冲；UniswapX 则致力于让用户获得高于市场价的改善。UniswapX 订单的最高价与最低价之间的差额称为价差。设置报价请求的滑点容差时，你设置的只是自己愿意接受的、低于市场价格的幅度。只要能找到高于市场价格的价格，UniswapX 返回的价差仍可能超过你设置的滑点容差。
+  - question: 什么是 Priority 报价？
+    answer: |-
+      Priority 报价来自 PriorityOrderReactor，这是一种较早的 UniswapX 拍卖类型，目前 API 不会返回这种报价。目前 API 在 Mainnet 上返回 DutchV2，在其他受支持的链上返回 DutchV3，并会在报价响应中告知拍卖类型。不同拍卖类型的详情请参阅拍卖类型文档。
+  - question: UniswapX 支持哪些链和协议版本？
+    answer: "UniswapX v2 支持 Mainnet（链 ID 1）。UniswapX v3 支持 Arbitrum (42161)、Arc (5042)、Avalanche (43114)、Base (8453)、BNB Smart Chain (56)、Ink (57073)、Monad (143)、Robinhood Chain (4663)、Tempo (4217) 和 Unichain (130)。如果在未列出的链上提交 protocols 设为 UNISWAPX_V2 或 UNISWAPX_V3 的报价请求，请求会失败。大多数集成方无需设置 protocols，可以让 API 选择最佳路由。"
+  - question: 集成 API 有哪些限制？
+    answer: API 可免费集成到任何应用中，包括白标兑换体验、钱包、移动应用等。你需要确保集成遵守 API 使用条款。我们对你通过应用提供 API 的方式持开放态度。开发者可以构建白标兑换体验、在托管钱包中添加兑换功能、将 API 集成到移动应用中等。
+  - question: 可以限制用户可用的代币交易对吗？
+    answer: API 不提供限制用户可以请求哪些代币的功能，但你的应用可以自行设置规则，限制终端用户能够访问的代币列表。
+  - question: 可以试用 API 吗？
+    answer: 可以。在 Uniswap Developer Platform 注册免费开发者账户，然后即可生成 API 密钥并按自己的进度进行测试。
+  - question: 使用 API 需要付费吗？
+    answer: 不需要，API 可免费使用。
+  - question: 如何设置自己的费用？
+    answer: API 集成方可以在 /quote 请求的 integratorFees 字段中提供最多 4 个费用条目，以设置自己的费用。每个条目最多为 500 bips（5%），所有条目合计最多为 500 bips，且接收方必须各不相同。两个或更多条目需要 Universal Router 2.1.1 或更高版本。在 Solana 上，最多发送一个条目，bips 必须是整数，接收方必须是 base58 地址；兑换方有足够 SOL 时，费用会以 SOL 收取。
+  - question: Uniswap 会把正向滑点作为费用收取吗？
+    answer: 不会。Uniswap Labs 从不收取正向滑点。执行时实现的所有价格改善都归最终兑换方所有。
+  - question: 如何提交支持工单？
+    answer: 使用帮助表单联系团队，无需离开此页面。请注意，我们无法协助排查你的代码、部署或工作流程方面的技术问题。
+  - question: 向支持团队报告 API 问题时应提供哪些信息？
+    answer: "报告问题时请提供：API 响应中的请求 ID、完整请求/响应负载（清理敏感数据）、链 ID 和交易哈希（如适用）、请求时间戳。"
+  - question: 是否提供沙盒环境？
+    answer: 不提供沙盒环境。可以通过生产端点在我们支持的测试网上进行测试。
+  - question: 是否提供开发者控制面板、指标、监控或用量信息？
+    answer: 目前我们不提供开发者控制面板、指标、监控或用量报告。我们会继续改进 API 服务，希望很快能为你提供这些功能。
+---
+
+本页按集成阶段整理了 Uniswap API 集成方最常提出的问题：启用 API 密钥、请求报价、执行兑换、处理 Permit2 和错误、查询参考数据，以及如何在不离开文档的情况下联系支持团队。
+
+## API 接入
+
+<details>
+  <summary>集成 API 需要多长时间？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  集成 API 可在不到两周内完成。我们提供[示例代码](/docs/trading/swapping-api/start-building/swapping-code-examples)，帮助你快速开始。要开始使用，请联系我们申请 API 密钥。如果你还没有联系 Uniswap Labs，请通过 [Uniswap Developer Platform](https://developers.uniswap.org/dashboard/welcome) 登记 API 集成意向。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>API 的速率限制是多少？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  默认情况下，每个 API 密钥的速率限制为每秒 6 个请求。如果需要更高的速率，请通过 <HelpCenter topic="uniswap-api" category="rate-limits">帮助表单</HelpCenter> 申请提高限制。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>如何验证 API 请求？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  所有请求都需要 API 密钥。每个请求都必须在 `x-api-key` 标头中提供密钥，同时还要包含 `Content-Type: application/json` 和 `Accept: application/json`。例如：
+
+  ```bash
+  curl -X POST https://trade-api.gateway.uniswap.org/v1/quote \
+    -H "x-api-key: YOUR_API_KEY" \
+    -H "Content-Type: application/json" \
+    -H "Accept: application/json" \
+    -d '{"tokenIn":"0x...","tokenOut":"0x...","amount":"1000000",...}'
+  ```
+
+  </div>
+
+</details>
+
+<details id="cors-errors">
+  <summary>使用 Uniswap API 时为什么会出现 CORS 错误？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  请从服务器调用 Uniswap API，而不是从浏览器调用。在 Chrome 中，被拦截的浏览器请求会显示类似这样的错误：
+
+  ```text
+  Access to fetch at 'https://trade-api.gateway.uniswap.org/v1/quote' from origin 'https://your-app.example' has been blocked by CORS policy: Response to preflight request doesn't pass access control check: No 'Access-Control-Allow-Origin' header is present on the requested resource.
+  ```
+
+  网关只向少数允许列表中的来源发送 CORS 标头，因此浏览器会拦截来自你自己域名的请求。本地开发期间，开发服务器端口上的 `http://localhost` 可能允许浏览器调用，例如 `http://localhost:3000`。不要依赖这种方式：这只是开发便利功能，部署到自己的域名后通常会出现错误。
+
+  CORS 并不能保护你的 API 密钥。每个请求都会在 `x-api-key` 标头中携带密钥，因此如果前端发送该密钥，任何人都可以从你的网页复制密钥，再通过自己的服务器或 curl 调用 API，而这些方式不受 CORS 限制。参阅[如何保护 API 密钥？](#api-key-safety)
+
+  请从服务器运行的代码调用 API，并将密钥保存在服务端环境变量中：
+
+  * **后端服务器。**通过你自己的服务器转发 API 调用，并在每个请求中添加密钥。
+  * **无服务器函数。**同样的模式，由你的托管平台运行。
+  * **全栈框架的服务端代码。**例如 Next.js 路由处理程序：
+
+  ```ts
+  // Example only. Add authentication and rate limiting before you use this in production.
+  // app/api/quote/route.ts
+  export async function POST(req: Request) {
+    const res = await fetch('https://trade-api.gateway.uniswap.org/v1/quote', {
+      method: 'POST',
+      headers: {
+        'x-api-key': process.env.UNISWAP_API_KEY!,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: await req.text(),
+    });
+
+    return new Response(await res.text(), {
+      status: res.status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+  ```
+
+  然后，前端向 `/api/quote` 发送请求，而不是直接调用 Uniswap API。发布此类代理前：
+
+  * **转发可选标头。**如果应用发送了 `x-universal-router-version`、`x-permit2-disabled` 或 `X-Agent-Info` 等可选标头，请将它们添加到服务端 `fetch` 中。否则代理会丢弃这些标头。
+  * **保护你的路由。**开放路由会让任何人都能通过你的服务器使用密钥。请用自己的身份验证保护路由并设置自己的速率限制。不要只依赖请求来源：浏览器之外的客户端可以将其设为任意值。
+  * **规划密钥的速率限制。**应用的所有用户现在都共用一个 API 密钥及其速率限制（默认每秒 6 个请求）。避免每次按键都发送报价请求；如果需要更高限制，请通过 <HelpCenter topic="uniswap-api" category="rate-limits">帮助表单</HelpCenter> 申请。
+
+  </div>
+
+</details>
+
+<details id="api-key-safety">
+  <summary>如何保护 API 密钥？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  以下是一般做法，并非完整的安全检查清单。
+
+  * 将密钥保存在服务器上的环境变量或密钥管理器中，并在服务器端将它添加到请求中。
+  * 不要将密钥放进前端或移动应用代码，也不要将它提交到代码库。任何能读取你的网页或应用的人都可以复制密钥，再通过 curl 或自己的服务器使用它，而这些方式不受 CORS 限制。
+  * 如果通过自己的路由代理请求，请使用自己的身份验证和速率限制保护该路由。仅检查请求来源并不足够，因为浏览器之外的客户端可以发送任意来源。示例请参阅[为什么会出现 CORS 错误？](#cors-errors)。
+  * 如果密钥泄露，请在 [Uniswap Developer Platform](https://developers.uniswap.org/dashboard) 中创建新密钥，让应用改用新密钥，然后删除已泄露的密钥。新密钥的速率限制会恢复默认值；如果当前密钥的限制更高或有其他自定义设置，请在切换之前通过 <HelpCenter topic="uniswap-api" category="rate-limits">帮助表单</HelpCenter> 为新密钥申请相同限制。删除密钥后，它可能还会在短时间内继续有效。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>是否有可用于构建客户端的 OpenAPI / OAS 规范？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  有。AI 构建工具可以使用完整的 Open API Specification (OAS)：[https://trade-api.gateway.uniswap.org/v1/api.json](https://trade-api.gateway.uniswap.org/v1/api.json)。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>授权时需要将哪个 Permit2 地址加入允许列表？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  在受支持的链上，授权 Permit2 合约时使用相同的合约地址；zkSync 使用单独地址。规范合约地址和审计详情请参阅 [Permit2 常见问题](/docs/protocols/permit2/overview#faq)。
+
+  </div>
+
+</details>
+
+## 报价
+
+<details>
+  <summary>哪个参数决定我是否会收到免 gas 报价？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  当 [/quote](/docs/api-reference/aggregator_quote) 端点的 `routingPreference` 设为 `BEST_PRICE` 时，端点会尝试找到能为用户提供最佳交易执行价格的报价。假设没有限制 `protocols`，端点会尝试获取免 gas 订单和 Uniswap Protocol 兑换报价，计算当前哪种方案在计入交易成本后能为用户提供更好的价格，然后返回该报价。
+
+  只想要免 gas 报价的 API 集成方可以将考虑的 `protocols` 限制为免 gas 选项（例如 UniswapX；更多详情请参阅[兑换路由](/docs/trading/swapping-api/concepts/swap-routing)）。
+
+  在某些情况下，即使集成方尝试强制使用免 gas 报价，API 也无法获取此类报价。在支持 UniswapX 的链上，最常见的原因是兑换的 gas 价格相对于交易价值过高。如果 gas 成本占交易总价值的 20% 或以上，API 将始终返回 Uniswap Protocol 兑换报价（若 `protocols` 允许），否则请求会失败。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>报价多久刷新一次？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  每次通过 API 请求报价时，系统都会重新检查，以获取最新价格。如需在报价之间显示代币美元价格的变化，请通过 WebSocket 使用 [Stream](/docs/ecosystem/stream/all-topics/token-price) 订阅。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>建议如何设置滑点？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  我们建议在 /quote 请求中使用自动滑点选项。不过，你也可以使用自己的滑点算法，并在 /quote 请求中直接填写偏好的滑点。自行设置时，我们建议稳定币之间兑换使用较低滑点（例如 20bps），稳定币与非稳定币之间以及非稳定币之间的兑换使用较高滑点（因为这些交易对的价格波动较大）。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>应如何处理失败的报价？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  报价失败时，响应会包含有助于理解请求问题的信息。最常见的报价失败原因是找不到所请求交易对的路由。这可能有多种原因，包括：所有可用路由都会超出滑点容差、所请求报价金额的流动性不足，或指定协议下没有可用路由。我们建议修改所请求报价的一个或多个参数（例如使用的协议、允许的滑点或兑换金额）后重试。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>如何为原生代币请求报价？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  参阅[如何兑换原生代币？](/docs/trading/swapping-api/supported-chains#how-do-i-swap-native-tokens)。请注意，要通过 UniswapX 为原生代币请求报价，必须在报价请求中将 [`x-erc20eth-enabled` 标头](/docs/api-reference/aggregator_quote)设为 `true`。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>`/quote` 为什么返回 404 错误？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  `/quote` 返回 404 表示请求通过了架构验证，但路由器无法为其返回报价。`errorCode` 字段会指出原因；完整参考及各取值对应的处理方式见[常见错误故障排除](/docs/trading/swapping-api/common-errors#404-no-quotes-available)。常见原因包括：
+  * 流动性不足，无法完成兑换（`errorCode: NoRouteFoundError`）
+  * 如果请求桥接，所选代币无法在所选的两个网络之间桥接（检查[支持的桥](/docs/api-reference/get_swappable_tokens)）
+  * 如果请求仅使用 UniswapX，金额低于该链的最低可报价金额（`errorCode: QuoteAmountTooLowError`；参阅[支持的链](/docs/trading/swapping-api/supported-chains#uniswapx-chain-support)）
+
+  </div>
+
+</details>
+
+<details>
+  <summary>`protocols` 字段有哪些有效值？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  可能的值为 `V2`、`V3`、`V4`、`UNISWAPX_V2` 和 `UNISWAPX_V3`。要仅使用 UniswapX 协议流动性进行兑换，请将 `protocols` 指定为 `UNISWAPX_V2` **或** `UNISWAPX_V3`。同一请求不能指定多个 UniswapX 协议。
+
+  更多信息请参阅[兑换路由](/docs/trading/swapping-api/concepts/swap-routing)。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>可以通过 UniswapX 包装或解包代币吗？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  不可以。UniswapX 协议完全不支持包装或解包；如果 `protocols` 设为任意 UniswapX 协议时请求包装或解包，请求会失败。要执行包装、解包或桥接操作，请不要指定 `protocols` 或 `routingPreference` 的值。
+
+  另请注意，目前 UniswapX 只支持 WETH，不支持 ETH。如果输入代币是 ETH，你不会收到 UniswapX 响应。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>广播交易前，报价可以有多新？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  价格波动和代币交易对都会影响报价的时效性。Uniswap 建议在广播前刷新超过 30 秒的报价，并使用 `deadline` 参数避免执行过期报价。
+
+  </div>
+
+</details>
+
+## 兑换
+
+<details>
+  <summary>提交前如何模拟兑换？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  每次通过我们的端点请求报价时，系统都会自动模拟报价，以确保如果你决定继续兑换，该结果会对应一条可行路由。此外，调用 [`/swap`](/docs/api-reference/create_swap_transaction) 端点时，你可以请求模拟我们生成的 calldata，以进一步确认其有效且能够处理。（请注意，模拟不能保证兑换一定能在链上成功，因为 gas 和滑点等因素可能会在 /swap 响应返回后、你将交易提交到链上之前发生变化。）
+
+  </div>
+
+</details>
+
+<details>
+  <summary>获取 /quote 响应后，什么时候调用 /swap，什么时候调用 /order？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  检查 `/quote` 响应顶层的 `routing` 字段：
+
+  * 如果 `routing` 为 `DUTCH_V2`、`DUTCH_V3` 或 `PRIORITY` → 调用 `POST /order`（UniswapX）。
+  * 如果 `routing` 为 `CLASSIC`、`WRAP`、`UNWRAP` 或 `BRIDGE` → 调用 `POST /swap`（AMM）。
+  * 如果 `routing` 为 `BRIDGE_SWAP` → 执行该报价的 `deposit`（参阅[桥接兑换](/docs/trading/swapping-api/concepts/bridge-swaps)）。
+  * 如果 `routing` 为 `CHAINED` → 调用 `POST /plan`（参阅[链式操作集成指南](/docs/trading/swapping-api/start-building/chained-actions-integration)）。
+  * 如果 `routing` 为 `SVM_SWAP` → 让兑换方签署 `/quote` 返回的 `swapTransaction`，然后调用 `POST /submit`，由该端点广播到 Solana。参阅[在 Solana 上兑换](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana)。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>`/quote` 响应中的 `routing` 字段可能有哪些值？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  可能的值包括：
+
+  * `CLASSIC`：通过 Uniswap 资金池执行标准 AMM 兑换
+  * `DUTCH_V2`：UniswapX V2 荷兰式拍卖
+  * `DUTCH_V3`：UniswapX V3 荷兰式拍卖
+  * `PRIORITY`：受 UniswapX MEV 保护的优先订单
+  * `WRAP`：将 ETH 包装为 WETH
+  * `UNWRAP`：将 WETH 解包为 ETH
+  * `BRIDGE`：跨链桥
+  * `BRIDGE_SWAP`：通过一笔存入交易完成跨链桥接和兑换，需选择启用。参阅[跨链兑换](/docs/trading/swapping-api/concepts/cross-chain-swaps)
+  * `CHAINED`：跨链步骤计划，需选择启用。参阅[跨链兑换](/docs/trading/swapping-api/concepts/cross-chain-swaps)
+  * `SVM_SWAP`：通过 `/submit` 执行的 Solana 兑换
+
+  </div>
+
+</details>
+
+<details>
+  <summary>/swap_5792 和 /swap_7702 端点是什么？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  `POST /swap_5792` 会为 EIP-5792 生成批量交易。`POST /swap_7702` 会生成兑换 calldata，供 Uniswap 7702 委托合约执行（不一定适用于任意 EIP-7702 委托合约）。
+
+  如果你确定终端用户使用 Uniswap 7702 钱包委托，可以通过此端点获取 calldata，让兑换方享受更顺畅的体验，包括批量或链式交易。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>为什么绝不能修改兑换响应的 `data` 字段？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  `data` 字段包含编码后的合约调用，必须始终存在且为非空十六进制字符串（不能是 `""` 或 `"0x"`）。API 端点会返回经过预验证且正确的数据；修改其值可能导致资金损失或链上交易回滚。
+
+  </div>
+
+</details>
+
+## Permit2
+
+<details>
+  <summary>`/quote` 响应中的 `permitData` 何时会返回？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  执行兑换必须签署许可时，API 会在 `/quote` 响应中返回 `permitData`。不需要签署许可时，API 会在 `/quote` 响应中返回 `"permitData": null`。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>`permitAmount` 参数接受哪些值？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  `permitAmount` 参数接受 `'FULL'` 或 `'EXACT'`。`'FULL'` 表示该代币的最大 `uint256` 数量，`'EXACT'` 表示仅限本次兑换使用的指定代币数量。
+
+  （精确输入兑换中的 `'EXACT'` 数量就是你将花费的数量；精确输出兑换中的数量会略高于所需金额，以便计入滑点。）
+
+  </div>
+
+</details>
+
+<details>
+  <summary>可以重复使用上一个报价的 Permit2 签名吗？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  不可以。`/quote` 返回的 Permit2 签名只适用于对应的特定报价。如果你获取了新报价，也必须使用新的 Permit2 消息。重复使用旧签名会导致兑换失败。务必使用你要提交给 `/swap` 端点的那个 `/quote` 响应中的 Permit2 签名。
+
+  </div>
+
+</details>
+
+## 错误处理
+
+<details>
+  <summary>API 会返回哪些 HTTP 状态码？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  * `200`：请求成功
+  * `400`：请求无效（验证错误）
+  * `401`：API 密钥无效
+  * `429`：超出速率限制
+  * `500`：API 错误（采用退避方式重试）
+  * `503`：暂时不可用（重试）
+
+  </div>
+
+</details>
+
+<details>
+  <summary>HTTP 400“请求验证错误”是什么意思？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  如果请求缺少最低必需字段，或存在其他语法错误，则会返回请求验证错误。例如，未填写必需字段（例如 `/quote` 端点中的 `autoSlippage`），或地址缺少字符（例如长度为 39 而不是 40）。这类错误通常会包含具体错误消息，指出无法解析的字段。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>HTTP 401“未授权”错误是什么意思？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  所有 API 请求都必须在请求标头中包含有效的 API 密钥以完成身份验证。如果你还没有 API 密钥，可以通过 [Uniswap Developer Platform](https://developers.uniswap.org/dashboard) 创建。如果请求的必需标头格式错误或缺失，或标头包含不受支持的值，也可能返回 401 错误。
+
+  API 会严格验证请求标头，尤其要确保 `accept` 和 `content-type` 标头只包含 `application/json` 值。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>为什么 POST /order 会返回“Onchain validation failed: UnknownError”？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  订单服务模拟了你的已签名订单成交，但模拟回滚，且 UniswapX SDK 无法识别回滚原因。如果回滚携带数据，错误末尾会附带 4 字节选择器，例如 `(revert 0x12345678)`；你可以在订单涉及的合约 ABI 中查找该选择器。拒绝签名的智能账户或 EIP-7702 钱包会改为返回 `InvalidSignature`；参阅[从智能账户签署 UniswapX 订单](/docs/trading/swapping-api/common-errors#signing-uniswapx-orders-from-smart-accounts)。
+
+  [订单验证错误](/docs/trading/swapping-api/common-errors#order-validation-errors)参考列出了所有错误，以及联系支持时应提供的信息。
+
+  </div>
+
+</details>
+
+## 参考数据
+
+<details>
+  <summary>可以查询所有可交易代币吗？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  目前不可以，我们没有提供用于查询所有可交易代币的端点。可交易代币信息请参阅[支持的链和代币](/docs/trading/swapping-api/supported-chains)。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>钱包或应用应将哪个 Universal Router 地址加入允许列表？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  [支持的链和代币](/docs/trading/swapping-api/supported-chains#supported-chains-for-swapping)发布了各链完整的 Universal Router 地址列表（你可能需要将地址加入钱包或应用的允许列表）。为避免歧义，最新路由器列表也会在 [GitHub](https://github.com/Uniswap/sdks/blob/main/sdks/universal-router-sdk/src/utils/constants.ts) 上维护。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>新代币多久会加入？创建后能立即交易吗？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  新代币创建后会被自动检测，并在创建后的几分钟内开放兑换。新代币可能不会立即支持兑换，因为是否能兑换取决于资金池中是否有充足的流动性。[已验证代币列表](https://tokens.uniswap.org/)会随着主要中心化交易所支持新代币而定期更新。
+
+  </div>
+
+</details>
+
+<details id="unsupported-tokens-list">
+  <summary>在哪里可以找到不受支持代币的列表？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  Uniswap Labs 在[https://unsupportedtokens.uniswap.org/](https://unsupportedtokens.uniswap.org/)维护着一份“不受支持”代币清单。由于法律或监管限制，清单中的代币不允许通过任何方式兑换。如果兑换对中的一种或两种代币列于该清单中，则不会返回报价。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>支持哪些测试网？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  支持的测试网包括 Unichain Sepolia（链 ID 1301）、Base Sepolia（84532）和 Ethereum Sepolia（11155111）。所有列出的测试网都可以通过 API 访问；只有 Ethereum Sepolia 和 Unichain Sepolia 可在 Uniswap Web 界面中作为测试网使用。相应的 Universal Router 地址请参阅[支持的链和代币](/docs/trading/swapping-api/supported-chains#supported-chains-for-swapping)。
+
+  </div>
+
+</details>
+
+## UniswapX 的机制
+
+<details>
+  <summary>为什么 UniswapX 报价的滑点会超过我设置的容差？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  UniswapX 报价的工作方式与 Uniswap AMM 不同。AMM 报价返回市场价格，并为滑点留出一定缓冲；UniswapX 则致力于让用户获得_高于市场价_的改善。UniswapX 订单的最高价与最低价之间的差额称为**价差**。
+
+  设置报价请求的滑点容差时，你设置的只是自己愿意接受的、低于市场价格的幅度。只要能找到高于市场价格的价格，UniswapX 返回的价差仍可能超过你设置的滑点容差。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>什么是 Priority 报价？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  请求 UniswapX 报价时，API 会返回该链使用的拍卖类型：
+  - Mainnet：DutchV2
+  - 其他所有受支持链：DutchV3
+
+  Priority 报价来自 `PriorityOrderReactor`，这是一种较早的 UniswapX 拍卖类型，目前 API 不会返回这种报价。Uniswap 会在报价响应中告知使用的拍卖类型。不同拍卖类型的详情请参阅 [UniswapX 拍卖类型](/docs/liquidity/uniswapx/concepts/auction-types)。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>UniswapX 支持哪些链和协议版本？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  UniswapX v2 支持 Mainnet（链 ID 1）。UniswapX v3 支持 Arbitrum (42161)、Arc (5042)、Avalanche (43114)、Base (8453)、BNB Smart Chain (56)、Ink (57073)、Monad (143)、Robinhood Chain (4663)、Tempo (4217) 和 Unichain (130)。
+
+  如果在未列出的链上提交 `protocols` 设为 `UNISWAPX_V2` 或 `UNISWAPX_V3` 的报价请求，请求会失败。大多数集成方无需设置 `protocols`，可以让 API 选择最佳路由。
+
+  </div>
+
+</details>
+
+## 商业集成
+
+<details>
+  <summary>集成 API 有哪些限制？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  API 可免费集成到任何应用中，包括白标兑换体验、钱包、移动应用等。不过，你需要确保集成遵守我们的 [API 使用条款](https://support.uniswap.org/hc/en-us/articles/43018872248589-API-Terms-of-Use)。
+
+  我们对你通过应用提供 API 的方式持开放态度。开发者可以构建白标兑换体验、在托管钱包中添加兑换功能、将 API 集成到移动应用中等。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>可以限制用户可用的代币交易对吗？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  API 不提供限制用户可以向 API 请求哪些代币的功能，但你的应用可以自行设置规则，限制终端用户能够访问的代币列表。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>可以试用 API 吗？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  可以。在 [Uniswap Developer Platform](https://developers.uniswap.org/dashboard/welcome) 注册免费开发者账户，然后即可生成 API 密钥并按自己的进度进行测试。
+
+  </div>
+
+</details>
+
+## 费用
+
+<details>
+  <summary>使用 API 需要付费吗？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  不需要，API 可免费使用。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>如何设置自己的费用？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  你可以在 `/quote` 请求中使用 [`integratorFees` 字段](/docs/api-reference/aggregator_quote)设置自己的费用。最多发送 4 个条目，每个条目都包含接收方和 `bips` 金额。每个条目最多为 500 bips（5%），所有条目合计不得超过 500 bips，且每个接收方只能出现一次。拆分为多个条目时，需要 Universal Router 2.1.1 或更高版本（`x-universal-router-version: 2.1.1`），并且只适用于精确输入兑换。
+
+  拆分费用时请注意：
+
+  - `bips` 是总兑换输出的份额，因此每个接收方都会准确获得你指定的份额。后续条目不会被前面的条目扣减。
+  - 费用按列出的顺序支付，剩余金额归兑换方。
+  - 报价输出和强制执行的最低金额是兑换方支付费用后实际收到的金额。如果需要了解可保证的金额，兑换方请使用 `aggregatedOutputs[0].minAmount`，各费用接收方请使用对应的 `aggregatedOutputs[i].minAmount`。`output.minimumAmount` 是扣费前总输出的最低金额，仅为兼容性保留，因此不要用它来计算保证金额。
+  - 不要将 Universal Router 哨兵地址（`0x…0000`、`0x…0001`、`0x…0002`）用作接收方。路由器会对这些地址进行特殊处理，费用不会到达你手中。
+  - `integratorFees: []` 表示不收取费用，与省略该字段相同。
+
+  在 Solana 上，最多发送一个条目，`bips` 必须是整数，`recipient` 必须是 base58 地址。兑换方有足够余额时，费用会以 SOL 收取，`quote.appliedFee` 会显示实际费用。参阅 [Solana 集成方费用](/docs/trading/swapping-api/start-building/integration-guide#solana-integrator-fees)。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>Uniswap 会把正向滑点作为费用收取吗？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  不会。Uniswap Labs 从不收取正向滑点。执行时实现的所有价格改善都归最终兑换方所有。
+
+  </div>
+
+</details>
+
+## 支持
+
+<details>
+  <summary>如何提交支持工单？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  使用 <HelpCenter topic="uniswap-api">帮助表单</HelpCenter> 联系团队，无需离开此页面。请注意，我们无法协助排查你的代码、部署或工作流程方面的技术问题。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>向支持团队报告 API 问题时应提供哪些信息？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  报告问题时请提供：
+
+  * API 响应中的请求 ID
+  * 完整请求/响应负载（清理敏感数据）
+  * 链 ID 和交易哈希（如适用）
+  * 请求时间戳
+
+  </div>
+
+</details>
+
+<details>
+  <summary>是否提供沙盒环境？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  不提供沙盒环境。可以通过生产端点在[受支持的测试网](/docs/trading/swapping-api/supported-chains)上进行测试。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>是否提供开发者控制面板、指标、监控或用量信息？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  目前我们不提供开发者控制面板、指标、监控或用量报告。不过，我们会继续改进 API 服务，希望很快能为你提供这些功能。
+
+  </div>
+
+</details>
+
+如需开发者支持，请通过 <HelpCenter topic="uniswap-api">帮助表单</HelpCenter> 联系我们的团队。

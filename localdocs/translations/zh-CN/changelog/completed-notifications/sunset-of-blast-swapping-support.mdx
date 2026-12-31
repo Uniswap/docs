@@ -1,0 +1,20 @@
+---
+title: '停止支持在 Blast 上兑换'
+description: '发布于：2026 年 10 月 7 日 | 生效日期：2026 年 10 月 28 日'
+type: changelog
+datePublished: '2026-10-07'
+---
+
+我们将于 2026 年 10 月 28 日停止支持在 Blast 网络（链 ID 81457）上兑换。
+
+**有哪些变化？**
+
+从 2026 年 10 月 28 日起，Uniswap 将不再支持在 Blast 上兑换。Blast 的报价请求会返回带有 `errorCode: UnsupportedChainError` 的 404（请参阅[常见错误故障排查](/docs/trading/swapping-api/common-errors#404-no-quotes-available)）。
+
+**为什么要做这些更改？**
+
+Blast 网络已宣布计划关闭。我们将配合其团队停止支持在 Blast 上兑换。
+
+**我需要做什么？**
+
+如果你的集成会在 Blast 上请求报价或兑换，请停止这些请求，并在 2026 年 10 月 28 日之前将资金转移到其他受支持的链。

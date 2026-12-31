@@ -1,0 +1,18 @@
+---
+title: ERC-7914
+description: 了解 ERC-7914 如何在 Uniswap 智能钱包合约账户流程中支持 ETH 转账额度。
+---
+
+ERC-7914 是一项为智能合约钱包添加原生 Ether `transferFrom` 功能的标准。
+
+## 新增功能
+
+在 Uniswap 智能钱包中，ERC-7914 允许获批账户或合约在明确的钱包权限范围内支出 ETH，而 EOA 原生不支持此功能。
+
+## 当前状态
+
+Uniswap Labs 参与了 [ERC 草案](https://github.com/ethereum/ERCs/blob/8380220418521ff1995445cff5ca1d0e496a3d2d/ERCS/erc-7914.md)的制定。
+
+## 参考实现
+
+Calibur 的参考实现位于[此处](https://github.com/Uniswap/calibur/blob/main/src/ERC7914.sol)。

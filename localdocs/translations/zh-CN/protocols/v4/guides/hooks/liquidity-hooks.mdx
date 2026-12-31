@@ -1,0 +1,208 @@
+---
+title: 流动性 Hook
+description: 围绕添加和移除流动性的生命周期事件，构建 Uniswap v4 流动性 Hook。
+---
+
+本指南将通过添加和移除流动性的示例进行讲解。你可以使用以下四个 Hook 函数自定义和扩展这些行为：
+
+- `beforeAddLiquidity`
+- `afterAddLiquidity`
+- `beforeRemoveLiquidity`
+- `afterRemoveLiquidity`
+
+顾名思义，`beforeAddLiquidity`/`afterAddLiquidity` 会在向池中添加流动性之前或之后调用。
+同样，`beforeRemoveLiquidity`/`afterRemoveLiquidity` 会在从池中移除流动性之前或之后调用。
+
+本指南将重点介绍 `beforeAddLiquidity` 和 `beforeRemoveLiquidity` 的参数与示例。
+
+注意：这些流动性示例并非可用于生产环境的代码，为便于学习，采用了简化实现。
+
+## 设置合约
+
+声明用于编译合约的 Solidity 版本。由于使用了瞬态存储，Solidity 版本必须为 `>=0.8.24`。
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+```
+
+从 `v4-core` 和 `v4-periphery` 导入相关依赖项：
+
+```solidity
+import {BaseHook} from "v4-periphery/src/utils/BaseHook.sol";
+
+import {Hooks} from "v4-core/src/libraries/Hooks.sol";
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
+import {ModifyLiquidityParams} from "v4-core/src/types/PoolOperation.sol";
+import {PoolKey} from "v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "v4-core/src/types/PoolId.sol";
+import {BalanceDelta} from "v4-core/src/types/BalanceDelta.sol";
+import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "v4-core/src/types/BeforeSwapDelta.sol";
+```
+
+创建名为 LiquidityHook 的合约，并使用 `PoolIdLibrary` 为 `PoolKey` 添加计算池 ID 的函数。声明两个映射，分别用作调用 `beforeAddLiquidity` 和 `beforeRemoveLiquidity` 时的计数器。
+
+```solidity
+contract LiquidityHook is BaseHook {
+    using PoolIdLibrary for PoolKey;
+
+    // NOTE: ---------------------------------------------------------
+    // state variables should typically be unique to a pool
+    // a single hook contract should be able to service multiple pools
+    // ---------------------------------------------------------------
+
+    mapping(PoolId => uint256 count) public beforeAddLiquidityCount;
+    mapping(PoolId => uint256 count) public beforeRemoveLiquidityCount;
+
+    constructor(IPoolManager _poolManager) BaseHook(_poolManager) {}
+```
+
+重写 `BaseHook.sol` 中的 `getHookPermissions`，使其返回一个权限结构体，以标明要实现哪些 Hook 函数。
+部署时也会使用该结构体验证地址是否正确表示预期权限。
+
+```solidity
+function getHookPermissions() public pure override returns (Hooks.Permissions memory) {
+    return Hooks.Permissions({
+        beforeInitialize: false,
+        afterInitialize: false,
+        beforeAddLiquidity: true,
+        afterAddLiquidity: false,
+        beforeRemoveLiquidity: true,
+        afterRemoveLiquidity: false,
+        beforeSwap: false,
+        afterSwap: false,
+        beforeDonate: false,
+        afterDonate: false,
+        beforeSwapReturnDelta: false,
+        afterSwapReturnDelta: false,
+        afterAddLiquidityReturnDelta: false,
+        afterRemoveLiquidityReturnDelta: false
+    });
+}
+```
+
+## beforeAddLiquidity
+
+此示例展示了每次在向池中添加流动性__之前__，该池的 `beforeAddLiquidityCount` 都会加一。
+
+```solidity
+function _beforeAddLiquidity(
+    address,
+    PoolKey calldata key,
+    ModifyLiquidityParams calldata,
+    bytes calldata
+) internal override returns (bytes4) {
+    beforeAddLiquidityCount[key.toId()]++;
+    return BaseHook.beforeAddLiquidity.selector;
+}
+```
+
+### `beforeAddLiquidity` 参数
+
+触发 `beforeAddLiquidity` Hook 函数时，可以使用一些参数来自定义或扩展 `modifyLiquidity` 的行为。[`IHooks.sol`](https://github.com/Uniswap/v4-core/blob/main/src/interfaces/IHooks.sol#L47) 中的 `beforeAddLiquidity` 对这些参数作了说明。
+
+参数简述：
+- `sender` 添加流动性调用最初的 `msg.sender`
+- `key` 池的 key
+- `params` 添加流动性的参数，即 [`IPoolManager.sol`](https://github.com/Uniswap/v4-core/blob/main/src/interfaces/IPoolManager.sol#L125C12-L125C33) 中的 `ModifyLiquidityParams`
+- `hookData` 流动性提供者传给 `PoolManager` 并转交给 Hook 的任意数据
+
+## beforeRemoveLiquidity
+
+与上面的示例类似，每次在从池中移除流动性__之前__，该池的 `beforeRemoveLiquidityCount` 都会加一。
+
+```solidity
+function _beforeRemoveLiquidity(
+    address,
+    PoolKey calldata key,
+    ModifyLiquidityParams calldata,
+    bytes calldata
+) internal override returns (bytes4) {
+    beforeRemoveLiquidityCount[key.toId()]++;
+    return BaseHook.beforeRemoveLiquidity.selector;
+}
+```
+
+### `beforeRemoveLiquidity` 参数
+
+触发 `beforeRemoveLiquidity` Hook 函数时，可以使用一些参数来自定义或扩展 `modifyLiquidity` 的行为。[`IHooks.sol`](https://github.com/Uniswap/v4-core/blob/main/src/interfaces/IHooks.sol#L78) 中的 `beforeRemoveLiquidity` 对这些参数作了说明。
+
+参数简述：
+- `sender` 移除流动性调用最初的 msg.sender
+- `key` 池的 key
+- `params` 移除流动性的参数，即 [`IPoolManager.sol`](https://github.com/Uniswap/v4-core/blob/main/src/interfaces/IPoolManager.sol#L125C12-L125C33) 中的 `ModifyLiquidityParams`
+- `hookData` 流动性提供者传给 `PoolManager` 并转交给 Hook 的任意数据
+   
+## 完整的流动性 Hook 合约
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {BaseHook} from "v4-periphery/src/utils/BaseHook.sol";
+
+import {Hooks} from "v4-core/src/libraries/Hooks.sol";
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
+import {ModifyLiquidityParams} from "v4-core/src/types/PoolOperation.sol";
+import {PoolKey} from "v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "v4-core/src/types/PoolId.sol";
+import {BalanceDelta} from "v4-core/src/types/BalanceDelta.sol";
+import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "v4-core/src/types/BeforeSwapDelta.sol";
+
+contract LiquidityHook is BaseHook {
+    using PoolIdLibrary for PoolKey;
+
+    // NOTE: ---------------------------------------------------------
+    // state variables should typically be unique to a pool
+    // a single hook contract should be able to service multiple pools
+    // ---------------------------------------------------------------
+
+    mapping(PoolId => uint256 count) public beforeAddLiquidityCount;
+    mapping(PoolId => uint256 count) public beforeRemoveLiquidityCount;
+
+    constructor(IPoolManager _poolManager) BaseHook(_poolManager) {}
+
+    function getHookPermissions() public pure override returns (Hooks.Permissions memory) {
+        return Hooks.Permissions({
+            beforeInitialize: false,
+            afterInitialize: false,
+            beforeAddLiquidity: true,
+            afterAddLiquidity: false,
+            beforeRemoveLiquidity: true,
+            afterRemoveLiquidity: false,
+            beforeSwap: false,
+            afterSwap: false,
+            beforeDonate: false,
+            afterDonate: false,
+            beforeSwapReturnDelta: false,
+            afterSwapReturnDelta: false,
+            afterAddLiquidityReturnDelta: false,
+            afterRemoveLiquidityReturnDelta: false
+        });
+    }
+
+    // -----------------------------------------------
+    // NOTE: see IHooks.sol for function documentation
+    // -----------------------------------------------
+
+    function _beforeAddLiquidity(
+        address,
+        PoolKey calldata key,
+        ModifyLiquidityParams calldata,
+        bytes calldata
+    ) internal override returns (bytes4) {
+        beforeAddLiquidityCount[key.toId()]++;
+        return BaseHook.beforeAddLiquidity.selector;
+    }
+
+    function _beforeRemoveLiquidity(
+        address,
+        PoolKey calldata key,
+        ModifyLiquidityParams calldata,
+        bytes calldata
+    ) internal override returns (bytes4) {
+        beforeRemoveLiquidityCount[key.toId()]++;
+        return BaseHook.beforeRemoveLiquidity.selector;
+    }
+}
+```

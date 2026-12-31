@@ -1,0 +1,44 @@
+---
+title: Uniswap v4 Template
+description: 基于 Foundry 的起始模板，由 Uniswap Foundation 维护，用于构建、测试和部署 Uniswap v4 hooks。
+---
+
+[Uniswap v4 Template](https://github.com/uniswapfoundation/v4-template) 是一个用于开发 hook 的 Foundry 起始套件，由 [Uniswap Foundation](https://www.uniswapfoundation.org/) 维护。它预先配置了 v4 依赖项、示例 hook、可直接运行的测试和部署脚本，让你可以专注于 hook 逻辑，而不必从头搭建项目。
+
+<Callout type="info">
+
+此模板由 Uniswap Foundation 维护，按原样提供。部署到生产环境前，请先审查模板并根据你的使用场景进行调整。
+
+</Callout>
+
+## 包含内容
+
+- **示例 hook。** `Counter.sol` 演示 `beforeSwap()` 和 `afterSwap()`，帮助你了解 hooks 如何拦截兑换行为。
+- **测试框架。** `Counter.t.sol` 已预先配置 v4 池管理器、测试代币和注入的流动性，无需编写繁琐的基础设置代码。
+- **部署脚本。** `script/` 中的脚本涵盖部署 hooks（使用 `HookMiner` 挖掘 CREATE2 salt）、创建池、管理流动性，以及在本地 Anvil 和生产网络上执行兑换。
+- **Foundry 配置。** 通过 git 子模块管理稳定分支依赖项，并配置合理的 remappings。
+
+## 快速入门
+
+在 GitHub 上点击 **Use this template** 创建新仓库，然后运行：
+
+```bash
+git clone https://github.com/<your-org>/<your-repo>.git
+cd <your-repo>
+forge install
+forge test
+```
+
+你可以随时通过从 `uniswapfoundation/v4-template` 执行 git merge 来获取上游改进。
+
+<Callout type="warn">
+
+此模板按原样提供，不附带任何形式的保证。使用此模板构建或部署的任何 hook、池集成或部署脚本，均由开发者自行负责。在主网部署前，请进行独立的安全审查和审计。更多指导请参阅 [Uniswap v4 安全指南](/docs/protocols/v4/security)。
+
+</Callout>
+
+## 资源
+
+- [GitHub 仓库](https://github.com/uniswapfoundation/v4-template)
+- [Uniswap v4 文档](/docs/protocols/v4/overview)
+- [Uniswap Foundation](https://www.uniswapfoundation.org/)

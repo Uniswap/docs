@@ -1,0 +1,93 @@
+---
+title: Uniswap v4 闪电记账
+sidebarTitle: 闪电记账
+description: 了解 Uniswap v4 中的闪电记账，以及 delta 如何减少转账开销。
+---
+
+## 闪电记账
+
+在 Uniswap 的早期版本中，每次兑换（包括多跳兑换）都会在中间步骤中让代币在各个 Pool 合约之间转移。
+
+这种设计效率较低，因为通过外部调用代币智能合约来转账（尤其是在多跳兑换中）成本很高。由于每个池都是独立合约，因此必须采用这种设计；代币转账是维持记账和偿付能力所必需的。
+
+单例架构使更好的设计成为可能，这种设计称为_闪电记账_。得益于[瞬态存储](https://eips.ethereum.org/EIPS/eip-1153)带来的 gas 效率提升，这种设计得以实用。_闪电记账_进一步降低了跨多个池交易的 gas 成本，并支持与 Uniswap v4 进行更复杂的集成。
+
+在_闪电记账_中，每次会改变余额的操作（例如兑换和流动性修改）都会更新一个称为 `delta` 的内部净余额。只有最终余额变化需要通过代币转账结算。
+
+![闪电记账步骤 1](./images/Uniswap_V4_Flash_Accounting_Step_1.png)
+![闪电记账步骤 2](./images/Uniswap_V4_Flash_Accounting_Step_2.png)
+
+例如，根据上面的图示，假设你有 20 `USDC` 和 20 `USDT`，但想用 15 `USDC` 和 25 `USDT` 添加流动性。以往，在从 `USDC` 兑换为 `USDT` 时，代币需要在 Pool 合约之间转移，因此必须进行多次外部调用。但现在使用 v4 的闪电记账，只需跟踪 `delta`，就可以在一次调用中执行 `swap` 和 `modifyLiquidity`，只有最终余额变化涉及实际的代币转账。
+
+在上述示例中，我们将 5 USDC 兑换为 5 USDT，以便使用 15 USDC 和 25 USDT 创建流动性。在各项操作（*swap、modifyLiquidity*）之间不会发生代币转账。
+
+## 机制
+
+### 锁定
+
+为确保多跳兑换等复杂操作的正确性和原子性，v4 使用锁定机制。每当需要在 `PoolManager` 中执行关键操作（例如兑换和流动性修改）时，外围合约必须先调用 `unlock` 函数解锁 `PoolManager`。随后，集成方实现 `unlockCallback`，并在池上执行以下任意操作：
+
+- swap
+- modifyLiquidity
+- donate
+- take
+- settle
+- mint
+- burn
+- sync
+
+*请注意，池初始化可以在未解锁 `PoolManager` 的情况下进行，因为创建池不会涉及任何改变余额的操作。*
+
+下图说明了上述步骤的实现方式：
+
+1. `unlock` `PoolManager`
+![闪电记账锁定机制步骤 1](./images/Uniswap_V4_Locking_Mechanism_Step_1.png)
+
+2. 实现 `unlockCallback`，然后执行所需的池操作
+![闪电记账锁定机制步骤 2](./images/Uniswap_V4_Locking_Mechanism_Step_2.png)
+
+3. 在最后执行实际代币转账，并结清 *delta*
+![闪电记账锁定机制步骤 3](./images/Uniswap_V4_Locking_Mechanism_Step_3.png)
+
+
+### 余额 delta
+
+在 `unlockCallback` 中，外围合约会执行改变余额的操作，也就是进行兑换、修改头寸等。执行上下文返回给 `PoolManager` 后，核心合约会检查余额是否已结清，也就是 `PoolManager` 与调用方之间不再有应收或应付款项。
+
+上面结清的余额就是我们所说的 `delta`，它是瞬态状态中的一个字段。其值表示与 `PoolManager` 相关资产的_债务_和_贷项_。
+
+## 兑换
+
+![v3 与 v4 中的多跳兑换](./images/Uniswap_V4_Multihop_Swaps.png)
+
+如上图所示，假设你想将 `ETH` 兑换为 `DAI`，并且需要通过多跳兑换，先将 `ETH` 兑换为 `USDC`，再将 `USDC` 兑换为 `DAI`。
+
+### v3 中的做法
+
+1. 将 `ETH` 转入 `ETH <> USDC` 池合约
+
+2. 从 `ETH <> USDC` 合约取出 `USDC`，并转入 `USDC <> DAI` 合约
+
+3. 从 `USDC <> DAI` 合约取出 `DAI`，并转给用户
+
+### v4 中的做法
+
+1. 在 `ETH <> USDC` 上调用 `swap()`
+
+2. 在 `USDC <> DAI` 上调用 `swap()`，并将上一步获得的 USDC 贷项用作输入金额
+
+3. 用户通过支付 ETH 并接收 DAI 来_结算 delta_
+
+因此，我们可以省去实际调用 USDC 合约上的 `transfer()`。
+
+这种优化可以无限扩展：任意数量的跳转都只需要进行两次代币转账，即输入代币和输出代币的转账。
+
+## 流动性管理
+
+在复杂的流动性操作中，这种优化效果更加明显。
+
+例如，用户想向 `ETH <> DAI` 添加流动性，但没有 DAI。用户可以先将部分 `ETH` 兑换为 `DAI`，再用两种代币添加流动性。此外，用户还可以通过多跳兑换，将 `ETH` 兑换为 `USDC`，再兑换为 `DAI`。如果集成得当，用户只需转入一次 ETH。
+
+## 开发者资源
+
+如需了解智能合约中的解锁回调和 delta，请阅读[解锁回调与 Delta](/docs/protocols/v4/guides/unlock-callback-and-deltas)。

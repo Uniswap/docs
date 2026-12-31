@@ -1,0 +1,90 @@
+---
+title: 价格预言机
+description: 了解 Uniswap v3 池如何利用历史价格和流动性数据充当链上价格预言机。
+---
+
+<Callout type="note">
+Uniswap v4 不包含内置预言机功能。如果你不熟悉预言机，请参阅以太坊基金会的[预言机概述](https://ethereum.org/en/developers/docs/oracles/)。
+</Callout>
+
+所有 Uniswap v3 池都可以充当预言机，提供历史价格和流动性数据。这一能力支持了广泛的链上应用场景。
+
+历史数据以观测值数组的形式存储。起初，每个池只跟踪一个观测值，并会随着区块经过而覆盖它。这限制了用户能够访问多久以前的数据。不过，任何愿意支付交易费用的一方都可以增加被跟踪的观测值数量（最多为 `65535`），将数据可用时长扩展到约 9 天或更久。
+
+将价格和流动性历史记录直接存储在池合约中，可以显著降低调用合约出现逻辑错误的可能性，并通过免去存储历史值的需要来降低集成成本。此外，v3 预言机相当大的最大长度使价格预言机更难被操纵，因为调用合约可以低成本地构造时间加权平均值，覆盖预言机数组长度内任意范围或完整长度。
+
+## 观测值
+
+`Observation` 的结构如下：
+
+```solidity
+struct Observation {
+    // the block timestamp of the observation
+    uint32 blockTimestamp;
+    // the tick accumulator, i.e. tick * time elapsed since the pool was first initialized
+    int56 tickCumulative;
+    // the seconds per liquidity, i.e. seconds elapsed / max(1, liquidity) since the pool was first initialized
+    uint160 secondsPerLiquidityCumulativeX128;
+    // whether or not the observation is initialized
+    bool initialized;
+}
+```
+
+可以通过 v3 池上的 `observations` 方法获取 `Observation`。不过，不建议以这种方式使用预言机数据。应优先使用 `observe`：
+
+```solidity
+function observe(uint32[] calldata secondsAgos)
+    external
+    view
+    returns (int56[] memory tickCumulatives, uint160[] memory secondsPerLiquidityCumulativeX128s);
+```
+
+每次调用 `observe` 时，调用方都必须指定一个数组，其中可以包含任意数量的“多少秒之前”值，用来指定要返回观测值的时间。请注意，每个给定时间都必须比最早存储的观测值新，或与之同样早。如果这些时间与写入观测值的区块时间并不完全一致，系统会构造一个反事实观测值，因此调用方无需手动插值。这是使用 `observe` 而非 `observations` 的主要原因之一。
+
+请注意，由于预言机每个区块最多更新一次，因此使用 `secondsAgo` 值 `0` 调用 `observe` 时，返回的是最近一次写入的观测值；该观测值最多只能新到当前区块的开始时间，也可能更早。
+
+## Tick 累加器
+
+Tick 累加器存储观测时活跃 tick 的累计总和。Tick 累加器的值会单调增加，并以当前 tick 的值按每秒累加。
+
+要计算某个区间内的算术平均 tick，调用方需要依次获取两个观测值，计算两个值之差，再除以它们之间经过的时间。如何根据 tick 累加器计算 TWAP，也在[白皮书](https://uniswap.org/whitepaper-v3.pdf)中有所介绍。请注意，使用算术平均 tick 推导价格，对应的是几何平均价格。
+
+关于如何使用 tick 累加器，请参阅 [OracleLibrary](https://github.com/Uniswap/uniswap-v3-periphery/blob/main/contracts/libraries/OracleLibrary.sol) 中的示例。
+
+## 流动性累加器
+
+流动性累加器存储观测时的“秒数 / 区间内流动性”值。流动性累加器的值会单调增加，并以“秒数 / 区间内流动性”的值按每秒累加。
+
+要计算某个区间内的调和平均流动性，调用方需要依次获取两个观测值，计算两个值之差，然后用经过的时间除以该差值。有关 TWAL 的更详细说明，请参阅[白皮书](https://uniswap.org/whitepaper-v3.pdf)。
+
+<Callout type="note">
+使用区间内流动性累加器时应谨慎。当前 tick 和当前区间内流动性可能完全不相关，因此，在同一个池的相同时间区间内计算算术平均 tick 和调和平均流动性，可能会错误地反映该池相对于另一个池的情况。例如，如果池 A 的当前 tick 为 0，持续 5 秒，随后变为 100，持续 5 秒，那么 tick 累加器的值为 50。如果在同一时间区间内，区间内流动性分别为 5000 和 50，那么调和平均流动性约为 99。将其与池 B 对比：池 B 由相同资产组成，tick 为 50，区间内流动性约为 99，持续 10 秒。两者的累加器值相同，但底层行为显然大不相同。
+</Callout>
+
+## 根据 Tick 推导价格
+
+<Callout type="info">
+这里提到“活跃 tick”或以其他方式指池的当前 tick 时，指的是最接近当前价格的较低 tick 边界。
+</Callout>
+
+创建池时，系统会根据代币对中各代币的合约地址，将它们分别指定为 `token0` 或 `token1`。某个代币是 `token0` 还是 `token1` 并无实际意义；这种指定仅用于固定相对估值和池合约通用逻辑所需的对应关系。
+
+由于池合约始终以 token1 表示 token0，因此可以根据当前 tick 推导资产价格。
+
+下面以 WETH / USDC 池中 WETH 的价格为例，其中 WETH 是 `token0`，USDC 是 `token1`：
+
+预言机读数显示 `tickCumulative` 返回 [`70_000`, `1_070_000`]，两个观测值之间经过了 10 秒。
+
+通过计算累加器值之差（`1_070_000` - `70_000` = `1_000_000`），再除以经过的时间（`1_000_000` / `10` = `100_000`），即可得出该区间的平均 tick。
+
+得到 tick 读数 `100_000` 后，可以在公式 `p(i) = 1.0001**i` 中将当前 tick 作为 `i`（参见[白皮书](https://uniswap.org/whitepaper-v3.pdf)第 6.1 节），从而计算以 `token0`（WETH）计价的 `token1`（USDC）价值。
+
+`1.0001**100_000 ≅ 22015.5` USDC / WETH
+
+Tick 是有符号整数，可以表示为负数。因此，当 `token0` 的价值低于 `token1` 时，`tickCumulative` 会返回负 tick 值，计算以 `token1` 计价的 `token0` 时也会返回 `< 0` 的相对值。
+
+## Layer 2 Rollup 上的预言机集成
+
+### Arbitrum One
+
+在 Arbitrum One 上，一个区块可以包含多笔交易，而且通常每秒会创建[多个区块](https://arbiscan.io/blocks)（最多每秒 4 个区块）。区块的 `block.timestamp` 反映的是根据排序器时钟生成区块的时间（有关其信任假设的更多信息，请参阅 [Arbitrum 排序器文档](https://docs.arbitrum.io/sequencer)），因此观测值具有足够的时间粒度，使预言机更难被操纵。因此，Arbitrum One 上的 Uniswap 池适合提供预言机价格。关于 Arbitrum One 上区块编号和时间的工作方式，请参阅 [Arbitrum 文档门户](https://docs.arbitrum.io/time)。

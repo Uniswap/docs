@@ -1,0 +1,90 @@
+---
+title: Permissioned Pools 架构
+sidebarTitle: 架构
+description: 了解 Uniswap v4 permissioned pools 背后的合约，包括 Permissions Adapter、Hook、头寸管理器和路由。
+---
+
+Permissioned pools 由四种协同工作的合约构成。它们共同执行发行方的许可列表，同时确保权限代币兼容标准 `PoolManager`。
+
+## Permissions Adapter
+
+Permissions Adapter 是这一设计核心的 ERC-20 合约。它持有底层权限代币，并铸造资金池所交易的代币虚拟版本，因此底层代币不会直接进入 `PoolManager`。Adapter 与虚拟代币是同一个合约。
+
+虚拟代币的创建以及转换回原始代币的过程都会自动处理。兑换者和流动性提供者照常与代币交互；路由器和头寸管理器会在后台完成这些转换，因此终端用户无需自行管理虚拟代币。虚拟代币有两个必要用途：
+
+- **无法直接执行 `PoolManager` 许可列表。** `PoolManager` 是所有资金池共用的单一合约，因此无法将其加入每个发行方的许可列表。Adapter 作为获准持有底层代币的合约，并阻止原始资产进入 `PoolManager`。
+- **直接持有会使代币暴露为可自由交易的债权。** 如果 `PoolManager` 直接持有权限代币，就可能将其铸造成 ERC-6909 债权，并在不经过许可列表检查的情况下交易。Adapter 通过限制只有获授权的外围合约（例如头寸管理器、路由器以及发行方批准的 Quoter）才能创建虚拟代币来阻止这种情况。
+
+请参阅 `v4-periphery` 中的 [`PermissionsAdapter` 源代码](https://github.com/Uniswap/v4-periphery/blob/main/src/hooks/permissionedPools/PermissionsAdapter.sol)。
+
+- **仅限 PoolManager 持有：** 只有 `PoolManager` 可以持有虚拟代币。虚拟代币从资金池转出时，Adapter 会在同一次调用中销毁它并释放底层代币。
+- **可插拔的许可列表：** Adapter 会将权限检查委托给由发行方实现和部署的许可列表检查器。
+
+![创建代币虚拟版本时会将虚拟代币铸造给 PoolManager；退出时销毁虚拟代币并释放底层代币](./images/permissioned-pools-virtual-token.png)
+
+Adapter 为权限代币发行方提供多个管理函数：
+
+- **`updateAllowListChecker`：** 更新可插拔验证合约，由它决定哪些地址有权兑换代币或提供流动性。
+- **`updateAllowedWrapper`：** 批准或撤销某个合约（例如路由器、头寸管理器或 Quoter）创建代币虚拟版本的权限。
+- **`updateSwappingEnabled`：** 启用、暂停或恢复该代币的兑换。新 Adapter 默认禁用兑换。
+- **`updateAllowedHook`：** 允许或撤销某个 Hook 使用该 Adapter。除非资金池的 Hook 已获准，否则铸造头寸和增加流动性都会因 `InvalidHook` 而回滚。头寸管理器和路由器都会从 Adapter 读取此设置，因此调用一次即可覆盖所有外围合约。
+
+## Permissioned Hooks
+
+Permissioned Hook 会在每次交互时执行许可列表检查。与任何 v4 Hook 一样，它会通过 `PoolKey` 在初始化时绑定到资金池。它启用四个回调：
+
+- `beforeInitialize` 会查询 `PermissionsAdapterFactory`，要求至少一种资金池货币是经工厂验证的 Adapter，并拒绝任何未经验证的 Adapter 货币，因此无法围绕未经验证的 Permissions Adapter 创建资金池。
+- `beforeSwap` 会检查兑换者的 `SWAP_ALLOWED` 标志；如果发行方已通过 `updateSwappingEnabled` 暂停兑换，也会回滚。
+- `afterSwap` 会发出 `Swap` 事件，以便索引器跟踪 permissioned pools 上的活动。
+- `beforeAddLiquidity` 会在铸造头寸前检查 `LIQUIDITY_ALLOWED` 标志。
+
+权限以标志表示：`SWAP_ALLOWED`（`0x0001`）和 `LIQUIDITY_ALLOWED`（`0x0002`）。Hook 还会确认调用路由器或头寸管理器是否获准创建代币虚拟版本（通过 `updateAllowedWrapper`）。因此发行方必须批准能够与资金池交互的合约。
+
+## Permissioned Position Manager
+
+Permissioned Position Manager 扩展了标准 `PositionManager`，增加许可列表执行逻辑以及自动创建虚拟代币的功能。
+
+- **不可转让的 NFT：** 转让头寸会回滚，防止许可列表中的持有人将头寸交给未获许可的地址。
+- **解除头寸：** 资金池中任一 Permissions Adapter 的所有者都可以调用 `unwindPosition`，收取头寸费用、移除部分或全部流动性，并将每种资产路由回持有人。移除全部流动性会销毁头寸 NFT。如果持有人已无法接收某项资产，该资产会回退到其自身发行方（以代币形式交付；交付失败时则作为 ERC-6909 claim），因此解除头寸绝不会让一方发行方收到另一方的资产。
+- **自动转换：** 头寸管理器会在与资金池交互前创建权限代币的虚拟版本，并在铸造和增加流动性时根据许可列表验证持有人。
+
+<Callout type="info">
+构建资金池 key 时，货币字段应填写 **Adapter 地址**，而不是底层权限代币。结算和取款时也一样。
+</Callout>
+
+![许可列表中的持有人铸造不可转让的头寸 NFT；发行方管理员可以解除该头寸、移除流动性并将资产返还给持有人](./images/permissioned-pools-liquidity.png)
+
+<Callout type="info">
+解除头寸时，每种资产都会优先路由给持有人。持有人已无法接收的资产会回退到其自身发行方，绝不会路由给另一方发行方。
+</Callout>
+
+## 兑换路由
+
+兑换通过 [Universal Router](/docs/trading/swapping-api/supported-chains#universal-router-version) 执行；路由器会将权限代币转换为虚拟版本，退出时再转换回来。路由器会在兑换路径中识别权限代币，在与资金池交互前创建其虚拟版本，使用虚拟代币执行兑换，并在退出时自动转换回原始代币。许可列表会被检查两次：路由器在创建输入代币的虚拟版本时检查一次，Hook 在 `beforeSwap` 中再次检查，因此无法绕过限制。
+
+<Callout type="info">
+权限兑换路由要求使用 [Universal Router](/docs/trading/swapping-api/supported-chains#universal-router-version) 2.2.0 或更高版本。
+</Callout>
+
+![Permissioned swap 流程：授权、触发向 Permissions Adapter 的转账、在 Uniswap v4 中创建表示形式，然后结算](./images/permissioned-pools-swap-flow.png)
+
+## Adapter 验证
+
+工厂负责部署和验证 Adapter。验证会确认 Adapter 获准持有其底层代币：发行方会向 Adapter 注入最低余额，最低可为 1 wei；只有当 Adapter 位于代币许可列表中时，这一步才可能成功。具体步骤请参阅[第 3 步](/docs/protocols/uniswap-labs-hooks/permissioned-pools/deploy-a-permissioned-pool#step-3-allowlist-and-fund-the-adapter)和[第 4 步](/docs/protocols/uniswap-labs-hooks/permissioned-pools/deploy-a-permissioned-pool#step-4-verify-the-adapter)。工厂会记录每个 Adapter 到其底层代币的映射，但不会建立反向映射。
+
+工厂验证与许可列表检查器上的 ERC-165 检查相互独立。工厂验证证明 Adapter 持有真实的代币余额；ERC-165 只确认检查器实现了 `IAllowlistChecker`。
+
+## 安全注意事项
+
+- **发行方召回：** 持有人失去权限后，Permissions Adapter 所有者可以调用 `unwindPosition` 移除其流动性并路由返还资产。无法交付给持有人的资产会回退给发行方。很大的头寸可能需要多次调用；如果未收取费用在任一货币中单独超过 `int128.max`，则无法解除该头寸。参见[解除头寸](/docs/protocols/uniswap-labs-hooks/permissioned-pools/deploy-a-permissioned-pool#unwind-a-position)。
+- **非托管设计：** 用户资金只能通过 `PoolManager` 结算流程离开资金池：兑换、头寸提取和 claim 赎回。资金不会直接通过虚拟代币转出。
+- **访问控制：** Permissions Adapter 所有者可以更改许可列表检查器、批准或撤销可创建虚拟代币的合约，并暂停兑换。所有者不能转让头寸，也不能直接通过虚拟代币提取资金；解除头寸时会优先将资产路由给持有人，只有持有人已无法持有某项资产时，发行方才能收到该资产。工厂和 Hook 是由 Uniswap 部署并共用的合约，不受发行方控制。
+- **反向映射：** 工厂只记录 Adapter 到其底层代币的映射，不建立反向映射，因此任何人都无法针对现有 ERC-20 注册任意许可列表检查。
+- **解除双权限资金池中的头寸：** 完全支持包含来自不同发行方的两种权限代币的资金池，例如同一领域中的两种代币化基金。任一 Permissions Adapter 所有者都可以解除头寸；每项资产都会优先路由给持有人。持有人已无法接收的资产只会回退给其自身发行方，因此一方发行方无法夺取另一方的资产。
+
+## 后续阅读
+
+- 在[部署 Permissioned Pool](/docs/protocols/uniswap-labs-hooks/permissioned-pools/deploy-a-permissioned-pool)中接入代币。
+- 通过[使用 Permissioned Pools 进行兑换](/docs/trading/swapping-api/swapping-permissioned-pools)在应用中集成权限代币。
+- 在 [Hooks](/docs/protocols/v4/concepts/hooks)中查看 Hook 基础知识。
+- 想将权限资产引入链上？[向我们介绍你的资产](/uniswap-labs-hooks)，Uniswap Labs 团队会审核你的提交。

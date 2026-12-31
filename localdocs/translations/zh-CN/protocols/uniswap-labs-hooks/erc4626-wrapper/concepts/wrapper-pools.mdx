@@ -1,0 +1,38 @@
+---
+title: Wrapper 资金池
+description: 了解 ERC-4626 wrapper 资金池的工作方式、启用的 Hook 权限，以及 wrapper Hook 合约的组织结构。
+---
+
+Wrapper 资金池是一种 v4 资金池，其中两种货币分别为金库份额代币及其底层资产，且其行为完全由 Hook 定义，而非由流动性曲线决定：
+
+- **无流动性。** `beforeAddLiquidity` 无条件回滚，并返回 `LiquidityNotAllowed`。池在交易之间不会持有任一代币的储备。
+- **无费用。** 初始化要求 `poolKey.fee == 0`（`InvalidPoolFee`），且 `beforeSwap` 返回零费用覆盖值。
+- **固定代币对。** 初始化要求池中的两种货币必须恰好是包装货币和底层货币（`InvalidPoolToken`）。
+
+由于资金池不持有储备，Hook 会在兑换过程中通过 v4 闪电记账获取代币（参见[兑换机制](/docs/protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/swap-mechanics)），而不是从常驻余额中取用。
+
+## Hook 权限
+
+`getHookPermissions` 恰好启用以下四个标志：
+
+| 权限 | 用途 |
+| :--- | :--- |
+| `beforeInitialize` | 验证代币对并强制要求零费用。 |
+| `beforeAddLiquidity` | 阻止所有流动性提供操作。 |
+| `beforeSwap` | 执行包装或解包，并返回兑换 delta。 |
+| `beforeSwapReturnDelta` | 允许 `beforeSwap` 返回 `BeforeSwapDelta` 并接管记账。 |
+
+不会使用任何 `after*` 回调。根据标准 v4 Hook 地址挖掘机制，已部署 Hook 的地址低位必须编码这些标志。
+
+## 合约层级
+
+```text
+BaseHook, DeltaResolver
+  └─ BaseTokenWrapperHook              abstract: pool rules, beforeSwap dispatch, delta settlement
+       └─ ERC4626WrapperHook           vault deposit/redeem and preview math
+            ├─ ERC4626RoutingHook                    quoting twin (overrides _deposit to a preview)
+            │    └─ DeallocatingERC4626RoutingHook   deallocating quoting twin
+            └─ DeallocatingERC4626WrapperHook        Spark variant (overrides the unwrap source)
+```
+
+所有 wrapper Hook（包括 WETH 和 wstETH wrapper）都共享 `BaseTokenWrapperHook`。它负责通用机制：资金池验证、`beforeSwap` 在包装与解包之间的分派、阻止添加流动性，以及基于 `DeltaResolver` 的结算辅助逻辑。`ERC4626WrapperHook` 则实现特定于金库的扩展点：`_deposit`、`_withdraw`（后者会委托给可重写的 `_redeemToUnderlying`）、`previewMint` 和 `previewWithdraw` 辅助函数，以及精确输出标志。

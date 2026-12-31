@@ -1,0 +1,51 @@
+---
+title: VolatilePair 部署
+sidebarTitle: 部署
+description: 查看 VolatilePair Hook 在 Ethereum 和 Robinhood Chain 上的地址及实时资金池参数。
+---
+
+注册的 v4 Hook 是一个 ERC1967 代理。其地址编码 Hook 权限标志且不会变化。治理升级时，其背后的实现会变化。集成时应使用代理地址。
+
+## 主网部署
+
+### Ethereum：1
+
+| 合约 | 地址 |
+| :--- | :--- |
+| VolatilePairHook（代理） | [`0x000022Ec4eBD6b12294396E852E4C3876b253Cc0`](https://etherscan.io/address/0x000022Ec4eBD6b12294396E852E4C3876b253Cc0) |
+| VolatilePairHook（实现） | [`0x1DDbf7215be4F8A7623B9B1B0255C6e1E3F6c000`](https://etherscan.io/address/0x1DDbf7215be4F8A7623B9B1B0255C6e1E3F6c000) |
+
+### Robinhood Chain：4663
+
+| 合约 | 地址 |
+| :--- | :--- |
+| VolatilePairHook（代理） | [`0x987E330F00B79864a07FE81dFaC344D0078ABCC0`](https://robinhoodchain.blockscout.com/address/0x987E330F00B79864a07FE81dFaC344D0078ABCC0) |
+| VolatilePairHook（实现） | [`0x3328004Ae3B4eE272f25F3a2873F47C2Fb678000`](https://robinhoodchain.blockscout.com/address/0x3328004Ae3B4eE272f25F3a2873F47C2Fb678000) |
+
+## 资金池参数
+
+每条链上都有一个运行中的资金池。
+
+### Ethereum：ETH / USDC
+
+| 参数 | 值 |
+| :--- | :--- |
+| 资金池 ID | `0x98316e8405502774a5d0a0761276b5d26505a8195c1905169864008d5e7a3eea` |
+| currency0 | ETH（`0x0000000000000000000000000000000000000000`） |
+| currency1 | USDC [`0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48`](https://etherscan.io/address/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48) |
+| 费用 | 动态（`0x800000`） |
+| Tick 间距 | 4 |
+
+### Robinhood Chain：ETH / USDG
+
+| 参数 | 值 |
+| :--- | :--- |
+| 资金池 ID | `0xa791e5169faf703c0b63fd9552c33ec1128a773a00f5dc33a640da62a022cd35` |
+| currency0 | ETH（`0x0000000000000000000000000000000000000000`） |
+| currency1 | USDG [`0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168`](https://robinhoodchain.blockscout.com/token/0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168) |
+| 费用 | 动态（`0x800000`） |
+| Tick 间距 | 1 |
+
+<Callout type="info">
+不要对资金池 ID 进行硬编码。应根据资金池 key 推导 ID，并通过 `feeConfig(poolId)` 从 Hook 读取每个资金池当前的费用配置。治理方可以更改这些参数。
+</Callout>

@@ -1,0 +1,41 @@
+---
+title: StablePair 概览
+sidebarTitle: 概览
+description: 了解 StablePair：这是一个 Uniswap v4 Hook，可为预期以相同价格交易的交易对动态计算 LP 费用。
+---
+
+StablePair 是基于 Uniswap v4 构建的动态费用 Hook，适用于预期两种资产以相同价格交易的资金池，例如 USDC/USDT 或 WBTC/cbBTC。该 Hook 不收取单一固定费用，而是根据资金池价格相对配置参考汇率的偏离程度，以及兑换推动价格变动的方向，为每笔兑换设置 LP 费用。
+
+在参考汇率附近的窄幅区间内（正常情况下资金池会处于此区间），两个方向都会支付较低费用；费用经过设定，使每次买入和卖出在计入兑换本身的价格影响前分别按一个价格报价。价格离开该区间后，费用机制会改变：推动价格回到参考汇率的兑换所收费用起初较高，之后每个区块都会递减，直到套利者执行该兑换；进一步推离参考汇率的兑换则不收费。
+
+<Callout type="info">
+StablePair 资金池不能以无需许可的方式创建。对该 Hook 调用 `PoolManager.initialize` 会回滚；资金池只能由 Uniswap Labs 创建，并在创建时原子性地设置每个资金池的费用参数。参见[资金池创建与配置](/docs/protocols/uniswap-labs-hooks/stable-pair/concepts/pool-creation)。
+</Callout>
+
+## 概念
+
+- [动态费用](/docs/protocols/uniswap-labs-hooks/stable-pair/concepts/dynamic-fees)：如何为任意给定兑换选择费用
+- [费用递减](/docs/protocols/uniswap-labs-hooks/stable-pair/concepts/fee-decay)：纠正性兑换的费用如何随时间降低
+- [区块价格缓存](/docs/protocols/uniswap-labs-hooks/stable-pair/concepts/block-price-caching)：费用为何在整个区块内保持固定
+- [资金池创建与配置](/docs/protocols/uniswap-labs-hooks/stable-pair/concepts/pool-creation)：谁能创建资金池，以及费用参数存放在哪里
+
+## 指南
+
+- [在 StablePair 资金池中兑换](/docs/protocols/uniswap-labs-hooks/stable-pair/guides/swap)：为兑换报价并执行兑换
+- [在 StablePair 上提供流动性](/docs/protocols/uniswap-labs-hooks/stable-pair/guides/provide-liquidity)：存入和提取流动性
+
+## 代码仓库
+
+- [Uniswap/v4-hooks-public](https://github.com/Uniswap/v4-hooks-public)：Hook 源代码和测试
+
+## 部署
+
+Hook 地址和实时资金池参数请参阅 [StablePair 部署](/docs/protocols/uniswap-labs-hooks/stable-pair/deployments)。
+
+## 安全
+
+有关信任模型、协议不变量和审计历史，请参阅 [StablePair 安全](/docs/protocols/uniswap-labs-hooks/stable-pair/security)。
+
+## 联系 Uniswap Labs
+
+想为你的资产启动 StablePair 资金池？[向我们介绍你的项目](/uniswap-labs-hooks)，Uniswap Labs 团队会审核你的提交。

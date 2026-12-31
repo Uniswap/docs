@@ -1,0 +1,450 @@
+---
+description: 使用 SDK 头寸对象和铸造调用参数铸造 Uniswap v4 流动性头寸。
+title: 使用 v4 SDK 铸造头寸
+sidebarTitle: 铸造头寸
+---
+
+本指南将介绍 Uniswap v4 中的流动性头寸，并说明用于与协议交互的 v4-sdk 类和合约。
+
+本指南使用以下 Uniswap 软件包：
+
+- [`@uniswap/v3-sdk`](https://www.npmjs.com/package/@uniswap/v3-sdk)
+- [`@uniswap/v4-sdk`](https://www.npmjs.com/package/@uniswap/v4-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+
+## Uniswap v4 头寸铸造概览
+
+Uniswap v4 引入了新的 PositionManager 合约和相应的 v4 SDK，用于管理流动性头寸。与 v3 类似，流动性头寸以 NFT 表示；但 v4 使用基于命令的接口，将多个操作（例如铸造流动性并转移代币）打包到单笔交易中。
+
+v4 SDK 提供了 Pool、Position 和 v4PositionManager 等高级类，帮助使用 JavaScript/TypeScript 构造这些交易。本指南将说明如何使用 Uniswap v4 SDK 创建（铸造）新的流动性头寸。
+
+本指南将介绍：
+
+- 设置用于铸造的 Pool 和 Position
+- 配置 MintOptions（所有参数、类型和默认值）
+- 使用 v4PositionManager.addCallParameters 获取交易数据
+
+## 准备 Pool 和 Position 对象
+
+铸造之前，需要创建一个反映当前链上状态的 Pool 实例，以及一个定义所需流动性参数的 Position：
+
+### 步骤 1：定义代币信息
+
+```typescript
+import { Token, ChainId, Ether } from '@uniswap/sdk-core'
+
+const ETH_NATIVE = Ether.onChain(ChainId.Mainnet)
+
+const ETH_TOKEN = new Token(
+  ChainId.MAINNET,
+  '0x0000000000000000000000000000000000000000',
+  18,
+  'ETH',
+  'Ether'
+)
+
+const USDC_TOKEN = new Token(
+  ChainId.MAINNET,
+  '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+  6,
+  'USDC',
+  'USDC'
+)
+```
+
+> **注意**：在 v4 中，资金池由 PoolKey 标识，其中包含 token0、token1、费用、tick 间距和 Hook 地址。SDK 的 Pool 类可帮助管理这些详情。请确保代币顺序（token0 与 token1）以及 Hook 地址与实际资金池相符。
+
+### 步骤 2：获取资金池状态
+
+创建 Pool 实例之前，需要从区块链获取当前状态：
+
+```typescript
+import { createPublicClient, http } from 'viem';
+import { Pool } from '@uniswap/v4-sdk';
+
+// Define constants for the function
+// The STATE_VIEW_ADDRESS should be imported from your constants file
+// or defined at the top of your file
+const STATE_VIEW_ADDRESS = '0x86e8631a016f9068c3f085faf484ee3f5fdee8f2'; // Replace with actual StateView contract address
+const STATE_VIEW_ABI = [...]; // Import or define the ABI for StateView contract
+const CHAIN_ID = xxx; // Replace Chain id
+
+// Create a viem client for reading blockchain data
+const client = createPublicClient({
+  chain: CHAIN_ID,
+  transport: http()
+});
+
+// Define pool parameters
+const fee = 500; // Fee tier (e.g., 500 = 0.05%)
+const tickSpacing = 10; // Tick spacing for this fee tier
+const hookAddress = '0x0000...'; // Hook address, if any (or zero address)
+
+// Get the pool ID using SDK helper
+const poolId = Pool.getPoolId(token0, token1, fee, tickSpacing, hookAddress);
+
+// Fetch current pool state from the blockchain
+const [slot0, liquidity] = await Promise.all([
+  client.readContract({
+    address: STATE_VIEW_ADDRESS,
+    abi: STATE_VIEW_ABI,
+    functionName: 'getSlot0',
+    args: [poolId as `0x${string}`],
+  }),
+  client.readContract({
+    address: STATE_VIEW_ADDRESS,
+    abi: STATE_VIEW_ABI,
+    functionName: 'getLiquidity',
+    args: [poolId as `0x${string}`],
+  }),
+]);
+
+// Extract relevant data
+const sqrtPriceX96Current = slot0[0] as bigint;
+const currentTick = slot0[1] as number;
+const currentLiquidity = liquidity as bigint;
+
+// Create Pool instance with the fetched data
+const pool = new Pool(
+  token0,
+  token1,
+  fee,
+  tickSpacing,
+  hookAddress, // Pass the hook address from above
+  sqrtPriceX96Current.toString(), // Convert bigint to string for SDK
+  currentLiquidity.toString(), // Convert bigint to string for SDK
+  currentTick, // Current tick from slot0
+);
+```
+
+### 步骤 3：定义头寸参数
+
+现在定义流动性头寸的参数：
+
+```typescript
+import { nearestUsableTick } from "@uniswap/v3-sdk";
+
+// Define position parameters
+// These typically come from user input in your interface
+const fullRange = false // Whether to create a full-range position
+const tickRange = 500 // Tick range around current price (e.g., 5%)
+const amountA = 1.0 // Amount of token A to deposit
+const amountB = 1000.0 // Amount of token B to deposit
+
+// Calculate tick boundaries based on user preferences
+let tickLower: number
+let tickUpper: number
+
+if (fullRange) {
+  // For full-range positions, use Uniswap's minimum and maximum allowed ticks
+  // See the note below before hardcoding these bounds in a contract
+  const MIN_TICK = -887272
+  const MAX_TICK = 887272
+
+  // Get tick spacing from the pool (already fetched from blockchain)
+  const poolTickSpacing = pool.tickSpacing
+
+  // Round tickLower up (closer to the center)
+  // The nearestUsableTick ensures the tick is aligned with tick spacing
+  tickLower = nearestUsableTick(MIN_TICK, poolTickSpacing)
+
+  // Round tickUpper down (closer to the center)
+  tickUpper = nearestUsableTick(MAX_TICK, poolTickSpacing)
+} else {
+  // Calculate lower and upper ticks, ensuring they align with tick spacing
+  tickLower = nearestUsableTick(currentTick - tickRangeAmount, tickSpacing)
+  tickUpper = nearestUsableTick(currentTick + tickRangeAmount, tickSpacing)
+}
+
+// Convert human-readable amounts to token amounts with proper decimals
+const amountADesired = BigInt(Math.floor(amountA * 10 ** ETH_TOKEN.decimals))
+const amountBDesired = BigInt(Math.floor(amountB * 10 ** USDC_TOKEN.decimals))
+
+// Ensure token amounts are in the correct order (token0, token1)
+const amount0Desired = token0IsA ? amountADesired.toString() : amountBDesired.toString()
+const amount1Desired = token0IsA ? amountBDesired.toString() : amountADesired.toString()
+```
+
+> 每个 tick 都有一个 `liquidityGross` 计数器，其上限为 `maxLiquidityPerTick`。此上限约束每个 tick 的流动性，避免跨过 tick 时资金池的活跃流动性溢出。所有使用该 tick 作为边界的头寸共享此上限，先到先得。
+>
+> 在最小和最大可用 tick 处，一个 tick 间距所覆盖的价格范围非常小，因此在那里填满上限所需的成本很低，任何人都能做到。tick 达到上限后，任何使用该精确 tick 进行铸造或增加流动性的操作都会以 `TickLiquidityOverflow` 回滚。如果遇到这种情况，将受影响的边界向内移动一到两个 tick 间距即可。对于 tick 间距为 10 的资金池，极端边界对应的价格约为 1e38 和 1e-39；向内移动一两个间距后，头寸在实际交易中仍覆盖相同范围，所需资金也相同。
+>
+> 如果资金池不是与添加流动性操作原子性地创建的，那么在合约中使用硬编码极端 tick 边界添加流动性可能遭到恶意干扰。因此不应使用极端 tick，而应选择填满 `maxLiquidityPerTick` 成本高到难以承受的 tick。Uniswap 的 [`InstantLaunchStrategy`](https://github.com/Uniswap/liquidity-launcher/blob/main/src/strategies/InstantLaunchStrategy.sol) 通过其 `MIN_LAUNCH_TICK` 和 `MAX_INITIAL_TICK` 值实现了这一点。
+
+### 步骤 5：创建头寸
+
+使用 SDK 创建一个表示流动性头寸的 Position 对象：
+
+```typescript
+import { Position } from '@uniswap/v4-sdk'
+
+// Create a position from the desired token amounts
+// The SDK will calculate the maximum liquidity possible with these amounts
+const position = Position.fromAmounts({
+  pool,
+  tickLower,
+  tickUpper,
+  amount0: amount0Desired,
+  amount1: amount1Desired,
+  useFullPrecision: true, // Use full precision for maximum accuracy
+})
+
+// You can now access useful information from the position:
+// position.mintAmounts - The actual amounts needed to mint this position
+// position.amount0 - The amount of token0 in the position
+// position.amount1 - The amount of token1 in the position
+// position.liquidity - The liquidity value of the position
+console.log('Position liquidity:', position.liquidity.toString())
+console.log('Token0 amount:', position.amount0.toExact())
+console.log('Token1 amount:', position.amount1.toExact())
+```
+
+> **替代方法**：如果你有指定的流动性数量，而不是代币数量，可以使用：
+>
+> ```typescript
+> const position = new Position({
+>   pool,
+>   tickLower,
+>   tickUpper,
+>   liquidity: '1000000000000000000', // Example liquidity amount
+> })
+> ```
+
+## 了解 MintOptions 及其参数
+
+定义 Position 后，下一步是准备 MintOptions 对象。在 Uniswap v4 SDK 中，MintOptions 是一个类型别名，组合了三组选项：CommonOptions、CommonAddLiquidityOptions 和 MintSpecificOptions。此结构涵盖通用交易设置、适用于任何“添加流动性”操作的选项，以及专用于铸造新头寸的选项。
+
+### MintOptions 参数说明
+
+```typescript
+// Import necessary types
+import { Percent } from '@uniswap/sdk-core'
+import { MintOptions } from '@uniswap/v4-sdk'
+
+// Example code showing how to set up MintOptions
+// These parameters typically come from user input or application state
+
+// 1. slippageTolerance (required): Maximum allowed price movement
+// Convert from a percentage (e.g., 0.5%) to a Percent object
+// Here, 50 out of 10000 = 0.5%
+const slippageTolerance = 0.5 // 0.5% slippage tolerance
+const slippagePct = new Percent(Math.floor(slippageTolerance * 100), 10_000)
+
+// 2. deadline (required): Transaction expiry timestamp in seconds
+// Usually current time + some buffer (e.g., 20 minutes)
+const deadlineSeconds = 20 * 60 // 20 minutes
+const currentBlock = await publicClient.getBlock()
+const currentBlockTimestamp = Number(currentBlock.timestamp)
+const deadline = currentBlockTimestamp + deadlineSeconds
+
+// 3. recipient (required): Address to receive the position NFT
+// Typically the user's wallet address
+const userAddress = '0xYourAddressHere' // Replace with actual user address
+
+// Create the basic MintOptions object with required fields
+const mintOptions: MintOptions = {
+  recipient: userAddress,
+  slippageTolerance: slippagePct,
+  deadline: deadline.toString(),
+
+  // 4. useNative (optional): Use native ETH
+  useNative: ETH_TOKEN.isNative
+    ? Ether.onChain(ETH_TOKEN.chainId)
+    : USDC_TOKEN.isNative
+    ? Ether.onChain(USDC_TOKEN.chainId)
+    : undefined,
+
+  // 5. batchPermit (optional): For gasless approvals via Permit2
+  // We'll set this later if needed
+
+  // 6. hookData (optional): Data for pool hooks
+  // Only needed for pools with custom hooks
+  hookData: '0x', // Default empty bytes
+
+  // 7-8. For new pools only:
+  // createPool: true, // Uncomment if creating a new pool
+  // sqrtPriceX96: '1234567890123456789', // Initial price, required if createPool is true
+
+  // 9. For migrations only:
+  // migrate: false, // Normally omitted unless migrating from v3
+}
+```
+
+| 参数              | 类型                 | 说明                                                   | 必填               |
+| ----------------- | ------------------ | ----------------------------------------------------------- | ------------------ |
+| slippageTolerance | Percent              | 允许的最大价格变动（用于计算最小金额）                 | 是                 |
+| deadline          | BigintIsh            | 交易过期时间戳（秒）                                   | 是                 |
+| recipient         | string               | 接收头寸 NFT 的地址                                    | 是                 |
+| hookData          | string (bytes)       | 资金池 Hook 的数据（如适用）                               | 否                 |
+| useNative         | NativeCurrency       | 如果其中一个代币是 WETH，则使用原生 ETH 代替包装代币  | 否                 |
+| batchPermit       | BatchPermitOptions   | 用于免 gas 代币授权的 Permit2 参数                     | 否                 |
+| createPool        | boolean              | 如果资金池不存在，则创建并初始化资金池                         | 否（默认 false）   |
+| sqrtPriceX96      | BigintIsh            | 新资金池的初始价格（sqrtP；若 createPool 则必填）          | 否                 |
+| migrate           | boolean              | 标记为 v3→v4 迁移流程的一部分                           | 否                 |
+
+### 使用 Permit2 进行免 gas 授权（可选）
+
+`batchPermit` 选项允许用户在链下签署消息以授予代币授权，避免单独发送 approve 交易。实现方式如下：
+
+```typescript
+// Constants and imports needed for Permit2
+import { getWalletAccount } from './your-wallet-helpers';
+
+// Define necessary constants
+const CONTRACTS = {
+  PERMIT2: '0x000000000022D473030F116dDEE9F6B43aC78BA3', // Permit2 contract address
+  POSITION_MANAGER: '0x4529a01c7a0410167c5740c487a8de60232617bf.', // Position Manager address (unichain)
+};
+
+const PERMIT2_ABI = [...]; // Import or define Permit2 ABI
+const PERMIT2_TYPES = {
+  PermitBatch: [
+    { name: 'details', type: 'PermitDetails[]' },
+    { name: 'spender', type: 'address' },
+    { name: 'sigDeadline', type: 'uint256' }
+  ],
+  PermitDetails: [
+    { name: 'token', type: 'address' },
+    { name: 'amount', type: 'uint160' },
+    { name: 'expiration', type: 'uint48' },
+    { name: 'nonce', type: 'uint48' }
+  ]
+};
+
+// Check if we should use Permit2 (application setting or user preference)
+const usePermit2 = true; // This could be a user setting
+
+if (usePermit2) {
+  // Generate Permit2 data only for ERC20 tokens (not needed for native ETH)
+  const permitDetails = [];
+
+  // Process tokenA if it's not native
+  if (!ETH_TOKEN.isNative) {
+    // Get current nonce from Permit2 contract
+    const [, , nonce] = (await publicClient.readContract({
+      account: getWalletAccount(), // Your function to get the current wallet
+      address: PERMIT2_ADDRESS,
+      abi: PERMIT2_ABI,
+      functionName: 'allowance',
+      args: [userAddress, ETH_TOKEN.address, POSITION_MANAGER_ADDRESS],
+    })) as [bigint, bigint, bigint];
+
+    // Add permit details for this token
+    // Max uint160 value is used as the amount for an unlimited allowance
+    permitDetails.push({
+      token: ETH_TOKEN.address,
+      amount: (2n ** 160n - 1n).toString(), // Max uint160
+      expiration: deadline.toString(),
+      nonce: nonce.toString(),
+    });
+  }
+
+  // Do the same for tokenB if it's not native
+  if (!USDC_TOKEN.isNative) {
+    const [, , nonce] = (await publicClient.readContract({
+      account: getWalletAccount(),
+      address: PERMIT2_ADDRESS,
+      abi: PERMIT2_ABI,
+      functionName: 'allowance',
+      args: [userAddress, USDC_TOKEN.address, POSITION_MANAGER_ADDRESS],
+    })) as [bigint, bigint, bigint];
+
+    permitDetails.push({
+      token: USDC_TOKEN.address,
+      amount: (2n ** 160n - 1n).toString(),
+      expiration: deadline.toString(),
+      nonce: nonce.toString(),
+    });
+  }
+
+  // If we have any tokens to permit, create and sign the permit message
+  if (permitDetails.length > 0) {
+    // Create permit data
+    const permitData = {
+      details: permitDetails,
+      spender: POSITION_MANAGER_ADDRESS,
+      sigDeadline: deadline.toString(),
+    };
+
+    // Sign the permit data with the user's wallet
+    // This requires user interaction to approve the signature
+    const signature = await walletClient.signTypedData({
+      account,
+      domain: {
+        name: 'Permit2',
+        chainId,
+        verifyingContract: PERMIT2_ADDRESS,
+      },
+      types: PERMIT2_TYPES,
+      primaryType: 'PermitBatch',
+      message: permitData,
+    });
+
+    // Add the permit data and signature to our mint options
+    mintOptions.batchPermit = {
+      owner: userAddress,
+      permitBatch: permitData,
+      signature,
+    };
+  }
+}
+```
+
+## 使用 v4PositionManager 生成铸造交易
+
+准备好 Position 对象和 MintOptions 后，现在可以使用 SDK 计算交易所需的 calldata 和 value：
+
+```typescript
+import { V4PositionManager } from '@uniswap/v4-sdk'
+
+// Generate transaction parameters
+// This produces the calldata and value needed for the blockchain transaction
+const { calldata, value } = V4PositionManager.addCallParameters(position, mintOptions)
+
+// Log the results (for debugging)
+console.log('Calldata:', calldata)
+console.log('Value:', value)
+```
+
+在底层，`addCallParameters` 会构造 PositionManager 合约所需的函数调用：
+
+- 它会根据头寸参数（pool key、tickLower、tickUpper、流动性）编码 MINT_POSITION 命令，并编码 SETTLE_PAIR 命令以转入代币。
+- 它会应用 slippageTolerance 来计算 amount0Max 和 amount1Max——这是合约允许收取的最大代币数量。
+- 如果 useNative 为 true，还会追加 SWEEP 命令以处理原生代币。Solidity 场景请仔细阅读这份[报告](https://reports.electisec.com/reports/04-2025-Sickle#2-high---uniswapv4connectoraddliquidity-does-not-reclaim-excess-eth)。
+- 如果提供了 batchPermit，SDK 会利用合约的 multicall 功能，将 permit 调用置于前面。
+
+## 使用 Viem 执行交易
+
+获取 calldata 和 value 后，需要将交易发送到区块链：
+
+```typescript
+import { createWalletClient } from 'viem'
+
+// Function to execute the mint transaction
+async function executeTransaction() {
+  try {
+    // Send the transaction
+    const txHash = await walletClient.writeContract({
+      account,
+      chain: chainId,
+      address: POSITION_MANAGER_ADDRESS,
+      abi: POSITION_MANAGER_ABI,
+      functionName: 'multicall',
+      args: [[calldata]],
+      value: BigInt(value),
+    })
+
+    // Wait for transaction confirmation
+    const receipt = await publicClient.waitForTransactionReceipt({
+      hash: txHash,
+    })
+  } catch (error) {
+    console.error('Transaction failed:', error)
+  }
+}
+```
+
+## 延伸资源
+
+- [Uniswap v4 SDK 代码库](https://github.com/Uniswap/sdks/tree/main/sdks/v4-sdk)
+- [Permit2 文档](/docs/protocols/permit2/overview)

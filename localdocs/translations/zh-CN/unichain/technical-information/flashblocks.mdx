@@ -1,0 +1,462 @@
+---
+title: 集成 Flashblocks
+description: 在 Unichain 上集成 Flashblocks，以使用预确认数据并降低交易确认延迟。
+---
+
+Flashblocks 可在约 200 毫秒内为 Unichain 上的交易提供预确认，让应用更快地向用户反馈交易状态。
+
+## 什么是 Flashblocks？
+
+Flashblocks 通过提供**预确认**，让 Unichain 上的交易能够极快地得到确认。预确认是在下一个区块最终确定之前到达的即时信号。用户无需等待最长 1 秒的区块确认，只需 **200 毫秒**即可收到交易反馈。
+
+### 主要优势
+
+- **确认速度提升 5 倍**：将用户感知到的延迟从 1 秒缩短至 200 毫秒
+- **轻松集成**：可通过 `pending` 标签与许多现有的 Ethereum JSON-RPC 方法配合使用
+- **无需修改协议**：作为协议外扩展构建，不会更改 Unichain 的核心共识机制
+- **增量更新**：随着交易处理，接收部分区块更新
+- **向后兼容**：现有应用无需修改即可继续运行
+
+### 工作原理
+
+Flashblocks 每隔 200 毫秒流式传输一次称为“Flashblocks”的部分区块更新。每个 Flashblock 包含：
+
+- **交易批次**：一组一起处理的交易
+- **状态更新**：账户余额、nonce 和存储变更
+- **执行结果**：交易回执和状态信息
+
+这些更新会传播到维护预确认缓存的 RPC 提供商，使应用能够立即查询最新状态。
+
+### 适用场景
+
+- **DeFi 应用**：即时确认兑换并更新流动性
+- **市场**：即时确认购买
+- **支付系统**：即时验证付款
+- **应用**：无需经历区块链常见的等待时间，即可提供响应更快的用户体验
+
+## 集成 Flashblocks（应用）
+
+Flashblocks 的集成方式力求让应用开发者轻松上手。大多数现有应用只需少量代码改动即可使用 Flashblocks。
+
+### RPC 端点
+
+开发和测试时可使用以下支持 Flashblocks 的 RPC 端点：
+
+| 网络 | URL |
+| :------ | :-- |
+| Unichain 主网 | `https://mainnet.unichain.org` |
+| Unichain Sepolia 测试网 | `https://sepolia.unichain.org` |
+
+> **生产环境说明**：这些公共端点设有速率限制。生产应用请参阅支持 Flashblocks 的[节点提供商](#using-flashblocks-with-a-node-provider)。
+
+### 支持的 RPC 方法
+
+使用 `pending` 标签时，以下标准 Ethereum JSON-RPC 方法支持 Flashblocks 数据：
+
+#### `eth_getBlockByNumber`
+
+获取包含所有已预确认交易的最新 Flashblock：
+
+```bash
+curl https://sepolia.unichain.org \
+  -X POST \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "method": "eth_getBlockByNumber",
+    "params": ["pending", true],
+    "id": 1
+  }'
+```
+
+**响应**：
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "number": "0x1234",
+    "hash": "0x0", // Placeholder during preconfirmation
+    "transactions": [...], // All preconfirmed transactions
+    "stateRoot": "0x...",
+    "gasUsed": "0x...",
+    "timestamp": "0x..."
+  }
+}
+```
+
+#### `eth_call`
+使用预确认缓存中的状态返回调用结果：
+```bash
+curl https://sepolia.unichain.org \
+  -X POST \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "method": "eth_call",
+    "params": [{"to": "0x...", "data": "0x..."}, "pending"],  // Transaction call object and block parameter
+    "id": 1
+  }'
+```
+
+#### `eth_getTransactionReceipt`
+
+立即获取已预确认交易的回执。注意：无需使用 pending 标签。
+
+```bash
+curl https://sepolia.unichain.org \
+  -X POST \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "method": "eth_getTransactionReceipt",
+    "params": ["0x..."],
+    "id": 1
+  }'
+```
+
+#### `eth_getBalance`
+
+获取包含已预确认交易的最新余额：
+
+```bash
+curl https://sepolia.unichain.org \
+  -X POST \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "method": "eth_getBalance",
+    "params": ["0x742d35Cc6634C0532925a3b8D23bb7e67E1b6e0", "pending"],
+    "id": 1
+  }'
+```
+
+#### `eth_getTransactionCount`
+
+获取用于发送交易的最新 nonce：
+
+```bash
+curl https://sepolia.unichain.org \
+  -X POST \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "method": "eth_getTransactionCount",
+    "params": ["0x742d35Cc6634C0532925a3b8D23bb7e67E1b6e0", "pending"],
+    "id": 1
+  }'
+```
+
+### 集成开发库
+
+#### Ethers.js
+
+```javascript
+import { ethers } from 'ethers';
+
+const provider = new ethers.JsonRpcProvider(
+  "https://sepolia.unichain.org"
+);
+
+const wallet = new ethers.Wallet(process.env.PRIVATE_KEY, provider);
+
+async function sendFastTransaction() {
+  const tx = {
+    to: "0x742d35Cc6634C0532925a3b8D23bb7e67E1b6e0",
+    value: ethers.parseEther("0.001"),
+  };
+
+  const submissionTime = Date.now();
+  const transaction = await wallet.sendTransaction(tx);
+
+  console.log(`Transaction hash: ${transaction.hash}`);
+
+  // Wait for preconfirmation (0 confirmations)
+  await transaction.wait(0);
+
+  const confirmTime = Date.now();
+  console.log(`Preconfirmed in ${confirmTime - submissionTime}ms`);
+}
+```
+
+#### Viem
+
+```javascript
+import { createWalletClient, createPublicClient, http, parseEther } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { unichainSepolia } from 'viem/chains';
+
+const account = privateKeyToAccount(`0x${process.env.PRIVATE_KEY}`);
+
+const walletClient = createWalletClient({
+  account,
+  chain: unichainSepolia,
+  transport: http('https://sepolia.unichain.org'),
+});
+
+const publicClient = createPublicClient({
+  chain: unichainSepolia,
+  transport: http('https://sepolia.unichain.org'),
+});
+
+async function sendFastTransaction() {
+  const submissionTime = Date.now();
+
+  const hash = await walletClient.sendTransaction({
+    to: '0x742d35Cc6634C0532925a3b8D23bb7e67E1b6e0',
+    value: parseEther('0.001'),
+  });
+
+  // Wait for preconfirmation
+  const receipt = await publicClient.waitForTransactionReceipt({ hash });
+
+  const confirmTime = Date.now();
+  console.log(`Preconfirmed in ${confirmTime - submissionTime}ms`);
+}
+```
+
+## 集成 Flashblocks（钱包提供商）
+
+钱包提供商可以集成 Flashblocks，即时向用户反馈交易状态。
+
+### 用户体验优势
+
+- **即时确认**：立即向用户显示交易已成功
+- **实时余额更新**：交易预确认后立即更新余额
+- **减少等待焦虑**：用户无需等待并猜测交易是否已提交成功
+- **更好的用户体验**：响应速度接近 Web2 应用
+
+### 实现指南
+
+#### 交易状态更新
+
+```javascript
+class WalletProvider {
+  async sendTransaction(tx) {
+    const hash = await this.submitTransaction(tx);
+
+    // Show immediate pending status
+    this.updateTransactionStatus(hash, 'pending');
+
+    // Wait for preconfirmation
+    try {
+      const receipt = await this.waitForPreconfirmation(hash);
+      this.updateTransactionStatus(hash, 'preconfirmed');
+
+      // Optional: Wait for full confirmation
+      await this.waitForFullConfirmation(hash);
+      this.updateTransactionStatus(hash, 'confirmed');
+    } catch (error) {
+      this.updateTransactionStatus(hash, 'failed');
+    }
+  }
+
+  async waitForPreconfirmation(hash) {
+    return new Promise((resolve, reject) => {
+      const checkReceipt = async () => {
+        try {
+          const receipt = await this.provider.getTransactionReceipt(hash);
+          if (receipt) {
+            resolve(receipt);
+          } else {
+            setTimeout(checkReceipt, 100); // Check every 100ms
+          }
+        } catch (error) {
+          reject(error);
+        }
+      };
+      checkReceipt();
+    });
+  }
+}
+```
+
+#### 余额更新
+
+```javascript
+class WalletProvider {
+  async getBalance(address) {
+    // Get preconfirmed balance
+    const balance = await this.provider.getBalance(address, 'pending');
+    return balance;
+  }
+
+  async subscribeToBalanceUpdates(address, callback) {
+    // Poll for balance changes (or use WebSocket)
+    setInterval(async () => {
+      const newBalance = await this.getBalance(address);
+      callback(newBalance);
+    }, 200); // Check every 200ms
+  }
+}
+```
+
+## 通过节点提供商使用 Flashblocks {#using-flashblocks-with-a-node-provider}
+
+在生产环境中使用时，可以考虑选择支持 Unichain Flashblocks 的节点提供商。
+
+- **Alchemy:** https://www.alchemy.com/docs/reference/unichain-flashblocks-api-quickstart
+- **Quicknode:** https://www.quicknode.com/docs/unichain/flashblocks/overview
+
+## 集成 Flashblocks（节点运营者）
+
+Flashblocks 通过 WebSocket API 发布。任何 `op-reth` 节点都可以订阅 WebSocket
+数据流，并为[支持的 RPC 方法](#supported-rpc-methods)提供 pending 数据。
+
+按照[设置节点](/docs/unichain/getting-started/set-up-a-node)中的说明运行 op-reth，并添加
+标志 `--flashblocks-url=wss://mainnet-flashblocks.unichain.org/ws`（如果运行的是 Unichain Sepolia 节点，则改用对应的 Unichain Sepolia URL）。如果你
+使用 `pending` 区块标签的请求将由 Flashblocks 状态返回结果。相关标志请参阅
+[op-reth 节点参考](https://docs.optimism.io/node-operators/op-reth/cli/op-reth/node)。
+
+
+### WebSocket API
+
+你可以通过以下 URL 订阅 Flashblocks 数据。数据内容使用 Brotli 压缩。
+
+| 网络 | URL |
+| :------ | :-- |
+| Unichain 主网 | `wss://mainnet-flashblocks.unichain.org/ws` |
+| Unichain Sepolia 测试网 | `wss://sepolia-flashblocks.unichain.org/ws` |
+
+#### 初始响应示例
+
+初始响应包含基础区块。Diff 响应仅包含在对应 Flashblock 中发生的交易，
+以减少每次响应传输的数据量。
+
+```json
+{
+  "base": {
+    "base_fee_per_gas": "0xa581a9",
+    "block_number": "0x1ff5744",
+    "extra_data": "0x000000003200000003",
+    "fee_recipient": "0x4200000000000000000000000000000000000011",
+    "gas_limit": "0x8f0d180",
+    "parent_beacon_block_root": "0x6d475c589e1e129ffbdf2518422a4f751221be47b03ee02cc7c0017de7c42cc5",
+    "parent_hash": "0x0a6bdd716f4ae846fb0dce22ab2dde4043277c1c69dcb3ce203ae6153ad0d17a",
+    "prev_randao": "0xb39a7a9cd133af89a600b98844af7d26b59008b77dadfc7301dcaa470225030c",
+    "timestamp": "0x68890b6b"
+  },
+  "diff": {
+    "block_hash": "0xfde1f5d00058b6804aab2298ab8a6137bd736141cc778ed10ee2c2dd92c2e25d",
+    "gas_used": "0xb44c",
+    "logs_bloom": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "receipts_root": "0x095d9004dd9ac3f1c8a3a09d58a67b8cc6a733a1096a635fa18653564872363f",
+    "state_root": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "transactions": [
+      "0x7ef90104a04496c450bf25202f5e7ff98ced76e395abe923ec29d8240ea916d47e84db1d6594deaddeaddeaddeaddeaddeaddeaddeaddead00019442000000000000000000000000000000000000158080830f424080b8b0098999be000008dd00101c1200000000000000090000000068890aab00000000015f5ae700000000000000000000000000000000000000000000000000000000760d9ba500000000000000000000000000000000000000000000000000000000000000012d75f34dc6082e101bca0c1084df5e22ef49bde26df171d9e36bfa0fada9f1690000000000000000000000005050f69a9786f081509234f1a7f4684b5e5b76c9000000000000000000000000"
+    ],
+    "withdrawals": [],
+    "withdrawals_root": "0x8bab76e96357f11502327a43179ae1430bf5510aecf9306714359514a1ad5447"
+  },
+  "index": 0,
+  "metadata": {
+    "block_number": 33511236,
+    "new_account_balances": {
+      "0x0000f90827f1c53a10cb7a02335b175320002935": "0x0",
+      "0x000f3df6d732807ef1319fb7b8bb8522d0beac02": "0x0",
+      "0x4200000000000000000000000000000000000015": "0x0",
+      "0xdeaddeaddeaddeaddeaddeaddeaddeaddead0001": "0x69076b18a41d8"
+    },
+    "receipts": {
+      "0x24e20e8a269a497255d19694493edb4fabf239d0d951db06056fc02f62fb3200": {
+        "Deposit": {
+          "cumulativeGasUsed": "0xb44c",
+          "depositNonce": "0x1ff5746",
+          "depositReceiptVersion": "0x1",
+          "logs": [],
+          "status": "0x1"
+        }
+      }
+    }
+  },
+  "payload_id": "0x032d2c3f8a9826a0"
+}
+```
+
+#### Diff 响应示例
+
+```json
+{
+  "diff": {
+    "block_hash": "0xd7cad1e127fc967c9454d56aa7d97e862ccb7eff83405d79e2be371cb1b6e9d8",
+    "gas_used": "0x9d04ea",
+    "logs_bloom": "0x22200141108c138963401130a601180014684214028212418e8d30001212210500080c000010040004028011009299491238e004420020024612020460b7308214b418181061c46884400489610101a40146202c644c0891627404c0842880da258202228a6b0040271c18151b040841192c200bc814150c5ea0405650191000a004590049a01009408164810042885a04c48a4b0823200b010b85520040191822000022b60ac9042244d84028c1083332000018051a312a03431aa1210560cb00a0991b4a0100c1011b0c3880100299895040d8061c02b81aa492a2808962a40415aa2068a48020608a028200020624b00292800000a9600248088542018c01",
+    "receipts_root": "0xa6b611e8baa1097b5689d9cd106b8288aadde4b24fd4e818346c57199e5b05ac",
+    "state_root": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "transactions": [
+      "0x02f8b282210581fe849502f90084965ac7f682b11c9485e90a5430af45776548adb82ee4cd9e33b0807780b844095ea7b3000000000000000000000000c9740f40d201a349959263acdbd4fbff6dd0e53700000000000000000000000000000000000000000000021e19e0c9bab2400000c001a0dc2a0b293fd334cb393a3471ccd98e92d00e1602202bea1a2b066549c362cf90a0449017bb7f9170936e62451d8db932b7b22a1531c9867cf4530bae965f0ca0ce",
+      "0x02f904d5822105820b63840998aa40840ae6c24c830322f69426759dbb201afba361bec78e097aa3942b0b4ab880b90464b4206dd2000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000003e00000000000000000c2db89b2bd434ceac6c74fbc0b2ad3a280e66db01ecf4a5700000000000000000000000000000000000000000000000000000000000001600000000000000000000000000000000000000000000000000000000000000280000000000000000000000000000000000000000000000000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005f9d660fb31380000000000000000000000000000000000000000000000000000000068890b8300000000000000000000000000000000000000000000000000000000000004b00000000000000000000000000000000000000000000000000000000000001398000000000000000000000000000000000000000000000000000000000000298800000000000000000000000000000000000000000000000000000000003567e034a5c9394fb2fd3298ece07c16ec2ed009f6029a360f90f4e93933b55e2184d40000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000203b9cf0f6c26f3f86d4bed347520ceabc29872df03a96580be6b1ca67d27d115f000000000000000000000000000000000000000000000000000000000000005268747470733a2f2f647765622e6c696e6b2f697066732f6261666b726569636d776b33786c78626f7a627035683633787979776f636337646c7474333736686e346d6e6d686b376f6a71646362726b717a6900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000230181a5737464696edc00100000ccd01d00000000ccc0ccb2ccadcca5ccd574cc89ccd100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041161ac94b4ec55455abd60a0ce4dc64c6ac84e5d34083a803bd6437b3957f9b2f55d975ae81496d5271cb4e69085eddf638ed6def5b0f64c1476692d15204d9c51c00000000000000000000000000000000000000000000000000000000000000c001a0ec961c159e336dc12854bd277c78ea2456baa4059032b431095ed45176202684a04dee750b6435b09d2c8acc52ea3920c309bbe92a210637ccee0fc802937fac7a",
+      // more raw transactions
+    ],
+    "withdrawals": [],
+    "withdrawals_root": "0x8bab76e96357f11502327a43179ae1430bf5510aecf9306714359514a1ad5447"
+  },
+  "index": 1,
+  "metadata": {
+    "block_number": 33511236,
+    "new_account_balances": {
+      "0x000000000022d473030f116ddee9f6b43ac78ba3": "0x0",
+      "0x0000000071727de22e5e9d8baf0edac6f37da032": "0x2fa696d47dd7f3320",
+      // More new balances
+    },
+    "receipts": {
+      "0x02637c55345acb7539a506ba3ed7b1b9bf34dff25495a7554f5f3b7c3fa82c3a": {
+        "Eip1559": {
+          "cumulativeGasUsed": "0x6e0c96",
+          "logs": [],
+          "status": "0x1"
+        }
+      },
+      "0x059a9da66abd293fadea0fedad5cfa5e02d8ad44d1a36b16df30fe3dd451fdc2": {
+        "Eip1559": {
+          "cumulativeGasUsed": "0x822a2b",
+          "logs": [
+            {
+              "address": "0x2a6c106ae13b558bb9e2ec64bd2f1f7beff3a5e0",
+              "data": "0xaf73855d4174841d51644d202ecd810eb45916837c087656a308aedf04ac7d5c000000000000000000000000ff5d4f2013563d06a6fd4930fd48ee0ff9c5e622",
+              "topics": [
+                "0x44d83729a43f9c6046446df014d073dd242e0ad672071e9b292f31b669c25b09"
+              ]
+            },
+            {
+              "address": "0x9a593475d9c42d63c117bab7337843b3c0017b3d",
+              "data": "0x0000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c00000000000000000000000000000000000000000000000000000000000000024ee8ca3b5af73855d4174841d51644d202ecd810eb45916837c087656a308aedf04ac7d5c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+              "topics": [
+                "0x8f8f4d49bbb03ffac818a5d588ec1786a4d2d17269871cbf5b1745f58b64c15d",
+                "0x0000000000000000000000002a6c106ae13b558bb9e2ec64bd2f1f7beff3a5e0"
+              ]
+            },
+            {
+              "address": "0x2a6c106ae13b558bb9e2ec64bd2f1f7beff3a5e0",
+              "data": "0xaf73855d4174841d51644d202ecd810eb45916837c087656a308aedf04ac7d5c000000000000000000000000ff5d4f2013563d06a6fd4930fd48ee0ff9c5e622",
+              "topics": [
+                "0x44d83729a43f9c6046446df014d073dd242e0ad672071e9b292f31b669c25b09"
+              ]
+            },
+            {
+              "address": "0x2a6c106ae13b558bb9e2ec64bd2f1f7beff3a5e0",
+              "data": "0xaf73855d4174841d51644d202ecd810eb45916837c087656a308aedf04ac7d5c78b4356abb078cdc094ed57916001faac8620301a832170438f98917d256b2c80000000000000000000000000000000000000000000000000000000000000001",
+              "topics": [
+                "0x6bc93adab97dd835bee818087939b726558bc8d9177650a0018dd05eb00e56c8"
+              ]
+            },
+            {
+              "address": "0x08efb6d315c7e74c39620c9aaea289730f43a429",
+              "data": "0x78b4356abb078cdc094ed57916001faac8620301a832170438f98917d256b2c80000000000000000000000002a6c106ae13b558bb9e2ec64bd2f1f7beff3a5e0000000000000000000000000df8f2aeea963803140df7b4ddd11216e584577b4000000000000000000000000620d7e459cffcdc56a874536dc19147de801a4a1",
+              "topics": [
+                "0xc6cfec28363edf86fe132edcedb30ccc6dbb89a7ec5f428aaeeb8ae5d901537d"
+              ]
+            }
+          ],
+          "status": "0x1"
+        }
+      },
+      // More receipts
+  },
+  "payload_id": "0x032d2c3f8a9826a0"
+}
+```
+
+
+## 获取帮助
+加入 [Uniswap Discord](https://discord.com/invite/uniswap)，然后找到 Unichain 频道。

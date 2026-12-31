@@ -1,0 +1,92 @@
+---
+title: UNI 代币
+description: 了解 UNI 代币、其供应量和初始分配、合约地址，以及协议费用如何销毁 UNI。
+---
+
+UNI 是 Uniswap Protocol 的治理代币。UNI 持有者拥有治理权，并通过 [DUNI](/docs/ecosystem/governance/overview#duni) 参与治理。自 2025 年 12 月起，Uniswap 各产品收取的[协议费用](/docs/protocols/protocol-fee/overview)用于销毁 UNI，随着时间推移减少其总供应量。
+
+## 代币详情
+
+| 属性 | 数值 |
+| :---- | :---- |
+| 代币标准 | ERC-20 |
+| 上线时的总供应量 | 1,000,000,000 UNI |
+| 通胀 | 当前没有通胀。治理有权每年增发最多相当于总供应量 2% 的 UNI，但截至目前尚未行使这项权力。 |
+| 精度 | 18 |
+
+## 初始分配
+
+2020 年 9 月创世时，铸造了 10 亿 UNI，并按以下方式分配：
+
+| 接收方 | 分配比例 | 数量 |
+| :---- | :---- | :---- |
+| 社区资金库 | 43.00% | 430,000,000 UNI |
+| 历史用户和流动性提供者（立即空投） | 15.00% | 150,000,000 UNI |
+| 团队及未来员工 | 21.27% | 212,660,000 UNI |
+| 投资者 | 18.04% | 180,440,000 UNI |
+| 顾问 | 0.69% | 6,900,000 UNI |
+
+剩余的 2.00%（20,000,000 UNI）分配给一项初始流动性挖矿计划。该计划于 2020 年 9 月至 11 月运行，详情见 [UNI 创世公告](https://blog.uniswap.org/uni)。
+
+15% 的空投可由历史流动性提供者、Uniswap v1 或 v2 用户以及 [SOCKS](https://socks.uniswap.org/) 代币持有者立即领取；领取资格根据 2020 年 9 月 1 日拍摄的快照确定。
+
+社区资金库在四年内按以下计划归属，治理从 2020 年 10 月 18 日起可以使用已归属的 UNI：
+
+| 年度 | 资金库释放数量 |
+| :---- | :---- |
+| 第 1 年 | 172,000,000 UNI |
+| 第 2 年 | 129,000,000 UNI |
+| 第 3 年 | 86,000,000 UNI |
+| 第 4 年 | 43,000,000 UNI |
+
+团队、投资者和顾问的分配也按相同的四年计划归属。所有归属均于 2025 年 9 月结束。
+
+## 合约地址
+
+### Ethereum 主网
+
+| 合约 | 地址 |
+| :---- | :---- |
+| UNI 代币 | [0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984](https://etherscan.io/address/0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984) |
+| GovernorBravo | [0x408ED6354d4973f66138C91495F2f2FCbd8724C3](https://etherscan.io/address/0x408ED6354d4973f66138C91495F2f2FCbd8724C3) |
+| Timelock | [0x1a9C8182C09F50C8318d769245beA52c32BE35BC](https://etherscan.io/address/0x1a9C8182C09F50C8318d769245beA52c32BE35BC) |
+
+### 其他网络
+
+UNI 在多个网络上以跨链代币的形式提供。以下列出协议费用已启用的链上 UNI 合约地址，与 [govkit](https://github.com/Uniswap/govkit/blob/main/src/types/Uniswap.sol) 中的 `releaserUni` 值一致。
+
+| 网络 | 地址 |
+| :---- | :---- |
+| Arbitrum One | [0xFa7F8980b0f1E64A2062791cc3b0871572f1F7f0](https://arbiscan.io/address/0xFa7F8980b0f1E64A2062791cc3b0871572f1F7f0) |
+| OP Mainnet | [0x6fd9d7AD17242c41f7131d257212c54A0e816691](https://optimistic.etherscan.io/address/0x6fd9d7AD17242c41f7131d257212c54A0e816691) |
+| Polygon | [0x06e8bdE95BE4ce5cB1134BD47aD18a79fFB35822](https://polygonscan.com/address/0x06e8bdE95BE4ce5cB1134BD47aD18a79fFB35822) |
+| Base | [0xc3De830EA07524a0761646a6a4e4be0e114a3C83](https://basescan.org/address/0xc3De830EA07524a0761646a6a4e4be0e114a3C83) |
+| BNB Chain | [0x06e8bdE95BE4ce5cB1134BD47aD18a79fFB35822](https://bscscan.com/address/0x06e8bdE95BE4ce5cB1134BD47aD18a79fFB35822) |
+| Celo | [0xd7493e84a060292CDca6B67619402F7702336bF4](https://celoscan.io/address/0xd7493e84a060292CDca6B67619402F7702336bF4) |
+| Unichain | [0x8f187aA05619a017077f5308904739877ce9eA21](https://uniscan.xyz/address/0x8f187aA05619a017077f5308904739877ce9eA21) |
+| World Chain | [0x6fD31f56eb971113bEA12C5883deC68337b3B7b5](https://worldscan.org/address/0x6fD31f56eb971113bEA12C5883deC68337b3B7b5) |
+| Soneium | [0x8f187aA05619a017077f5308904739877ce9eA21](https://soneium.blockscout.com/address/0x8f187aA05619a017077f5308904739877ce9eA21) |
+| X Layer | [0x2548C94A3092494dB3aF864cc2cF781a72f55678](https://web3.okx.com/explorer/x-layer/evm/address/0x2548C94A3092494dB3aF864cc2cF781a72f55678) |
+| Zora | [0xE7798f023fC62146e8Aa1b36Da45fb70855a77Ea](https://explorer.zora.energy/address/0xE7798f023fC62146e8Aa1b36Da45fb70855a77Ea) |
+
+## UNI 的用途
+
+### 治理
+
+UNI 持有者通过链上投票治理 Uniswap Protocol。治理权限包括：
+
+- 设置和修改协议费用参数
+- 批准资金库拨款
+- 每年增发最多相当于总供应量 2% 的 UNI
+
+完整治理流程请参阅[治理流程](/docs/ecosystem/governance/governance-process)。
+
+### 协议费用与 UNI 销毁
+
+Uniswap 各产品均可收取协议费用，目前仅在 Uniswap v2 和 v3 上启用。费用会转入各网络上的链上收集器，由外部参与者领取并以 UNI 付款；支付的 UNI 随后会被永久销毁。UNI 持有者对协议收入不享有个人或按比例分配的权利；价值累积完全通过这一销毁机制，以及治理未来可能授权的其他分发机制实现。
+
+有关费用流转和销毁机制的完整说明，请参阅[协议费用](/docs/protocols/protocol-fee/overview)。
+
+## 常见问题
+
+关于 UNI、协议费用和销毁机制以及 DUNI 的常见问题，请参阅[治理常见问题](/docs/ecosystem/governance/faqs)。

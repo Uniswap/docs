@@ -1,0 +1,227 @@
+---
+title: 流动性概览
+sidebarTitle: 概览
+description: 探索 Uniswap 生态系统中的所有流动性相关流程：提供流动性、填充 UniswapX 订单，以及为新市场启动流动性。
+keywords:
+  - 流动性提供
+  - 集中流动性
+  - 全范围流动性
+  - 收取手续费
+  - v3 迁移到 v4
+  - 代币比例
+faqs:
+  - question: 添加流动性时需要存入多少数量的每种代币？
+    answer: |-
+      代币比例取决于当前资金池价格相对于你所选范围的位置。当价格位于范围内时，你需要存入两种代币；随着价格向任一边界移动，两种代币的比例会发生变化。当价格达到或超出任一边界时，头寸会变为单边，此时只需存入一种代币。全范围头寸始终按当前价格比例同时持有两种代币。使用 API 时，你只需提供一种代币的数量，API 会根据实时资金池状态计算另一种代币的数量。
+  - question: Uniswap v3 或 v4 头寸如何累积手续费？我该如何领取？
+    answer: |-
+      兑换跨过你的流动性处于活跃状态的价格范围时，手续费会累积到你的头寸中；你需要通过单独操作手动领取。例如，可以使用 Uniswap Liquidity Provisioning API 的 claim_fees 端点；在链上，可以在 v4 Position Manager 上执行流动性变化为零的减少操作，因为它没有专用的 collect 命令。只有当前价格处于头寸范围内时，头寸才会赚取手续费；价格移出范围后，头寸会停止赚取手续费，直到价格重新回到范围内。累积的手续费不会自动复投到头寸中；你可以在不提取本金流动性的情况下领取手续费。
+  - question: 全范围流动性和集中流动性有什么区别？
+    answer: |-
+      全范围流动性会像 Uniswap v2 那样，将资金均匀分布在从 0 到无穷大的所有可能价格上。它在任何价格下都处于活跃状态，但资金效率较低，因为大部分资金会处于很少发生交易的价格上。v3 和 v4 提供的集中流动性允许你将资金配置在指定价格区间内。相同资金可能因此赚取更多手续费，但如果价格离开区间，头寸会停止赚取手续费，因此需要更主动地管理。
+  - question: Uniswap v3 或 v4 头寸的价格移出范围后会发生什么？
+    answer: |-
+      价格离开集中流动性头寸的边界后，该头寸中的流动性会变为非活跃状态，并停止赚取手续费。随着价格接近某一边界，头寸会逐渐转换为单一代币；价格完全移出范围后，头寸只持有两种代币中的一种。如果价格之后重新进入范围，流动性会再次激活并开始赚取手续费。全范围头寸不会遇到此问题，因为它在整个价格区间内都保持活跃。
+  - question: 如何将 Uniswap v3 头寸迁移到 Uniswap v4？
+    answer: |-
+      将 v3 头寸迁移到 v4，需要从 v3 头寸中移除流动性，并在 v4 资金池中铸造新头寸，因为两个版本使用不同的合约。你可以分步完成，也可以在一笔交易中完成。Universal Router 可以通过基于命令的编码，将 v3 提取操作和 v4 铸造操作组合到一笔交易中；Uniswap Liquidity Provisioning API 则通过 check_approval 端点上的 MIGRATE 操作支持迁移流程。
+---
+
+作为流动性提供者或做市商参与 Uniswap，主要有三种方式。每种方式用途不同，适合不同类型的开发者。
+
+| 流程 | 你的操作 | 适用对象 | 开始使用 |
+| :--- | :--- | :--- | :--- |
+| **流动性提供（LP）** | 将代币对存入 Uniswap v2、v3 或 v4 资金池，并从交易中赚取手续费。 | 做市商、资产发行方、DeFi 开发者、寻求收益者 | [开始使用](/docs/liquidity/liquidity-provisioning-api/getting-started) |
+| **填充 UniswapX 订单** | 在无需许可的拍卖中竞争，链下或跨链填充用户的兑换订单。 | 做市商、MEV 搜索者、交易公司 | [开始使用](/docs/liquidity/uniswapx/overview) |
+| **Liquidity Launchpad（CCA）** | 使用连续清算拍卖为新代币启动初始流动性，并以发现的价格为 v4 资金池注入初始流动性。 | 代币启动方、新项目、DAO | [开始使用](/docs/liquidity/liquidity-launchpad/overview) |
+
+## 1. 流动性提供
+
+提供流动性是指将代币存入 Uniswap 资金池，以便交易者使用这些代币进行兑换。作为回报，你可以按头寸比例赚取兑换手续费。v3 和 v4 中的流动性采用[集中流动性](/docs/get-started/concepts/liquidity-providers/concentrated-liquidity)模式。你可以选择特定价格范围，这能显著提高资本效率，但需要主动管理。
+
+一个头寸的完整生命周期包括：
+
+- 在特定资金池和 tick 范围内**铸造**新头寸
+- **增加**或**减少**现有头寸中的流动性
+- **领取**累积的手续费
+- 完全**销毁**（关闭）头寸
+
+### 如何集成
+
+你可以在三个不同的抽象层级上构建 LP 流程：
+
+**通过 Uniswap API**：最简单的方式。API 为头寸生命周期中的每个步骤提供端点，并返回可供用户签名的完整交易。[通过 API 管理流动性](/docs/liquidity/liquidity-provisioning-api/getting-started)。
+
+| 端点 | 用途 |
+| :--- | :--- |
+| `/check_approval` | 检查并获取代币授权 |
+| `/create` | 创建资金池（如有需要）并铸造新头寸 |
+| `/increase` | 为现有头寸添加流动性 |
+| `/decrease` | 移除流动性（部分或全部提取） |
+| `/claim_fees` | 领取累积的手续费 |
+
+**通过 SDK**：v4 SDK（`@uniswap/v4-sdk`）提供 TypeScript 类，可用于构建头寸，并在本地编码交易 calldata。你需要使用 Ethers.js 或 Viem 等库管理 RPC 连接并自行提交交易。[通过 SDK 管理流动性](/docs/sdks/v4/guides/managing-liquidity/position-minting)。
+
+```typescript
+import { Pool, Position, V4PositionManager } from '@uniswap/v4-sdk'
+
+// 1. Construct a Pool from onchain state
+const pool = new Pool(token0, token1, fee, tickSpacing, hookAddress, sqrtPriceX96, liquidity, tick)
+
+// 2. Define a Position
+const position = Position.fromAmounts({ pool, tickLower, tickUpper, amount0, amount1, useFullPrecision: true })
+
+// 3. Generate calldata
+const { calldata, value } = V4PositionManager.addCallParameters(position, {
+  recipient: userAddress,
+  slippageTolerance: new Percent(50, 10_000),
+  deadline: Math.floor(Date.now() / 1000) + 1200,
+})
+```
+
+**通过智能合约**：对于链上集成（例如金库、策略、自动再平衡器），你可以使用 v4 `PositionManager` 合约的操作编码模式直接与其交互。[通过智能合约管理流动性](/docs/protocols/v4/guides/managing-liquidity/getting-started)。
+
+```solidity
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.MINT_POSITION),
+    uint8(Actions.SETTLE_PAIR)
+);
+
+bytes[] memory params = new bytes[](2);
+params[0] = abi.encode(poolKey, tickLower, tickUpper, liquidity, amount0Max, amount1Max, recipient, hookData);
+params[1] = abi.encode(currency0, currency1);
+
+posm.modifyLiquidities(abi.encode(actions, params), deadline);
+```
+
+## 2. 填充 UniswapX 订单
+
+UniswapX 是一个基于拍卖的协议，填充方（做市商）会竞争执行用户的兑换订单。用户不是直接与资金池进行兑换，而是签署基于意图的订单；填充方可以使用任意流动性来源来填充订单，例如自己的库存、私有资金池、跨链桥或链上 AMM。[成为 UniswapX 填充方](/docs/liquidity/uniswapx/filling/overview)。
+
+填充订单与提供 LP 流动性是两种截然不同的活动。作为填充方，你无需将资金存入资金池，而是需要运行基础设施来监控、评估并盈利地执行订单。
+
+### 工作原理
+
+1. 从 Uniswap API **获取订单**。
+2. 根据库存、定价模型和风险控制**评估每笔订单**。
+3. 向相应的 Reactor 合约提交 `execute` 交易，确保向用户交付所需的输出金额。
+
+### 按链划分的模式
+
+拍卖机制因链而异：
+
+| 链 | 模式 | 详情 |
+| :--- | :--- | :--- |
+| **Ethereum 主网** | RFQ + 荷兰式拍卖 | 报价方可以赢得临时独占权；订单可填充时，填充方执行订单。 |
+| **Arbitrum** | 仅荷兰式拍卖 | 没有 RFQ 阶段。填充方直接在链上竞争。 |
+| **Unichain 和 Base** | 优先级订单 | 通过 `PriorityOrderReactor` 按优先级费用竞价。 |
+
+### 如何集成
+
+- **通过 UniswapX API**：获取开放订单并监控订单状态。
+- **通过智能合约**：实现一个填充方合约，在目标 Reactor 上调用 `execute`，并交付所需的输出代币。
+
+## 3. Liquidity Launchpad（CCA）
+
+Liquidity Launchpad 是一个用于为新代币启动初始流动性的框架。它使用**连续清算拍卖（CCA）**确定公平的市场价格，然后自动以发现的价格将拍卖收益注入 Uniswap v4 资金池。
+
+该流程面向需要通过单一、透明的流程，从“尚无市场”发展到“充足链上流动性”的项目。
+
+### 工作原理
+
+1. **准备代币**：可选择通过 Token Factory 部署新的 ERC-20 代币，也可以使用现有代币。
+2. **部署策略**：调用 `LiquidityLauncher.distributeToken()` 创建拍卖和策略合约。
+3. **运行拍卖**：CCA 接受投标并持续计算清算价格，以减少时机博弈和操纵。
+4. **注入流动性**：拍卖结束后，调用 `migrate()`，以发现的价格初始化 v4 资金池并部署流动性头寸。
+5. **领取**：参与者可以在领取区块之后领取代币。
+
+### 核心组件
+
+| 组件 | 用途 |
+| :--- | :--- |
+| **Liquidity Launcher** | 协调整个流程：代币分发、部署拍卖和迁移到 v4。 |
+| **Token Factory** | 可选创建带有元数据的新 ERC-20 代币。 |
+| **流动性策略** | 定义如何将拍卖收益转换为资金池流动性。支持扩展，因此你可以编写自定义策略。 |
+
+### 如何集成
+
+在链上与 Liquidity Launcher 和策略合约进行**智能合约交互**即可使用 Liquidity Launchpad。其架构模块化且无需许可，因此任何人都可以部署拍卖并启动流动性，无需准入把关。
+
+要通过 CCA 启动代币？可以在[拍卖页面](https://app.uniswap.org/explore/auctions)上[申请认证列表](/cca)。正在 Uniswap 上构建启动平台？可以[提交你的启动平台](/launches)，申请接受[启动项目页面](https://app.uniswap.org/launches)的审核。
+
+## 常见问题
+
+<details>
+  <summary>添加流动性时需要存入多少数量的每种代币？</summary>
+
+  <FaqAnswer>
+
+  代币比例取决于当前资金池价格相对于你所选范围的位置：
+
+  * **价格位于范围内**：你需要存入两种代币；随着价格向任一边界移动，两种代币的比例会发生变化。
+  * **价格达到或超出边界**：头寸会变为单边，因此只需存入一种代币。
+  * **全范围头寸**：始终按当前价格比例同时持有两种代币。
+
+  使用[流动性提供 API](/docs/liquidity/liquidity-provisioning-api/getting-started)时，你只需提供一种代币的数量，API 会根据实时资金池状态计算另一种代币的数量。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>Uniswap v3 或 v4 头寸如何累积手续费？我该如何领取？</summary>
+
+  <FaqAnswer>
+
+  兑换跨过你的流动性处于活跃状态的价格范围时，手续费会累积到你的头寸中；你需要通过单独操作手动领取。只有当前价格处于头寸范围内时，头寸才会赚取手续费；价格移出范围后，头寸会停止赚取手续费，直到价格重新回到范围内。
+
+  累积的手续费不会自动复投到头寸中。你可以通过以下方式领取：
+
+  * **[流动性提供 API](/docs/liquidity/liquidity-provisioning-api/getting-started)**：使用 `/lp/claim_fees` 端点
+  * **智能合约**：在 v4 `PositionManager` 上执行流动性变化为零的减少操作（没有专用的 collect 命令）
+
+  你可以在不提取本金流动性的情况下领取手续费。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>全范围流动性和集中流动性有什么区别？</summary>
+
+  <FaqAnswer>
+
+  全范围流动性会像 Uniswap v2 那样，将资金均匀分布在从 0 到无穷大的所有可能价格上。它在任何价格下都处于活跃状态，但资金效率较低，因为大部分资金会处于很少发生交易的价格上。
+
+  v3 和 v4 提供的[集中流动性](/docs/get-started/concepts/liquidity-providers/concentrated-liquidity)允许你将资金配置在指定价格区间内。相同资金可能因此赚取更多手续费，但如果价格离开区间，头寸会停止赚取手续费，因此需要更主动地管理。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>Uniswap v3 或 v4 头寸的价格移出范围后会发生什么？</summary>
+
+  <FaqAnswer>
+
+  价格离开集中流动性头寸的边界后，该头寸中的流动性会变为非活跃状态，并停止赚取手续费。随着价格接近某一边界，头寸会逐渐转换为单一代币；价格完全移出范围后，头寸只持有两种代币中的一种。
+
+  如果价格之后重新进入范围，流动性会再次激活并开始赚取手续费。全范围头寸不会遇到此问题，因为它在整个价格区间内都保持活跃。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>如何将 Uniswap v3 头寸迁移到 Uniswap v4？</summary>
+
+  <FaqAnswer>
+
+  将 v3 头寸迁移到 v4，需要从 v3 头寸中移除流动性，并在 v4 资金池中铸造新头寸，因为两个版本使用不同的合约。你可以分步完成，也可以在一笔交易中完成：
+
+  * **[流动性提供 API](/docs/liquidity/liquidity-provisioning-api/getting-started)**：`/lp/check_approval` 上的 `MIGRATE` 操作会返回迁移头寸所需的授权。
+  * **[Universal Router](/docs/protocols/universal-router/overview)**：通过基于命令的编码，将 v3 提取操作和 v4 铸造操作组合到一笔交易中。
+
+  </FaqAnswer>
+
+</details>

@@ -1,0 +1,79 @@
+---
+title: Unichain 节点快照
+description: 使用 op-reth 快照引导 Unichain 节点，无需完整同步区块链。
+---
+
+从头启动新的 Unichain 节点需要完整同步区块链，这可能耗费很长时间。恢复快照后，节点可从接近链头的位置启动，只需同步剩余区块。
+
+## 快照来源
+
+Allnodes 会在 [PublicNode](https://publicnode.com/snapshots#unichain) 上发布两个 Unichain 网络的 op-reth 快照。每个快照包含两个需要一并恢复的归档：
+
+- **基础**归档包含历史数据。它很少更新，并且下载 URL 稳定。
+- **分片**归档包含当前数据库。每 24 小时会发布一个新分片，其文件名包含区块高度，因此请从 PublicNode 页面获取最新链接。
+
+| 网络 | 基础归档 | 最新分片归档 |
+| :---- | :---- | :---- |
+| Mainnet | https://snapshots.publicnode.com/unichain-reth-base.tar.lz4 | [publicnode.com/snapshots#unichain](https://publicnode.com/snapshots#unichain) |
+| Sepolia Testnet | https://snapshots.publicnode.com/unichain-sepolia-reth-base.tar.lz4 | [publicnode.com/snapshots#unichain](https://publicnode.com/snapshots#unichain) |
+
+这些是完整节点快照。Unichain Mainnet 的归档节点快照仅提供给 Allnodes 裸金属服务器客户。
+
+## 快照恢复流程
+
+以下步骤假设你使用 Docker Compose，例如按照 Optimism 的[使用 Docker 运行节点](https://docs.optimism.io/node-operators/tutorials/node-from-docker)教程配置；命令从包含 `docker-compose.yml` 的目录执行，op-reth 数据挂载到 `./reth-data`，且 op-reth 服务名为 `op-reth`。如果你尚未运行节点，请按照[设置节点](/docs/unichain/getting-started/set-up-a-node)操作。
+
+### 1. 准备数据目录
+
+创建用于存储区块链数据的目录：
+
+```bash
+mkdir -p ./reth-data
+```
+
+对于已有安装，如果之前运行过节点，请先停止节点并清除现有数据：
+
+```bash
+docker compose down
+rm -rf ./reth-data/*
+```
+
+### 2. 下载快照
+
+从上表下载目标网络的基础归档，并从同一网络的 [PublicNode 快照页面](https://publicnode.com/snapshots#unichain)下载最新分片归档。对于 Unichain Mainnet：
+
+```bash
+curl -L -o unichain-reth-base.tar.lz4 https://snapshots.publicnode.com/unichain-reth-base.tar.lz4
+curl -L -o unichain-reth-part.tar.lz4 <latest-part-url-from-publicnode>
+```
+
+**重要**：请确保有足够的磁盘空间。每个归档压缩后也有数十 GB，解压后会大得多。开始前，请在 PublicNode 页面查看当前大小。
+
+### 3. 解压归档
+
+先将基础归档解压到数据目录，再将分片归档解压到同一目录：
+
+```bash
+lz4 -dc unichain-reth-base.tar.lz4 | tar -xf - -C ./reth-data
+lz4 -dc unichain-reth-part.tar.lz4 | tar -xf - -C ./reth-data
+```
+
+**预期结果**：`./reth-data/` 目录应直接包含 op-reth 数据文件夹（`db` 和 `static_files`），且不应有额外的嵌套目录。
+
+### 4. 启动节点
+
+使用已恢复的数据启动 Unichain 节点：
+
+```bash
+docker compose up -d
+```
+
+### 5. 验证运行状态
+
+监控节点启动和同步过程：
+
+```bash
+docker compose logs -f op-reth
+```
+
+节点应从快照的区块高度开始同步，而不是从创世区块开始。确认节点正常运行后，可以删除已下载的快照归档以释放磁盘空间。

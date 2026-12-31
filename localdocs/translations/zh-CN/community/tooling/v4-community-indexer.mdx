@@ -1,0 +1,50 @@
+---
+title: Uniswap v4 社区索引器
+description: 多链 Uniswap v4 索引器，通过 GraphQL 提供池、兑换和 hook 数据。由 Envio 使用 HyperIndex 构建。
+---
+
+Uniswap v4 社区索引器是一个开源的多链索引器，用于索引 Uniswap v4 协议事件，由 [Envio](https://envio.dev) 使用 [HyperIndex](https://docs.envio.dev/docs/HyperIndex/example-uniswap-v4-multi-chain-indexer) 构建。它为 [v4.xyz](https://v4.xyz/) 以及任何需要跨链统一 v4 数据的 UI 或分析工具提供支持。
+
+<Callout type="info">
+
+此索引器由 [Envio](https://envio.dev) 维护，并非 Uniswap Labs 官方产品。它是开源项目，欢迎社区贡献。
+
+</Callout>
+
+## 追踪的数据
+
+索引器会接收 v4 协议事件，并通过统一的 GraphQL API 提供这些事件：
+
+| 事件 | 描述 |
+| :--- | :--- |
+| `Initialize` | 创建池 |
+| `Swap` | 执行兑换和定价 |
+| `ModifyLiquidity` | 流动性头寸变更 |
+| `Donate` | 向池捐赠 |
+| `Transfer` 和 `Approval` | ERC-6909 代币转移 |
+
+基于这些事件，v4.xyz 等使用方可以展示池指标（交易量、TVL、费用）、兑换历史、流动性头寸和 hook 分析数据。其 schema 与 Uniswap v4 官方 Subgraph 保持一致。
+
+## 支持的链
+
+Ethereum、Optimism、Base、Arbitrum、Polygon、Zora、Avalanche、BNB Chain、Unichain、World Chain、Soneium、Ink、Linea 和 Celo。
+
+## 在本地运行索引器
+
+索引器是开源的。你可以自行运行，也可以 fork 此项目，作为构建自定义分析工具的起点。
+
+```bash
+git clone https://github.com/enviodev/uniswap-v4-indexer.git
+cd uniswap-v4-indexer
+pnpm install
+pnpm envio dev
+```
+
+需要 Node.js v24+、pnpm v8+ 和 Docker Desktop。本地 GraphQL 端点运行在 `http://localhost:8080`。
+
+## 资源
+
+- [索引器仓库](https://github.com/enviodev/uniswap-v4-indexer)
+- [v4.xyz](https://v4.xyz/)（使用方界面）
+- [Envio HyperIndex 文档](https://docs.envio.dev/docs/HyperIndex/example-uniswap-v4-multi-chain-indexer)
+- [Envio](https://envio.dev)（维护者）

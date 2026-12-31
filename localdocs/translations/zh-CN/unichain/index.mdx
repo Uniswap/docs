@@ -1,0 +1,138 @@
+---
+title: Unichain 概览
+sidebarTitle: 概览
+description: 了解 Unichain 是什么，以及它如何支持更快速、低成本的链上流动性和跨链互操作性。
+keywords:
+  - Unichain
+  - layer 2
+  - Superchain
+  - Flashblocks
+  - chain ID
+  - bridging
+faqs:
+  - question: Unichain 与其他以太坊 L2 有何不同？
+    answer: |-
+      Unichain 是基于 OP Stack 构建、专注于 DeFi 的以太坊 L2，也是 Superchain 的一部分，因此它与其他 OP Stack 链共享标准、工具和原生互操作性。它是 Stage 1 Rollup，采用无需许可的故障证明系统，以尽量减少对信任的依赖来保障安全。与通用型 L2 相比，Unichain 旨在提供快速、低成本的链上流动性：通过 Flashblocks 实现 1 秒区块时间和 200 ms 预确认，并通过提高套利频率来减少 MEV 导致的价值损失。
+  - question: 什么是 Flashblocks？如何使用？
+    answer: |-
+      Flashblocks 可在约 200 毫秒内为 Unichain 上的交易提供预确认，因此应用可以比 1 秒区块时间更快地反馈状态。它是协议外扩展功能，可流式传输部分区块更新，且不会改变 Unichain 的核心共识。大多数应用只需进行少量更改即可受益：将 `pending` 区块标签用于标准 Ethereum JSON-RPC 方法，例如 eth_getBlockByNumber、eth_call、eth_getBalance 和 eth_getTransactionCount。公共 RPC 端点支持 Flashblocks，但有速率限制，因此生产环境应使用支持 Flashblocks 的节点服务提供商。
+  - question: Unichain 的 chain ID 和 RPC URL 是什么？
+    answer: |-
+      Unichain Mainnet 使用 chain ID 130，公共 RPC URL 为 https://mainnet.unichain.org，货币符号为 ETH，区块浏览器为 Uniscan（https://uniscan.xyz）。Unichain Sepolia Testnet 使用 chain ID 1301，公共 RPC URL 为 https://sepolia.unichain.org。这两个公共 RPC URL 都有速率限制，不适用于生产环境，因此生产工作负载应使用节点服务提供商。
+  - question: 如何将资产跨链转入 Unichain？
+    answer: |-
+      你可以通过 Superbridge 将 ETH 和其他受支持的资产从 Ethereum L1 跨链转入 Unichain；Superbridge 同时支持 Unichain Mainnet 和 Unichain Sepolia。Across、Brid.gg、Allbridge、Synapse、thirdweb 和 Relay 等多个第三方跨链桥也支持 Unichain。完整列表及支持的网络请参阅 Bridges 参考文档。
+  - question: 我可以在 Unichain 上使用现有的以太坊工具吗？
+    answer: |-
+      可以。作为 OP Stack 链，Unichain 与 EVM 等效，对标准以太坊行为的改动很少，因此将现有以太坊工具（例如 Hardhat 和 Foundry）指向 Unichain RPC URL 后即可使用。主要区别在于网络参数：Unichain 的区块时间为 1 秒，并采用 OP Stack 的 EIP-1559 设置，而不是以太坊主网的设置。详情请参阅 EVM Equivalence 和 Network Information 参考文档。
+  - question: Unichain Mainnet 和 Unichain Sepolia 有什么区别？
+    answer: |-
+      Unichain Mainnet 是承载真实资产的生产网络。Unichain Sepolia 是公共测试网，可用于在部署到主网之前，使用测试资金测试合约和集成。两者采用相同的 OP Stack 架构并支持 Flashblocks，因此 Sepolia 上的行为与主网接近。chain ID、RPC URL 和区块浏览器信息请参阅 Unichain 文档中的 Network Information 参考文档。
+---
+## 什么是 Unichain？
+Unichain 是一个专注于 DeFi 的以太坊 L2，旨在提供更快的区块、更低的成本，以及跨链高效的链上流动性。
+
+### Stage 1 Rollup
+Unichain 是一个以太坊 L2，采用无需许可的故障证明系统，旨在以尽量减少对信任的依赖来保障安全。
+
+### 即时交易
+Unichain 支持 1 秒区块时间，并可通过 Flashblocks 提供 200 ms 预确认。更低的延迟有助于提高套利频率、减少 MEV 导致的价值损失，从而提升市场效率。
+
+### 降低成本并进一步去中心化
+Unichain 旨在通过将执行转移到 L2，与以太坊的扩容路线图保持一致。随着时间推移，这可以显著降低交易成本。虽然 Unichain 使用排序器来提高执行效率，但全节点可以独立验证区块。
+
+### 跨链流动性
+Unichain 支持多个链之间的互操作性。作为 Superchain 的一部分，Unichain 支持原生[互操作性](https://docs.optimism.io/op-stack/interop/explainer)和跨链流动性访问。
+
+## 常见问题
+
+<details>
+  <summary>Unichain 与其他以太坊 L2 有何不同？</summary>
+
+  <FaqAnswer>
+
+  Unichain 是基于 OP Stack 构建、专注于 DeFi 的以太坊 L2，也是 [Superchain](https://docs.optimism.io/op-stack/introduction/op-stack) 的一部分，因此它与其他 OP Stack 链共享标准、工具和原生[互操作性](https://docs.optimism.io/op-stack/interop/explainer)。它是 Stage 1 Rollup，采用无需许可的故障证明系统，以尽量减少对信任的依赖来保障安全。
+
+  与通用型 L2 相比，Unichain 旨在提供快速、低成本的链上流动性：
+
+  * 1 秒区块时间，并通过 [Flashblocks](/docs/unichain/technical-information/flashblocks) 提供 200 ms 预确认
+  * 更低的延迟，旨在提高套利频率并减少 MEV 导致的价值损失
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>什么是 Flashblocks？如何使用？</summary>
+
+  <FaqAnswer>
+
+  [Flashblocks](/docs/unichain/technical-information/flashblocks) 可在约 200 毫秒内为交易提供预确认，因此应用可以比 1 秒区块时间更快地反馈状态。它是协议外扩展功能，可流式传输部分区块更新，且不会改变 Unichain 的核心共识。
+
+  大多数应用只需进行少量更改即可受益。将 `pending` 区块标签用于标准 Ethereum JSON-RPC 方法，例如 `eth_getBlockByNumber`、`eth_call`、`eth_getBalance` 和 `eth_getTransactionCount`。公共 RPC 端点支持 Flashblocks，但有速率限制，因此生产环境应使用支持 Flashblocks 的[节点服务提供商](/docs/unichain/tools/node-providers)。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>Unichain 的 chain ID 和 RPC URL 是什么？</summary>
+
+  <FaqAnswer>
+
+  | 网络 | Chain ID | 公共 RPC URL | 区块浏览器 |
+  | :-- | :-- | :-- | :-- |
+  | Unichain Mainnet | `130` | `https://mainnet.unichain.org` | [uniscan.xyz](https://uniscan.xyz) |
+  | Unichain Sepolia | `1301` | `https://sepolia.unichain.org` | [sepolia.uniscan.xyz](https://sepolia.uniscan.xyz) |
+
+  这两个公共 RPC URL 都有速率限制，不适用于生产环境。生产工作负载应使用[节点服务提供商](/docs/unichain/tools/node-providers)。完整参数请参阅[网络信息](/docs/unichain/technical-information/network-information)。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>如何将资产跨链转入 Unichain？</summary>
+
+  <FaqAnswer>
+
+  你可以通过 [Superbridge](https://superbridge.app) 将 ETH 和其他受支持的资产从 Ethereum L1 跨链转入 Unichain；它同时支持 [Unichain Mainnet](https://superbridge.app/unichain) 和 [Unichain Sepolia](https://superbridge.app/unichain-sepolia)。
+
+  Across、Brid.gg、Allbridge、Synapse、thirdweb 和 Relay 等多个第三方跨链桥也支持 Unichain。完整列表及支持的网络请参阅 [Bridges](/docs/unichain/tools/bridges) 参考文档。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>我可以在 Unichain 上使用现有的以太坊工具吗？</summary>
+
+  <FaqAnswer>
+
+  可以。作为 OP Stack 链，Unichain 与 [EVM 等效](/docs/unichain/technical-information/evm-equivalence)，对标准以太坊行为的改动很少，因此将 Hardhat 和 Foundry 等现有工具指向 Unichain RPC URL 后即可使用。
+
+  主要区别在于网络参数：Unichain 的区块时间为 1 秒，并采用 OP Stack 的 EIP-1559 设置，而不是以太坊主网的设置。详情请参阅 [EVM 等效性](/docs/unichain/technical-information/evm-equivalence)和[网络信息](/docs/unichain/technical-information/network-information)。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>Unichain Mainnet 和 Unichain Sepolia 有什么区别？</summary>
+
+  <FaqAnswer>
+
+  Unichain Mainnet 是承载真实资产的生产网络。Unichain Sepolia 是公共测试网，可用于在部署到主网之前，使用测试资金测试合约和集成。两者采用相同的 OP Stack 架构并支持 Flashblocks，因此 Sepolia 上的行为与主网接近。chain ID、RPC URL 和区块浏览器信息请参阅[网络信息](/docs/unichain/technical-information/network-information)。
+
+  </FaqAnswer>
+
+</details>
+
+## 后续步骤
+
+- [阅读 Unichain 白皮书](/whitepaper_unichain.pdf)
+- [开始使用钱包、获取资金并运行节点](/docs/unichain/getting-started/setting-up-a-wallet)
+- [在 Unichain 上构建应用和合约](/docs/unichain/guides/deploy-a-smart-contract)
+- [查看网络和合约参考文档](/docs/unichain/technical-information/network-information)
+- [申请 Unichain Grants 和其他资助](/docs/ecosystem/builder-support/get-funded#unichain-grants)
+- [让你的 hooks 接入路由并与 Uniswap Labs 合作](/docs/ecosystem/builder-support/build-with-us)

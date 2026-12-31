@@ -1,0 +1,131 @@
+---
+title: 智能钱包概览
+sidebarTitle: 概览
+description: 了解 Uniswap 智能钱包如何在受支持的网络上使用 Calibur 实现和 EIP-7702 委托。
+keywords:
+  - 智能钱包
+  - EIP-7702
+  - 委托
+  - Gas 抽象
+  - 批量交易
+  - ERC-7739
+faqs:
+  - question: 什么是 EIP-7702 委托？它会改变我的账户地址吗？
+    answer: |-
+      不会。你的地址和链上历史记录保持不变。委托是 EIP-7702 流程：外部拥有账户（EOA）指向部署在远程智能合约地址上的代码，该合约称为实现合约。在 Pectra 分叉之后，EOA 可以将该代码内置，并使用实现合约的逻辑执行交易，同时保留原有地址和链上历史记录。Uniswap 智能钱包使用 Calibur 实现合约。
+  - question: 我可以同时委托给多个实现合约吗？
+    answer: |-
+      不可以。在给定链上，用户一次只能委托给一个合约。不过，你可以在不同链上分别设置委托，因为委托状态按链分别记录。若要在同一条链上改用其他实现合约，需要替换现有委托，而不是再添加第二个委托。
+  - question: 什么是批量交易？我会在什么情况下使用它？
+    answer: |-
+      批量交易会在同一个执行流程中组合多个操作。常见示例是先授权 ERC-20 代币，再在一个批量流程中兑换该代币，而不是发送两笔独立交易。Uniswap 智能钱包支持简单批量调用和 ERC-7821 最小批量执行器接口，可改善 dapp 与合约实现之间的互操作性。
+  - question: Gas 抽象如何让其他人为我支付 Gas？
+    answer: |-
+      Gas 抽象允许用户在不持有用于支付 Gas 的 ETH 时进行交易。名为 bundler 的第三方可以代用户支付或管理这些费用。Uniswap 智能钱包实现了 ERC-4337（使用替代内存池的账户抽象）。账户默认启用 EntryPoint v0.8；地址请参阅 Gas 抽象概念页面。根签名者可以停用或更改此设置，但操作不当可能导致资金损失。
+  - question: 什么是 ERC-7739？它适用于哪些签名？
+    answer: |-
+      ERC-7739 为智能合约账户上的外部签名者定义了一种防御性重新哈希模型。在 Uniswap 智能钱包中，该模型适用于添加到账户的所有备用密钥，但不适用于根 EOA（即委托给实现合约的账户）签署的签名。它通过将签名数据绑定到账户和链，防止签名在不同账户间被重放。该标准仍处于草案阶段。
+  - question: Calibur 在普通 EOA 的基础上增加了什么？
+    answer: |-
+      Calibur 是用户通过 EIP-7702 委托给的合约实现。完成委托后，账户可以在一个流程中批量执行多个操作、使用 Gas 抽象让第三方支付费用，以及通过备用签名者应用自定义权限控制。Calibur 在所有受支持网络上部署于同一地址，且不可升级、没有所有者。
+---
+
+Uniswap 智能钱包的功能由 [Calibur](/docs/protocols/smart-wallet/deployments) 提供支持。Calibur 是专为 [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) 设计的合约实现。
+
+## Calibur 简介
+
+[Calibur](/docs/protocols/smart-wallet/deployments) 在所有受支持网络上部署于同一地址。它不可升级，也没有所有者。
+
+## 部署模型
+
+用户通过 EIP-7702 委托给实现合约，随后即可使用智能钱包功能，同时保留相同的 EOA 地址。
+
+## 常见问题
+
+<details>
+  <summary>什么是 EIP-7702 委托？它会改变我的账户地址吗？</summary>
+
+  <FaqAnswer>
+
+  不会。你的地址和链上历史记录保持不变。[委托](/docs/protocols/smart-wallet/concepts/delegation)是 [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) 流程：外部拥有账户（EOA）指向部署在远程智能合约地址上的代码，该合约称为*实现合约*。在 Pectra 分叉之后，EOA 可以将该代码内置，并使用实现合约的逻辑执行交易，同时保留原有地址和链上历史记录。
+
+  Uniswap 智能钱包使用 [Calibur](/docs/protocols/smart-wallet/deployments) 实现合约。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>我可以同时委托给多个实现合约吗？</summary>
+
+  <FaqAnswer>
+
+  不可以。在给定链上，用户一次只能委托给一个合约。不过，你可以在不同链上分别设置委托，因为委托状态按链分别记录。
+
+  若要在同一条链上改用其他实现合约，需要替换现有委托，而不是再添加第二个委托。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>什么是批量交易？我会在什么情况下使用它？</summary>
+
+  <FaqAnswer>
+
+  [批量交易](/docs/protocols/smart-wallet/concepts/batched-transactions)会在同一个执行流程中组合多个操作。常见示例是先授权 ERC-20 代币，再在一个批量流程中兑换该代币，而不是发送两笔独立交易。
+
+  Uniswap 智能钱包支持简单批量调用和 [ERC-7821](https://eips.ethereum.org/EIPS/eip-7821) 最小批量执行器接口，可改善 dapp 与合约实现之间的互操作性。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>Gas 抽象如何让其他人为我支付 Gas？</summary>
+
+  <FaqAnswer>
+
+  [Gas 抽象](/docs/protocols/smart-wallet/concepts/gas-abstraction)允许用户在不持有用于支付 Gas 的 ETH 时进行交易。名为 [bundler](https://www.alchemy.com/overviews/what-is-a-bundler) 的第三方可以代用户支付或管理这些费用。Uniswap 智能钱包实现了 [ERC-4337](https://eips.ethereum.org/EIPS/eip-4337)（使用替代内存池的账户抽象）。
+
+  账户默认启用 EntryPoint v0.8；地址请参阅 [Gas 抽象](/docs/protocols/smart-wallet/concepts/gas-abstraction)。根签名者可以停用或更改此设置，但操作不当可能导致资金损失。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>什么是 ERC-7739？它适用于哪些签名？</summary>
+
+  <FaqAnswer>
+
+  [ERC-7739](/docs/protocols/smart-wallet/concepts/erc-7739) 为智能合约账户上的外部签名者定义了一种防御性重新哈希模型。在 Uniswap 智能钱包中，该模型适用于添加到账户的所有备用密钥，但不适用于根 EOA（即委托给实现合约的账户）签署的签名。
+
+  它通过将签名数据绑定到账户和链，防止签名在不同账户间被重放。[该标准](https://eips.ethereum.org/EIPS/eip-7739)仍处于草案阶段。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>Calibur 在普通 EOA 的基础上增加了什么？</summary>
+
+  <FaqAnswer>
+
+  [Calibur](/docs/protocols/smart-wallet/deployments) 是用户通过 EIP-7702 委托给的合约实现。完成委托后，账户可以：
+
+  * 在一个流程中批量执行多个操作。
+  * 使用 Gas 抽象让第三方支付费用。
+  * 通过备用签名者应用自定义权限控制。
+
+  Calibur 在所有受支持网络上部署于同一地址，且不可升级、没有所有者。
+
+  </FaqAnswer>
+
+</details>
+
+## 后续阅读
+
+- 在[概念](/docs/protocols/smart-wallet/concepts/delegation)中了解智能钱包的核心模式。
+- 在[指南](/docs/protocols/smart-wallet/guides/best-practices)中查看集成建议。
+- 在[部署](/docs/protocols/smart-wallet/deployments)中查看合约地址和版本。

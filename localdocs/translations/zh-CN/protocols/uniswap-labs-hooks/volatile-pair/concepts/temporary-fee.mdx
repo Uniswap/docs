@@ -1,0 +1,37 @@
+---
+title: 临时费用
+description: 了解价格变动后 VolatilePair 如何向回跑方向收取一个区块的临时费用，以及恢复和捕获部分如何运作。
+---
+
+价格变动后，回跑方向会在一个区块内支付临时费用。Hook 会在该区块的第一笔兑换时设置此费用。直到该区块结束，回跑方向的每笔兑换都会支付此费用。
+
+## 恢复与捕获
+
+```
+restore = restoreFraction × (newLeanPerm - oldLeanPerm)   if priceImpact >= restoreThreshold, else 0
+capture = backrunCaptureFraction × priceImpact            if priceImpact >= backrunThreshold, else 0
+temporary fee = restore + capture
+```
+
+- **恢复部分**会补回回跑方向刚刚降低的永久费用。恢复比例为 100%、阈值为 0 时，每次价格变动都会补回全部降幅。比例较低或阈值较高时，价格变动可能会降低该区块内回跑方向的起始费用。
+- **捕获部分**会按价格变动的一定比例向回跑方向收费。只有变动至少达到回跑阈值时才会生效。有人回跑大额交易时，LP 会获得这部分费用。
+
+两个阈值分别设置。如果两者都是 10 bp，则低于 10 bp 的变动不会产生临时费用，超过该值的变动会同时产生两个部分。
+
+## 区块起始费用
+
+| 方向 | 起始费用 |
+| :--- | :--- |
+| 倾斜方向 | 永久费用 |
+| 回跑方向 | 永久费用 + 临时费用 |
+
+如果自上一个区块开始以来价格没有变动，临时费用为零，买入费加卖出费等于静息价差。
+
+## 持续时间
+
+临时费用会一直持续到下一个包含兑换的区块。该区块的第一笔兑换会根据自前一区块开始价以来的价格影响重新计算临时费用。如果此后价格没有变动，新的临时费用为零。
+
+## 后续阅读
+
+- [区块内费用](/docs/protocols/uniswap-labs-hooks/volatile-pair/concepts/mid-block-fees)
+- [VolatilePair 安全](/docs/protocols/uniswap-labs-hooks/volatile-pair/security)

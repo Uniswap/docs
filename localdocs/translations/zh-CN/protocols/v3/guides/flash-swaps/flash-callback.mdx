@@ -1,0 +1,206 @@
+---
+title: 闪电回调
+description: 实现 Uniswap v3 闪电回调，以正确结算借入数量和手续费。
+---
+
+## 配置回调
+
+此处我们将使用自定义逻辑重写闪电回调，以执行所需兑换并将利润支付给最初的 `msg.sender`。
+
+声明并重写 `uniswapV3FlashCallback` 函数。
+
+```solidity
+    function uniswapV3FlashCallback(
+        uint256 fee0,
+        uint256 fee1,
+        bytes calldata data
+    ) external override {
+```
+
+在内存中声明变量 `decoded`，并将其赋值为之前编码到 calldata 中的[**解码后数据**](https://docs.soliditylang.org/en/v0.7.6/units-and-global-variables.html?highlight=abi.decode#abi-encoding-and-decoding-functions)。
+
+```solidity
+        FlashCallbackData memory decoded = abi.decode(data, (FlashCallbackData));
+```
+
+必须验证每个回调，确认调用来自真实的 v3 资金池。否则，攻击者可能通过 EOA 操纵回调函数来攻击 PairFlash 合约。
+
+```solidity
+        CallbackValidation.verifyCallback(factory, decoded.poolKey);
+```
+
+将 `token0` 和 `token1` 赋给 `address` 类型的局部变量，以便授权路由器与闪电借款取得的代币交互。
+
+```solidity
+        address token0 = decoded.poolKey.token0;
+        address token1 = decoded.poolKey.token1;
+
+        TransferHelper.safeApprove(token0, address(swapRouter), decoded.amount0);
+        TransferHelper.safeApprove(token1, address(swapRouter), decoded.amount1);
+```
+
+为接下来的两笔兑换填入最小输出数量；如果交易无法盈利，后续兑换就会回滚。
+
+```solidity
+        uint256 amount1Min = LowGasSafeMath.add(decoded.amount1, fee1);
+        uint256 amount0Min = LowGasSafeMath.add(decoded.amount0, fee0);
+```
+
+## 发起兑换
+
+发起两笔兑换中的第一笔，在**路由器接口**合约上调用 `exactInputSingle`。此调用将之前声明的 `amount0In` 作为最小输出数量，并将兑换返回的余额赋给 `amountOut0`。
+
+前面已经介绍过大多数函数参数，以下两个参数是新内容：
+
+`sqrtPriceLimitX96`：此值限制兑换可将资金池价格变动到的范围。请记住，在资金池合约中，价格始终表示为以 `token0` 计价的 `token1`。当用户希望兑换_直到_某个特定价格时，此参数很有用。本示例将其设为 0，使该参数不生效。
+
+`deadline`：超过此时间戳后，交易将回滚。它用于保护交易，避免交易待处理过久时价格环境发生剧烈变化。为简单起见，本示例将其设为很远的未来时间。
+
+第一笔兑换使用从原资金池提取的 `amount1` 作为输入数量，执行单笔兑换，以固定输入换取尽可能多的输出。该函数在由前述代币对确定的资金池上调用，但使用三个费率档位中的下一个档位。
+
+```solidity
+uint256 amountOut0 =
+            swapRouter.exactInputSingle(
+                ISwapRouter.ExactInputSingleParams({
+                    tokenIn: token1,
+                    tokenOut: token0,
+                    fee: decoded.poolFee2,
+                    recipient: address(this),
+                    deadline: block.timestamp + 200,
+                    amountIn: decoded.amount1,
+                    amountOutMinimum: amount0Min,
+                    sqrtPriceLimitX96: 0
+                })
+            );
+```
+
+填充两笔兑换中的第二笔；这次使用最后一个费率档位，以及从原资金池提取的 `amount0`。
+
+```solidity
+uint256 amountOut1 =
+            swapRouter.exactInputSingle(
+                ISwapRouter.ExactInputSingleParams({
+                    tokenIn: token0,
+                    tokenOut: token1,
+                    fee: decoded.poolFee3,
+                    recipient: address(this),
+                    deadline: block.timestamp + 200,
+                    amountIn: decoded.amount0,
+                    amountOutMinimum: amount1Min,
+                    sqrtPriceLimitX96: 0
+                })
+            );
+```
+
+## 偿还资金池
+
+若要偿还闪电交易中欠原资金池的款项，先计算应付余额，再授权路由器将合约中的代币转回资金池。
+
+```solidity
+uint256 amount0Owed = LowGasSafeMath.add(decoded.amount0, fee0);
+uint256 amount1Owed = LowGasSafeMath.add(decoded.amount1, fee1);
+
+TransferHelper.safeApprove(token0, address(this), amount0Owed);
+TransferHelper.safeApprove(token1, address(this), amount1Owed);
+```
+
+如果有任何代币余额需要偿还，就通过简单逻辑调用 `pay`。请记住，回调函数由资金池本身调用，因此即使 `pay` 标记为 `internal`，我们仍可调用它。
+
+```solidity
+if (amount0Owed > 0) pay(token0, address(this), msg.sender, amount0Owed);
+if (amount1Owed > 0) pay(token1, address(this), msg.sender, amount1Owed);
+```
+
+将利润发送给 `payer`：也就是最初调用 `initFlash` 函数的 `msg.sender`。该地址发起了闪电交易，进而触发此回调。
+
+```solidity
+    if (amountOut0 > amount0Owed) {
+            uint256 profit0 = LowGasSafeMath.sub(amountOut0, amount0Owed);
+
+            TransferHelper.safeApprove(token0, address(this), profit0);
+            pay(token0, address(this), decoded.payer, profit0);
+        }
+
+    if (amountOut1 > amount1Owed) {
+            uint256 profit1 = LowGasSafeMath.sub(amountOut1, amount1Owed);
+            TransferHelper.safeApprove(token0, address(this), profit1);
+            pay(token1, address(this), decoded.payer, profit1);
+        }
+```
+
+## 完整函数
+
+```solidity
+    function uniswapV3FlashCallback(
+        uint256 fee0,
+        uint256 fee1,
+        bytes calldata data
+    ) external override {
+        FlashCallbackData memory decoded = abi.decode(data, (FlashCallbackData));
+        CallbackValidation.verifyCallback(factory, decoded.poolKey);
+
+        address token0 = decoded.poolKey.token0;
+        address token1 = decoded.poolKey.token1;
+
+        TransferHelper.safeApprove(token0, address(swapRouter), decoded.amount0);
+        TransferHelper.safeApprove(token1, address(swapRouter), decoded.amount1);
+
+        // profitable check
+        // exactInputSingle will fail if this amount not met
+        uint256 amount1Min = LowGasSafeMath.add(decoded.amount1, fee1);
+        uint256 amount0Min = LowGasSafeMath.add(decoded.amount0, fee0);
+
+        // call exactInputSingle for swapping token1 for token0 in pool w/fee2
+        uint256 amountOut0 =
+            swapRouter.exactInputSingle(
+                ISwapRouter.ExactInputSingleParams({
+                    tokenIn: token1,
+                    tokenOut: token0,
+                    fee: decoded.poolFee2,
+                    recipient: address(this),
+                    deadline: block.timestamp + 200,
+                    amountIn: decoded.amount1,
+                    amountOutMinimum: amount0Min,
+                    sqrtPriceLimitX96: 0
+                })
+            );
+
+        // call exactInputSingle for swapping token0 for token 1 in pool w/fee3
+        uint256 amountOut1 =
+            swapRouter.exactInputSingle(
+                ISwapRouter.ExactInputSingleParams({
+                    tokenIn: token0,
+                    tokenOut: token1,
+                    fee: decoded.poolFee3,
+                    recipient: address(this),
+                    deadline: block.timestamp + 200,
+                    amountIn: decoded.amount0,
+                    amountOutMinimum: amount1Min,
+                    sqrtPriceLimitX96: 0
+                })
+            );
+
+        // end up with amountOut0 of token0 from first swap and amountOut1 of token1 from second swap
+        uint256 amount0Owed = LowGasSafeMath.add(decoded.amount0, fee0);
+        uint256 amount1Owed = LowGasSafeMath.add(decoded.amount1, fee1);
+
+        TransferHelper.safeApprove(token0, address(this), amount0Owed);
+        TransferHelper.safeApprove(token1, address(this), amount1Owed);
+
+        if (amount0Owed > 0) pay(token0, address(this), msg.sender, amount0Owed);
+        if (amount1Owed > 0) pay(token1, address(this), msg.sender, amount1Owed);
+
+        // if profitable pay profits to payer
+        if (amountOut0 > amount0Owed) {
+            uint256 profit0 = LowGasSafeMath.sub(amountOut0, amount0Owed);
+
+            TransferHelper.safeApprove(token0, address(this), profit0);
+            pay(token0, address(this), decoded.payer, profit0);
+        }
+        if (amountOut1 > amount1Owed) {
+            uint256 profit1 = LowGasSafeMath.sub(amountOut1, amount1Owed);
+            TransferHelper.safeApprove(token0, address(this), profit1);
+            pay(token1, address(this), decoded.payer, profit1);
+        }
+    }
+```

@@ -1,0 +1,766 @@
+---
+title: Position Manager
+description: 使用 Uniswap v4 PositionManager 命令接口实现高级流动性工作流。
+---
+
+## 简介
+
+v4 中的 Position Manager 通过基于命令的接口，提供了一种简化流动性头寸管理的方式。与先前版本中每项操作都需要单独调用函数不同，v4 的 Position Manager 使用批量命令模式，可在一笔交易中执行多项操作。
+
+## 基于命令的设计
+
+Position Manager 的核心工作方式是执行一系列命令：
+
+```solidity
+// Example: Minting a new position requires two commands
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.MINT_POSITION),  // Create the position
+    uint8(Actions.SETTLE_PAIR)     // Provide the tokens
+);
+```
+
+每条命令（或 action）代表一项特定操作，可以分为：
+
+- 流动性操作：创建、修改或移除头寸
+- Delta 结算操作：处理代币转移和结算
+
+## 命令如何协同工作
+
+通过 Position Manager 执行操作时，通常需要：
+
+1. 定义要执行的 actions
+2. 提供每项 action 的参数
+3. 通过一次函数调用执行这些操作
+
+```solidity
+// 1. Define actions
+bytes memory actions = abi.encodePacked(action1, action2);
+
+// 2. Encode parameters for each action
+bytes[] memory params = new bytes[](2);
+params[0] = abi.encode(/* parameters for action1 */);
+params[1] = abi.encode(/* parameters for action2 */);
+
+// 3. Execute through modifyLiquidities
+positionManager.modifyLiquidities(
+    abi.encode(actions, params),
+    deadline
+);
+```
+
+这种设计可通过以下方式实现高效操作：
+
+- 通过批处理降低交易成本
+- 在单笔交易中管理复杂头寸
+- 灵活组合操作
+
+以下部分将介绍如何使用这些命令并实现常见的流动性管理操作。
+
+## 核心概念
+
+深入了解具体操作之前，我们先来了解 Position Manager 架构中的关键概念。
+
+### Action 类型
+
+Position Manager 通过成对使用的 actions 系统运行：执行会改变头寸余额的流动性操作时，还必须包含处理由此产生的代币移动的 actions。
+
+### 了解流程
+
+执行流动性操作时：
+
+1. 操作会产生 delta（代币义务）
+2. 这些 delta 表示需要支付或接收的代币
+3. 然后使用 delta 结算操作处理这些代币移动
+
+### 流动性操作
+
+用于修改池中头寸的 `Actions`：
+
+```solidity
+// Common liquidity operations
+uint256 constant MINT_POSITION = 0x02;       // Creates negative deltas (tokens needed for position)
+uint256 constant INCREASE_LIQUIDITY = 0x00;  // Creates negative deltas (tokens to add)
+uint256 constant DECREASE_LIQUIDITY = 0x01;  // Creates positive deltas (tokens to receive)
+uint256 constant BURN_6909 = 0x18;           // Creates positive deltas (tokens to receive)
+```
+
+每项操作都会产生必须结算的特定 delta：
+
+- 需要提供代币时产生负 delta（mint、increase）
+- 收到代币时产生正 delta（decrease、burn）
+
+### Delta 结算操作
+
+用于处理结算 delta 所需代币转移的 actions：
+
+```solidity
+// Common delta-resolving operations
+uint256 constant SETTLE_PAIR = 0x0d;    // For negative deltas: Pay two tokens to the pool
+uint256 constant TAKE_PAIR = 0x11;      // For positive deltas: Receive two tokens from the pool
+uint256 constant CLOSE_CURRENCY = 0x12; // Handles either direction based on final delta
+uint256 constant CLEAR_OR_TAKE = 0x13;  // For small amounts: Take if worth it, else ignore
+```
+
+### 操作顺序
+
+理解操作如何产生和结算 delta，有助于高效地安排操作顺序：
+
+```solidity
+// Efficient: Group operations that create deltas, then resolve them together
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.MINT_POSITION),      // First delta: -100 tokens
+    uint8(Actions.INCREASE_LIQUIDITY), // Second delta: -50 tokens
+    uint8(Actions.SETTLE_PAIR)        // Resolve total: -150 tokens at once
+);
+
+// Less efficient: Resolving deltas multiple times
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.MINT_POSITION),      // Delta: -100 tokens
+    uint8(Actions.SETTLE_PAIR),        // Resolve: -100 tokens
+    uint8(Actions.INCREASE_LIQUIDITY), // New delta: -50 tokens
+    uint8(Actions.SETTLE_PAIR)        // Resolve again: -50 tokens
+);
+```
+
+操作顺序的最佳实践：
+
+1. 将产生类似 delta 的流动性操作分组（例如，所有负 delta 或所有正 delta）
+2. 尽可能在最后一起结算所有 delta
+3. 无法预测最终 delta 时使用 `CLOSE_CURRENCY`
+
+## 处理流动性头寸
+
+在 v4 上构建时，需要通过 Position Manager 管理流动性头寸。下面从创建新头寸开始，逐一介绍各项操作。
+
+### 铸造新头寸
+
+要在 v4 中创建新的流动性头寸，需要：
+
+1. 定义头寸参数（池、价格范围、数量）
+2. 铸造头寸 NFT
+3. 提供初始代币
+
+### **了解头寸参数**
+
+铸造前，需要确定：
+
+- 要向哪个池提供流动性
+- 价格范围（由 tick 边界定义）
+- 要提供多少流动性
+- 愿意支出的代币最大数量
+
+```solidity
+// Example position parameters
+PoolKey poolKey = // Your pool key
+int24 tickLower = -887272;   // Price range lower bound
+int24 tickUpper = 887272;    // Price range upper bound
+uint128 liquidity = 1000000; // Liquidity amount
+uint256 amount0Max = 1e18;   // Max 1 token0
+uint256 amount1Max = 1e18;   // Max 1 token1
+```
+
+### **实现**
+
+接下来逐步实现铸造新流动性头寸的函数：
+
+```solidity
+/// @notice Mints a new liquidity position
+/// @param poolKey The pool to provide liquidity to
+/// @param tickLower Lower bound of the price range
+/// @param tickUpper Upper bound of the price range
+/// @param liquidity Amount of liquidity to provide
+/// @param amount0Max Maximum amount of token0 to spend
+/// @param amount1Max Maximum amount of token1 to spend
+/// @param recipient Address that will own the position
+function mintNewPosition(
+    PoolKey calldata poolKey,
+    int24 tickLower,
+    int24 tickUpper,
+    uint256 liquidity,
+    uint128 amount0Max,
+    uint128 amount1Max,
+    address recipient
+) external returns (uint256 tokenId) {
+```
+
+定义铸造所需的操作顺序：
+
+```solidity
+// Define the sequence of operations:
+// 1. MINT_POSITION - Creates the position and calculates token requirements
+// 2. SETTLE_PAIR - Provides the tokens needed
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.MINT_POSITION),
+    uint8(Actions.SETTLE_PAIR)
+);
+```
+
+为每项 action 设置参数：
+
+```solidity
+bytes[] memory params = new bytes[](2);
+
+// Parameters for MINT_POSITION
+params[0] = abi.encode(
+    poolKey,     // Which pool to mint in
+    tickLower,   // Position's lower price bound
+    tickUpper,   // Position's upper price bound
+    liquidity,   // Amount of liquidity to mint
+    amount0Max,  // Maximum amount of token0 to use
+    amount1Max,  // Maximum amount of token1 to use
+    recipient,   // Who receives the NFT
+    ""           // No hook data needed
+);
+
+// Parameters for SETTLE_PAIR - specify tokens to provide
+params[1] = abi.encode(
+    poolKey.currency0,  // First token to settle
+    poolKey.currency1   // Second token to settle
+);
+```
+
+最后，执行 mint 操作：
+
+```solidity
+// Execute the mint operation
+positionManager.modifyLiquidities(
+    abi.encode(actions, params),
+    block.timestamp + 60  // 60 second deadline
+);
+```
+
+## 增加流动性
+
+创建头寸后，你可能希望为其添加更多流动性。此操作需要理解费用累积的工作方式，因为增加流动性时，费用会计入你的头寸。
+
+### **了解此操作**
+
+增加流动性时：
+
+1. 操作会根据当前价格计算所需代币
+2. 累积的费用会**自动计入**你的头寸
+3. 在某些情况下，费用收入可能会部分或全部抵扣所需代币
+
+### **选择合适的 delta 结算方式**
+
+与始终使用 SETTLE_PAIR 的 mint 操作不同，增加流动性时，应根据具体场景选择不同的 delta 结算方式：
+
+1. **标准场景**：提供新代币时
+
+```solidity
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.INCREASE_LIQUIDITY),
+    uint8(Actions.SETTLE_PAIR)
+);
+```
+
+**2. 费用转换**：将累积的费用转为流动性时
+
+```solidity
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.INCREASE_LIQUIDITY),
+    uint8(Actions.CLOSE_CURRENCY),  // For token0
+    uint8(Actions.CLOSE_CURRENCY)   // For token1
+);
+```
+
+### **实现**
+
+下面介绍如何实现灵活的增加流动性函数：
+
+```solidity
+/// @notice Increases liquidity in an existing position
+/// @param tokenId The ID of the position
+/// @param liquidityIncrease Amount of liquidity to add
+/// @param amount0Max Maximum amount of token0 to spend
+/// @param amount1Max Maximum amount of token1 to spend
+/// @param useFeesAsLiquidity Whether to use accumulated fees
+function increaseLiquidity(
+    uint256 tokenId,
+    uint128 liquidityIncrease,
+    uint256 amount0Max,
+    uint256 amount1Max,
+    bool useFeesAsLiquidity
+) external {
+```
+
+根据是否使用费用，选择相应的 delta 结算方式：
+
+```solidity
+// Define the sequence of operations:
+// If using fees: Handle potential fee conversion
+// If not: Standard liquidity addition
+bytes memory actions;
+if (useFeesAsLiquidity) {
+    actions = abi.encodePacked(
+        uint8(Actions.INCREASE_LIQUIDITY),  // Add liquidity
+        uint8(Actions.CLOSE_CURRENCY),      // Handle token0 (might need to pay or receive)
+        uint8(Actions.CLOSE_CURRENCY)       // Handle token1 (might need to pay or receive)
+    );
+} else {
+    actions = abi.encodePacked(
+        uint8(Actions.INCREASE_LIQUIDITY),  // Add liquidity
+        uint8(Actions.SETTLE_PAIR)          // Provide tokens
+    );
+}
+```
+
+根据选择的策略准备参数：
+
+```solidity
+// Number of parameters depends on our strategy
+bytes[] memory params = new bytes[](
+    useFeesAsLiquidity ? 3 : 2
+);
+
+// Parameters for INCREASE_LIQUIDITY
+params[0] = abi.encode(
+    tokenId,           // Position to increase
+    liquidityIncrease, // Amount to add
+    amount0Max,        // Maximum token0 to spend
+    amount1Max,        // Maximum token1 to spend
+    ""                // No hook data needed
+);
+```
+
+设置 delta 结算参数：
+
+```solidity
+if (useFeesAsLiquidity) {
+    // Using CLOSE_CURRENCY for automatic handling of each token
+    params[1] = abi.encode(currency0);  // Handle token0
+    params[2] = abi.encode(currency1);  // Handle token1
+} else {
+    // Standard SETTLE_PAIR for providing tokens
+    params[1] = abi.encode(currency0, currency1);
+}
+```
+
+执行操作：
+
+```solidity
+// Execute the increase
+positionManager.modifyLiquidities(
+    abi.encode(actions, params),
+    block.timestamp + 60  // 60 second deadline
+);
+}
+```
+
+## 减少流动性
+
+要从头寸中移除流动性，需要同时处理流动性减少和累积费用。下面介绍如何有效实现此操作。
+
+### **了解此操作**
+
+减少流动性包括：
+
+1. 指定要移除的流动性数量
+2. 设置最低接收数量（滑点保护）
+3. 同时收取移除流动性所得代币和累积费用
+
+### **Delta 结算选项**
+
+减少流动性时会收到代币，因此最常见的方式是接收一对代币：
+
+
+```solidity
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.DECREASE_LIQUIDITY),
+    uint8(Actions.TAKE_PAIR)
+);
+```
+
+### **实现**
+
+从头寸中移除流动性时，你可以收到代币和累积费用。下面逐步说明实现方式。
+
+```solidity
+/// @notice Removes liquidity from a position
+/// @param tokenId The ID of the position
+/// @param liquidityDecrease Amount of liquidity to remove
+/// @param amount0Min Minimum amount of token0 to receive
+/// @param amount1Min Minimum amount of token1 to receive
+/// @param recipient Address to receive the tokens
+function decreaseLiquidity(
+    uint256 tokenId,
+    uint128 liquidityDecrease,
+    uint256 amount0Min,
+    uint256 amount1Min,
+    address recipient
+) external {
+```
+
+准备参数数组：
+
+```solidity
+// Number of parameters depends on our strategy
+bytes[] memory params = new bytes[](2);
+
+// Parameters for DECREASE_LIQUIDITY
+params[0] = abi.encode(
+    tokenId,           // Position to decrease
+    liquidityDecrease, // Amount to remove
+    amount0Min,        // Minimum token0 to receive
+    amount1Min,        // Minimum token1 to receive
+    ""                // No hook data needed
+);
+```
+
+设置 delta 结算参数：
+
+```solidity
+// Parameters for TAKE_PAIR
+params[1] = abi.encode(
+    currency0,
+    currency1,
+    recipient
+);
+```
+
+执行操作：
+
+```solidity
+// Execute the decrease
+positionManager.modifyLiquidities(
+    abi.encode(actions, params),
+    block.timestamp + 60  // 60 second deadline
+);
+```
+
+## 收取费用
+
+v4 的 Position Manager 没有专用的 COLLECT 命令。相反，**可以通过将流动性设置为零的 DECREASE_LIQUIDITY 操作收取费用**。此模式利用了流动性操作会自动将费用计入头寸的特性。
+
+### **了解费用收取**
+
+收取费用时，需要：
+
+1. 执行流动性数量为零的 DECREASE_LIQUIDITY 操作
+2. 处理正 delta（要收取的费用）
+3. 指定费用的接收地址
+
+### **实现**
+
+```solidity
+/// @notice Collects accumulated fees from a position
+/// @param tokenId The ID of the position to collect fees from
+/// @param recipient Address that will receive the fees
+function collectFees(
+    uint256 tokenId,
+    address recipient
+) external {
+    // Define the sequence of operations
+    bytes memory actions = abi.encodePacked(
+        uint8(Actions.DECREASE_LIQUIDITY), // Remove liquidity
+        uint8(Actions.TAKE_PAIR)           // Receive both tokens
+    );
+
+    // Prepare parameters array
+    bytes[] memory params = new bytes[](2);
+
+    // Parameters for DECREASE_LIQUIDITY
+    // All zeros since we're only collecting fees
+    params[0] = abi.encode(
+        tokenId,    // Position to collect from
+        0,          // No liquidity change
+        0,          // No minimum for token0 (fees can't be manipulated)
+        0,          // No minimum for token1
+        ""          // No hook data needed
+    );
+```
+
+收取费用时，我们使用流动性数量为零的 decrease 操作。这表示我们不会真正从头寸中移除流动性，只会收取累积的费用。
+
+请注意，收取费用时将最低值设为 0，因为费用无法通过抢跑攻击操纵。这与其他流动性操作不同；对于其他操作，设置合适的最低数量对滑点保护至关重要。
+
+设置费用收取参数：
+
+```solidity
+    // Standard TAKE_PAIR for receiving all fees
+    params[1] = abi.encode(
+        currency0,
+        currency1,
+        recipient
+    );
+}
+```
+
+执行费用收取：
+
+```solidity
+// Execute fee collection
+positionManager.modifyLiquidities(
+    abi.encode(actions, params),
+    block.timestamp + 60  // 60 second deadline
+);
+```
+
+## 销毁头寸
+
+要完全退出一个头寸时，与分别移除流动性和收取费用相比，销毁操作效率更高。BURN_POSITION 命令可以在一次操作中完成所有处理。
+
+### **了解头寸销毁**
+
+销毁操作会：
+
+- 移除池中剩余的全部流动性
+- 收取所有累积费用
+- 销毁头寸 NFT
+- 将所有代币结算给指定接收方
+
+### **实现**
+
+接下来逐步实现销毁头寸的函数：
+
+```solidity
+/// @notice Burns a position and receives all tokens
+/// @param tokenId The ID of the position to burn
+/// @param recipient Address that will receive the tokens
+/// @param amount0Min Minimum amount of token0 to receive
+/// @param amount1Min Minimum amount of token1 to receive
+function burnPosition(
+    uint256 tokenId,
+    address recipient,
+    uint256 amount0Min,
+    uint256 amount1Min
+) external {
+    // Define the sequence of operations:
+    // 1. BURN_POSITION - Removes the position and creates positive deltas
+    // 2. TAKE_PAIR - Sends all tokens to the recipient
+    bytes memory actions = abi.encodePacked(
+        uint8(Actions.BURN_POSITION),
+        uint8(Actions.TAKE_PAIR)
+    );
+```
+
+销毁操作需要两组参数：
+
+```solidity
+bytes[] memory params = new bytes[](2);
+
+// Parameters for BURN_POSITION
+params[0] = abi.encode(
+    tokenId,      // Position to burn
+    amount0Min,   // Minimum token0 to receive
+    amount1Min,   // Minimum token1 to receive
+    ""            // No hook data needed
+);
+
+// Parameters for TAKE_PAIR - where tokens will go
+params[1] = abi.encode(
+    currency0,   // First token
+    currency1,   // Second token
+    recipient    // Who receives the tokens
+);
+```
+
+最后，执行操作：
+
+```solidity
+positionManager.modifyLiquidities(
+    abi.encode(actions, params),
+    block.timestamp + 60
+);
+```
+
+## 批量处理流动性
+
+Position Manager 基于命令的设计可以在一笔交易中执行多项流动性操作。这在管理多个头寸或执行复杂流动性管理策略时尤其有用，例如从一个头寸取出代币以增加另一个头寸的流动性。
+
+### 批量操作的优势
+
+跨多个头寸管理流动性时，批量操作有以下明显优势：
+
+- 合并代币结算，降低 gas 成本
+- 原子执行相关操作
+- 通过合并 delta 结算简化代币处理
+
+### 实现指南
+
+下面实现一个常见场景：通过创建新头寸、关闭旧头寸并收取其费用来重新平衡流动性。我们将逐步说明。
+
+首先定义参数：
+
+```solidity
+/// @notice Rebalances liquidity by creating a new position and closing an old one
+/// @param newPositionParams Parameters for the new position
+/// @param oldPositionId Position to close and collect fees from
+/// @param recipient Address to receive tokens from closed position
+struct NewPositionParams {
+    PoolKey poolKey;
+    int24 tickLower;
+    int24 tickUpper;
+    uint128 liquidity;
+    uint256 amount0Max;
+    uint256 amount1Max;
+}
+```
+
+在此示例中，我们通过关闭旧头寸并打开新头寸来重新平衡流动性。为了便于说明，假设用户需要转入额外代币。请注意，旧头寸中的资金会通过 flash accounting 自动用于新头寸。
+
+```solidity
+function rebalanceLiquidity(
+    NewPositionParams calldata newPositionParams,
+    uint256 oldPositionId,
+    address recipient
+) external {
+    // Group liquidity operations first, then delta resolutions
+    bytes memory actions = abi.encodePacked(
+        uint8(Actions.BURN_POSITION),    // Remove old position
+        uint8(Actions.MINT_POSITION),    // Create new position
+        uint8(Actions.SETTLE_PAIR)       // Provide tokens for new position
+    );
+```
+
+请注意操作顺序：先执行流动性操作（MINT 和 BURN），再结算 delta（SETTLE 和 TAKE）。这样的顺序对 gas 效率至关重要。
+
+接下来准备参数数组：
+
+```solidity
+// We need one parameter set for each action
+bytes[] memory params = new bytes[](3);
+```
+
+现在为旧头寸编码参数：
+
+```solidity
+// Parameters for BURN_POSITION
+params[0] = abi.encode(
+    oldPositionId,
+    0,  // No minimum for token0 (consider adding slippage protection)
+    0,  // No minimum for token1
+    ""  // No hook data
+);
+```
+
+然后为新头寸进行 mint：
+
+```solidity
+// Parameters for MINT_POSITION
+params[1] = abi.encode(
+    newPositionParams.poolKey,
+    newPositionParams.tickLower,
+    newPositionParams.tickUpper,
+    newPositionParams.liquidity,
+    newPositionParams.amount0Max,
+    newPositionParams.amount1Max,
+    address(this),  // New position owner
+    ""              // No hook data
+);
+```
+
+接下来处理代币结算。首先为新头寸进行结算：
+
+```solidity
+// Parameters for SETTLE_PAIR (providing tokens for new position)
+params[2] = abi.encode(
+  newPositionParams.poolKey.currency0,
+  newPositionParams.poolKey.currency1
+);
+```
+
+准备就绪后，执行批量操作：
+
+```solidity
+// Execute all operations atomically
+positionManager.modifyLiquidities(
+    abi.encode(actions, params),
+    block.timestamp + 60
+);
+    positionManager.modifyLiquidities(
+        abi.encode(actions, params),
+        block.timestamp + 60
+    );
+}
+```
+
+## Delta 结算操作
+
+前文介绍了如何使用 SETTLE_PAIR 和 TAKE_PAIR 进行基本的 delta 结算。v4 的 Position Manager 还提供其他操作来处理更复杂的场景。下面介绍各项操作的适用情况和使用方式。
+
+### **CLOSE_CURRENCY：处理未知 delta**
+
+无法预测需要支付还是接收代币时，CLOSE_CURRENCY 会自动处理任一情况。
+
+```solidity
+// Example scenario: Converting fees to liquidity
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.INCREASE_LIQUIDITY),
+    uint8(Actions.CLOSE_CURRENCY)  // Will automatically settle or take based on final delta
+);
+
+bytes[] memory params = new bytes[](2);
+
+// Parameters for INCREASE_LIQUIDITY
+params[0] = abi.encode(
+    tokenId,
+    liquidityIncrease,
+    amount0Max,
+    amount1Max,
+    ""
+);
+
+// CLOSE_CURRENCY only needs the currency
+params[1] = abi.encode(currency0);
+```
+
+以下场景尤其适合使用此操作：
+
+- 将费用转换为流动性（费用可能完全抵扣增加流动性所需的代币）
+- 最终 delta 不确定的复杂操作
+- 让协议处理方向，从而降低代码复杂度
+
+### **CLEAR_OR_TAKE：优化零头代币**
+
+有时，接收少量代币所花费的 gas 高于代币本身的价值。CLEAR_OR_TAKE 允许你指定一个阈值：
+
+```solidity
+// Parameters for CLEAR_OR_TAKE
+params[0] = abi.encode(
+    currency,     // The token to handle
+    threshold     // Minimum amount worth taking
+);
+```
+
+对于应收金额：
+
+- 高于阈值：收取代币（类似 TAKE_PAIR）
+- 低于阈值：放弃该金额以节省 gas
+
+适用于：
+
+- 可以忽略零头金额的操作
+- 生产系统中的 gas 优化
+
+### **SWEEP：处理多余付款**
+
+SWEEP 可以取回误转给 PoolManager 的多余代币：
+
+```solidity
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.YOUR_MAIN_OPERATION),
+    uint8(Actions.SWEEP)  // Add at the end to collect any excess
+);
+
+// Parameters for SWEEP
+params[1] = abi.encode(
+    currency,   // Token to sweep
+    recipient   // Where to send excess tokens
+);
+```
+
+以下情况可使用 SWEEP：
+
+- **处理原生 ETH 操作时**
+- 保守的代币授权可能导致多余代币
+- 需要确保所有代币均已正确核算
+
+### **了解 modifyLiquiditiesWithoutUnlock**
+
+此函数沿用与 `modifyLiquidity` 相同的编码和命令模式，但用途有所不同：当 PoolManager 已经解锁时使用。以下场景尤其适用：
+
+- 从已在 PoolManager 锁定/解锁周期中执行的 hooks 调用时
+- 自动复投费用等操作中，hook 可能希望为用户重新投入费用
+
+例如，自动为用户复投费用的 hook 会使用 `modifyLiquiditiesWithoutUnlock`，因为该 hook 已经处于 PoolManager 的 unlock 上下文中，不能再次解锁 PoolManager。

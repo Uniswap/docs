@@ -1,0 +1,110 @@
+---
+description: 使用 SDK 工具和资金池密钥配置创建并初始化 Uniswap v4 资金池。
+title: 使用 v4 SDK 创建资金池
+sidebarTitle: 创建资金池
+---
+
+在本示例中，我们将使用 **ethers.js** 和 **Uniswap v4 SDK** 在 Uniswap v4 上创建资金池。Uniswap v4 是创建市场的热门选择，原因包括：
+
+- 经实践验证且经过充分测试的代码库
+- 集中流动性可提高资金效率
+- 通过动态费用和 Hook 实现灵活的资金池设计
+- 具备 Gas 效率的架构
+- 可与其他交易场所集成
+
+如需了解更多信息，开发者可参阅 [Uniswap v4 概览](/docs/protocols/v4/overview)
+
+本指南使用以下 Uniswap 软件包：
+  
+- [`@uniswap/v4-sdk`](https://www.npmjs.com/package/@uniswap/v4-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+
+## 配置
+
+若要初始化一个_没有初始流动性_的 Uniswap v4 资金池，开发者应调用 `PoolManager.initialize()`。
+
+在初始流动性暂不可用，或外部做市商会提供初始流动性时，创建一个没有流动性的资金池可能有助于为将来使用“预留”该资金池。
+
+### 配置资金池
+
+我们先在 `config.ts` 中创建一个示例配置 `CurrentConfig`。其格式如下：
+
+```typescript
+export const CurrentConfig: ExampleConfig = {
+  env: Environment.MAINNET,
+  rpc: {
+    local: 'http://localhost:8545',
+    mainnet: 'https://mainnet.infura.io/v3/YOUR_API_KEY',
+  },
+  ...
+  poolKey: {
+    currency0: currency0,
+    currency1: currency1,
+    fee: lpFee,
+    tickSpacing: tickSpacing,
+    hooks: HOOK_CONTRACT_ADDRESS,
+  },
+}
+```
+
+> 对于原生代币对（Ether），请将 `ADDRESS_ZERO` 用作 `currency0`
+
+`PoolKey` 用于唯一标识一个资金池
+
+- _Currencies_ 必须按顺序排列，即 `uint160(currency0) < uint160(currency1)`
+- _lpFee_ 是以 pips 表示的费用，例如 3000 = 0.30%
+- _tickSpacing_ 是资金池的粒度。值越小越精确，但交易成本可能越高
+- _hookContract_ 是 hook 合约的地址
+
+关于 `tickSpacing` 的说明：
+
+较小的 tick spacing 可提高价格精度；不过，tick 间距越小，兑换跨越 tick 的频率就越高，因此会产生更高的 Gas 费用。
+
+## 调用 Pool Manager 合约的 `initialize`
+
+现在，要初始化这个 `Pool`，我们需要调用 Pool Manager 合约的 `initialize` 函数。
+要构建 Pool Manager 合约实例，需要提供合约地址、ABI，以及连接到 RPC 端点的 provider。
+
+```typescript
+import { ethers } from 'ethers'
+const POOL_MANAGER_ADDRESS = '0x000000000004444c5dc75cB358380D2e3dE08A90' // Replace with actual StateView contract address
+const POOL_MANAGER_ABI = [...]; // Import or define the ABI for PoolManager contract
+
+const provider = getProvider() // Provide the right RPC address for the chain
+const signer = new ethers.Wallet(PRIVATE_KEY, provider)
+const poolManager = new ethers.Contract(
+    POOL_MANAGER_ADDRESS,
+    POOL_MANAGER_ABI,
+    signer
+)
+```
+
+我们可以从 [Uniswap 部署信息](/docs/protocols/v4/deployments)获取所在链的 `POOL_MANAGER_ADDRESS`。
+
+资金池初始化时需要指定起始价格。
+
+```typescript
+const result = await poolManager.initialize(
+    CurrentConfig.poolKey,
+    startingPrice
+)
+```
+
+- _startingPrice_ 以 sqrtPriceX96 表示：`floor(sqrt(token1 / token0) * 2^96)`
+  - 例如，`79228162514264337593543950336` 是 1:1 资金池的起始价格
+
+现在，资金池已初始化，你可以向其中添加流动性。
+
+## 关于初始流动性的重要说明
+
+创建新资金池时，必须了解：在没有流动性的情况下初始化资金池可能很危险。空资金池的现货价格很容易被操纵，因为没有流动性来抵御价格波动。
+
+这意味着，在首次提供流动性时，如果没有设置适当的滑点参数：
+
+1. 恶意行为者可以在铸造第一个头寸之前操纵价格
+2. 第一个头寸可能会以错误的价格创建，资产比例也可能不正确
+
+若要安全地向新资金池添加第一笔流动性：
+
+- 铸造第一个头寸时，始终使用适当的滑点参数
+- 可考虑在创建资金池后立即于同一笔交易中添加流动性。关于正确添加流动性的做法，请参阅[铸造头寸指南](/docs/sdks/v4/guides/managing-liquidity/position-minting)。

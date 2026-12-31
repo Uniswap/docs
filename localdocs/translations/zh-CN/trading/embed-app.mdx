@@ -1,0 +1,100 @@
+---
+title: 在网站中嵌入 Uniswap 应用
+description: 通过 iframe 嵌入 Uniswap 应用，可选择完整应用或仅兑换界面布局，使用兑换预填参数，并将来源加入允许列表。
+---
+
+在你自己的网站上嵌入 Uniswap 应用：将 `<iframe>` 指向 `/embed` 路由。你可以选择完整应用或精简的仅兑换界面，并通过查询参数预填兑换表单。
+
+## 快速入门
+
+将 `<iframe>` 指向 `https://app.uniswap.org/embed`：
+
+```html
+<iframe
+  src="https://app.uniswap.org/embed"
+  title="Uniswap"
+  width="480"
+  height="640"
+  style="border: none;"
+></iframe>
+```
+
+是否允许嵌入取决于来源允许列表。将你的网站来源加入允许列表后，才能加载嵌入内容。参阅[将你的来源加入允许列表](#allowlist-your-origin)。
+
+## 布局模式
+
+`view` 查询参数用于选择要渲染的界面。它只会在框架挂载时读取一次，并在整个会话期间保持固定，因此无法通过框架内导航切换界面。
+
+| URL | 界面 |
+|---|---|
+| `https://app.uniswap.org/embed` | 完整应用（默认） |
+| `https://app.uniswap.org/embed?view=swap` | 仅兑换界面 |
+
+### 完整应用
+
+默认界面会渲染完整应用，包括页眉、连接流程、余额和待处理交易。适用于较大的嵌入区域，用户可以从完整体验中受益。
+
+### 仅兑换界面
+
+`?view=swap` 会移除周边应用界面（页眉、导航和菜单），只加载兑换表单：不显示图表、不能切换标签页，也不能在框架内更改路由。适用于较小的嵌入区域，因为汉堡菜单等周边界面在其中会显得突兀。
+
+## 兑换配置参数
+
+兑换表单读取与[自定义链接](/docs/trading/custom-interface-links)相同的查询参数。将这些参数附加到嵌入 URL，即可预填表单。
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `chain` | `string` | 界面中的链名称，例如 `ethereum`、`base`、`arbitrum` 或 `unichain`。 |
+| `inputCurrency` | `address` 或 `ETH` | 要兑换出的代币。 |
+| `outputCurrency` | `address` 或 `ETH` | 要兑换成的代币。 |
+| `value` | `number` | 代币数量。只有同时设置货币参数时才会应用。 |
+| `field` | `string` | `value` 应用于哪一侧。必须为 `input` 或 `output`，且只有在设置了 `value` 时才会应用。 |
+
+### 示例
+
+```html
+<iframe
+  src="https://app.uniswap.org/embed?view=swap&chain=base&inputCurrency=ETH&outputCurrency=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&value=100&field=output"
+  title="Buy USDC on Base"
+  width="420"
+  height="560"
+  style="border: none;"
+></iframe>
+```
+
+## 将你的来源加入允许列表
+
+<Callout title="需要完成接入" type="warning">
+
+嵌入界面通过 `frame-ancestors` Content Security Policy 提供服务，默认会阻止框架嵌入。在将你的来源加入嵌入允许列表之前，浏览器会拒绝加载 iframe，并在控制台记录 `frame-ancestors` CSP 违规。这是有意设置的接入步骤，你无法自行配置此项。
+
+</Callout>
+
+将某个来源加入允许列表后，该来源的点击劫持保护会放宽，因此每项新增都由 Uniswap 团队手动审核和应用。所有获准的嵌入方都会经过相同的审核。
+
+### 需要提供的信息
+
+请提供你将用于嵌入的确切生产环境来源。每个来源都应包含完整的 scheme 和主机名，不带路径或末尾斜杠，例如 `https://app.example.com`。
+
+- 来源会进行精确匹配。`https://example.com` 不包含 `https://app.example.com`，`http://` 也不包含 `https://`。
+- 支持子域名通配符（`https://*.example.com`），但通配符不匹配顶级域名。要同时覆盖两者，请分别列出：`https://example.com` 和 `https://*.example.com`。
+- 可以将多个来源加入允许列表。请列出你计划用于嵌入的所有来源，例如独立的 staging 或预览主机。
+
+### 如何提交申请
+
+通过 <HelpCenter topic="something-else" message={"I'd like to allowlist an origin to embed the Uniswap app.\n\nOrigin(s):\nWhere the embed will appear:\nDetails:"}>帮助表单</HelpCenter> 提交申请，并附上上述来源以及嵌入内容显示位置的简短说明。Uniswap 团队会审核每项申请，并将获准的来源加入允许列表。
+
+申请确认后，获准来源会在下一次网站发布时生效，因此请为部署留出时间。生效后，你的 iframe 即可加载，不再受到 CSP 阻止。
+
+## 框架内的行为
+
+有两种操作无法在框架内完成，而是会**跳出框架**：顶层窗口会导航到完整的 Uniswap 应用，在框架外完成操作，同时保留当前查询字符串和 hash。
+
+| 操作 | 顶层目标路径 |
+|---|---|
+| 发送 | `/send` |
+| 嵌入式钱包登录或注册（通行密钥） | `/swap` |
+
+资金转移操作和 DOM 内签名必须在顶层 `app.uniswap.org` 来源上完成，不能在第三方框架内进行。跳出框架是一种点击劫持保护措施，可确保用户在授权任何操作前，能在地址栏中看到真实的 Uniswap 来源。用户触发其中一种流程时，父页面会导航离开当前页面。
+
+如需开发者支持，请通过 <HelpCenter topic="something-else">帮助表单</HelpCenter> 联系我们的团队。

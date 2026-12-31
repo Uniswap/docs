@@ -1,0 +1,93 @@
+---
+title: 回购并销毁
+description: 运行 Searcher，调用 Uniswap 回购销毁接收方；该接收方会向销毁固定数量代币的调用方支付累积的创建者手续费。
+keywords:
+  - 回购并销毁
+  - BuybackAndBurnClaimRecipient
+  - Searcher
+  - 创建者手续费
+  - 代币销毁
+  - Uniswap v4
+  - MEV
+  - IClaimExecutor
+---
+
+Uniswap 回购销毁接收方会向任何愿意销毁资金池中固定数量代币的人支付累积的创建者手续费。任何人都可以无许可地调用该合约，且手续费会支付给调用方，因此第三方会竞争执行此操作。
+
+部分创建者手续费流会转入此合约，而非转给创建者。合约会按头寸累积手续费，且只有发生销毁时才释放：调用方领取累积金额，并在同一笔交易中将固定数量的资金池代币发送到销毁地址。本页从 Searcher 的角度说明所需调用以及何时值得执行这些调用。
+
+手续费会经由费用拆分器和随后逐步释放手续费的归属合约到达销毁接收方，因此需要调用多个合约。除最后一步外，其余步骤都是任何人都可以运行的无许可基础操作；最后一步会向调用方支付手续费。
+
+## 将手续费收取到拆分器中
+
+<Callout type="warning">
+  必须先有人收取兑换手续费，接收方才会记录这些手续费。如果 Searcher 只轮询 `amounts(tokenId)`，就会观察到映射一直没有变化，并误以为没有可处理的内容。
+</Callout>
+
+启动头寸由 [FeeSplitter](https://github.com/Uniswap/liquidity-launcher/blob/main/src/periphery/FeeSplitter.sol) 永久持有。手续费会留在 PoolManager 中，直到 `collectFees(tokenIds)` 将其取出，并把不可更改的份额分发给各接收方。任何人都可以调用此函数，它接收数组，因此 Searcher 可以在一次调用中收取多个头寸的手续费。
+
+以下情况会导致函数回滚：数组为空，返回 `NoTokenIds`；拆分器不拥有该头寸，返回 `NotOwner`；以及调用时 PoolManager 已解锁，返回 `PoolManagerAlreadyUnlocked`，因此不能在已有的 unlock 过程中嵌套收取操作。如果某个接收方在通知时回滚，整个调用都会回滚，相关手续费会留在资金池中；如果某个代币 ID 会触发此情况，请将其从批处理中排除，而不要重试该批次。
+
+## 从归属合约释放手续费
+
+[VestingClaimRecipient](https://github.com/Uniswap/liquidity-launcher/blob/main/src/periphery/VestingClaimRecipient.sol) 持有已放弃头寸的受益人 NFT，并随时间逐步释放该笔手续费。该合约的下游 `recipient` 在部署时设置且不可更改，因此释放的所有手续费都会发送到同一地址。
+
+有两个任何人都可以调用的函数可以转移手续费：
+
+`claimFrom(beneficiaryVault, tokenId, minCurrency0Amount, minCurrency1Amount)` 会将受益人金库归属于该头寸的金额转入归属合约。该金库必须是部署时固定的允许列表中的一个，而且归属合约必须已持有该头寸的受益人 NFT；否则会回滚并返回 `NotPositionOwner`。第一次成功调用会为该头寸启动计时，并发出 `VestingStarted` 事件。
+
+`claim(tokenId, minCurrency0Amount, minCurrency1Amount)` 随后会将已归属的部分释放到回购销毁接收方，并在那里登记。释放金额最多为 `maxCurrency0PerBlock` 和 `maxCurrency1PerBlock` 乘以上次领取后经过的区块数，因此在同一个区块中连续调用两次，第二次不会释放任何手续费。这两个上限不可更改，部署时若任一为零则会被拒绝。
+
+这两个调用都不会向调用方付款。它们的作用是在下方的交易值得执行时，确保 ETH 已存入销毁接收方。
+
+## 领取累积手续费
+
+[BuybackAndBurnClaimRecipient](https://github.com/Uniswap/liquidity-launcher/blob/main/src/periphery/BuybackAndBurnClaimRecipient.sol) 是一个单例合约，负责持有归属于各头寸的金额，并且只有在发生销毁时才释放。它可以持有交易对的任意一侧。目前它持有 ETH，因为创建者手续费以 ETH 累积；不过，记录是按币种分别进行的，未来启动项目也可能包含代币一侧的金额。
+
+`claim(tokenId, minCurrency0Amount, minCurrency1Amount)` 按以下顺序执行：
+
+1. 将归属于 `tokenId` 的金额转给调用方
+2. 如果该头寸的 `currency0` 不是原生 ETH，则回滚并返回 `InvalidCurrency`
+3. 在调用方上调用 `onClaimed(poolKey, tokenId, currency0Received, currency1Received)`
+4. 从调用方提取该头寸的 `currency1` 中 `minCurrency1BurnAmount` 数量，发送到 `0x000000000000000000000000000000000000dEaD`，并发出 `TokensBurned` 事件
+
+整个流程在一笔交易中完成，因此任何一步失败都会使付款一并回滚。
+
+回调是必需的。调用 `claim` 的调用方必须是实现了 [IClaimExecutor](https://github.com/Uniswap/liquidity-launcher/blob/main/src/interfaces/IClaimExecutor.sol) 的合约，并且必须在回调返回时已批准接收方提取至少 `minCurrency1BurnAmount` 数量的 `currency1`。`claim` 具有防重入保护；`minCurrency0Amount` 和 `minCurrency1Amount` 参数允许调用方在归属金额低于预期时中止调用。
+
+销毁数量固定，且每次调用都相同，不会随累积金额变化。请通过 `minCurrency1BurnAmount()` 读取该值。付款金额则是自上次领取以来累积的金额，因此当归属金额的价值大于取得销毁数量所需的成本时，这笔交易就会有利可图。Searcher 会监控此价值何时超过成本，而不是依据某个时间表行动。
+
+## 运行 Searcher
+
+为上述合约建立索引，然后循环执行以下操作：
+
+1. 在费用拆分器上调用 `collectFees(tokenIds)`，将累积的兑换手续费从 PoolManager 中取出并转给接收方
+2. 在归属合约上依次调用 `claimFrom` 和 `claim`，将已释放部分转入销毁接收方
+3. 在销毁接收方上读取 `amounts(tokenId)`，获取归属于该头寸的金额，并读取 `minCurrency1BurnAmount()` 获取销毁成本
+4. 当归属金额的价值超过取得销毁数量的成本时，从你的执行器调用销毁接收方上的 `claim`
+
+步骤 1 和 2 需要支付 Gas，且不会向调用方付款，因此实际执行时，准备完成第 4 步的参与者会先执行这些步骤。
+
+### 执行器需要做什么
+
+你调用 `claim` 的合约必须在同一笔交易中满足接收方执行的所有要求：
+
+- **实现 `IClaimExecutor`。**接收方必定会在调用方上调用 `onClaimed`，因此普通 EOA 无法领取。
+- **能够接收原生 ETH。**付款会在回调运行前发送，因此无法接收 ETH 的合约会导致整个领取操作回滚。
+- **持有相当于资金池代币 `minCurrency1BurnAmount` 的数量，并在回调返回前授权接收方提取。**之后接收方会立即提取确切数量。代币来源由你决定：可以用刚收到的 ETH 兑换、使用现有库存或通过其他任何路由获取。
+- **考虑已支付的代币一侧金额。**`onClaimed` 会报告收到的两种币种金额。如果头寸已经包含一定数量的代币，你只需筹集差额。
+- **提供提取方式。**为销毁提供资金后剩余的任何金额都是你的利润；在你将其提走之前，它会留在合约中。
+
+筹集销毁数量时，请限制你愿意支付的价格。`minCurrency0Amount` 只会设定付款下限，因此即使领取操作达到该下限，如果代币价格已经上涨，仍可能导致亏损。
+
+## 获取最新消息
+
+<Callout type="info" title="Telegram 上的 Searcher 更新">
+Uniswap Foundation 会在 Telegram 上通过 [Searcher 更新频道](https://t.me/uniswapsearcherupdates)发布新的 Searcher 机会。[Searchers](/docs/ecosystem/searchers)页面列出了 Uniswap 上的其他机会。
+</Callout>
+
+## 后续步骤
+
+- [部署信息](/docs/liquidity/liquidity-launchpad/deployments)：查找接收方地址
+- [收取并复投手续费](/docs/liquidity/liquidity-launchpad/guides/collect-and-compound-fees)：了解复投接收方这一不同机制
+- [即时启动](/docs/liquidity/liquidity-launchpad/concepts/instant-launch)

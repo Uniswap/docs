@@ -1,0 +1,12 @@
+{
+  "title": "指南",
+  "pages": [
+    "getting-started",
+    "swapping",
+    "providing-liquidity",
+    "flash-swaps",
+    "getting-pair-addresses",
+    "building-an-oracle",
+    "troubleshooting"
+  ]
+}

@@ -1,0 +1,27 @@
+---
+title: 'Unichain-Sepolia 节点关键升级'
+description: '发布于：2025 年 3 月 15 日 | 生效日期：2025 年 3 月 20 日'
+type: changelog
+datePublished: '2025-03-15'
+---
+
+OP Labs 发现了一个影响 OP Stack Sepolia 链（不包括主网）的错误，该错误会导致 L1 费用暂时过高。
+
+此问题已在[最新的 `op-node` 版本](https://github.com/ethereum-optimism/optimism/releases/tag/op-node%2Fv1.12.0)中修复。
+
+<Callout title="请在 3 月 20 日前采取行动！" type="warn">
+请升级到：
+
+- `op-node version v1.12.0`
+- `op-geth version v1.101503.0`
+
+如果你使用网络标记 `--network=unichain-sepolia`，升级会自动激活。
+
+否则，请将以下内容添加到你的 `rollup.json`：`"pectra_blob_schedule_time": 1742486400`
+
+**所有节点和链运营方都必须在 Ethereum Pectra 激活前完成更新。**
+</Callout>
+
+<Callout type="info">
+完整的发布说明和操作指南：[OP 发布说明](https://github.com/ethereum-optimism/optimism/releases/tag/op-node%2Fv1.12.0)和 [OP Labs 公告](https://x.com/OPLabsPBC/status/1901677186693636284)。
+</Callout>

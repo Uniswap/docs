@@ -1,0 +1,73 @@
+---
+title: 在 Unichain 上进行路由
+description: 使用 Tycho 跨 Unichain 路由流动性，并模拟 Uniswap v2、v3 和 v4 上的兑换。
+---
+
+## 获取流动性
+
+在 Unichain 上的[众多流动性来源](https://www.unichain.org/explore)之间为兑换编制索引、进行模拟并编码，可能颇具挑战。
+
+Tycho 基于 Substreams 构建，通过一个便捷的开源库为 Unichain 流动性提供模拟和路由逻辑。
+
+## 快速入门：交易 Unichain 流动性
+
+克隆 [Tycho 仓库](https://github.com/propeller-heads/tycho)；你可以在 `tycho-simulation` crate 中找到[快速入门代码](https://github.com/propeller-heads/tycho/blob/main/crates/tycho-simulation/examples/quickstart/main.rs)。
+
+```bash
+git clone https://github.com/propeller-heads/tycho.git && cd tycho/crates/tycho-simulation
+```
+
+然后运行：
+
+```bash
+export RPC_URL=https://unichain-rpc.publicnode.com
+export TYCHO_URL=tycho-unichain-beta.propellerheads.xyz
+export TYCHO_API_KEY=sampletoken
+unset HISTFILE
+export PRIVATE_KEY=YOUR_TEST_WALLET_PRIVATE_KEY
+cargo run --release --example quickstart -- --sell-token "0x078D782b760474a361dDA0AF3839290b0EF57AD6" --buy-token "0x4200000000000000000000000000000000000006" --sell-amount 10 --chain "unichain"
+```
+
+快速入门示例会从 `PRIVATE_KEY` 环境变量读取你的签名密钥。若未设置该变量，示例会打印报价，但会跳过模拟和执行。
+
+<Callout type="info">
+  更多[公共 RPC](https://chainlist.org/chain/130)选项。
+</Callout>
+
+在上面的示例中，你会以 Unichain 上 Uniswap 池（v2、v3 和 v4）中的最优价格，用 10 USDC 兑换 WETH。
+
+## 工作原理
+
+Tycho 会：
+
+- 获取所有协议状态，并查找所有 WETH/USDC Uniswap 池。
+- 在每个池中模拟将 10 USDC 兑换为 WETH。
+- 为此时价格最优的池编码兑换操作。
+- 如果你批准，它会提交所需的授权，然后使用你的签名密钥提交兑换交易。
+
+输出示例：
+
+```bash
+Loading tokens from Tycho... tycho-unichain-beta.propellerheads.xyz
+Tokens loaded: 7333
+Looking for pool with best price for 10 USDC -> WETH
+==================== Received block 14142597 ====================
+The best swap (out of 1 possible pools) is:
+Protocol: "uniswap_v3"
+Pool address: "0x65081cb48d74a32e9ccfed75164b8c09972dbcf1"
+Swap: 10.000000 USDC -> 0.006268 WETH
+Price: 0.000627 WETH per USDC, 1595.468182 USDC per WETH
+Would you like to simulate or execute this swap?
+✔ What would you like to do? · Execute the swap
+Executing by performing an approval (for permit2) and a swap transaction...
+Approval transaction sent with hash: 0x091f973337b77202c62baa97e81207882a4d93903fc21a4061e3b0d6fb5c0ab1 and status: true
+Swap transaction sent with hash: 0xe8f5f73023c46080eb59efce5535228f19cafdc5f8ff01cba91678eee550b589 and status: true
+```
+
+<Callout type="info">
+  如需了解在 Unichain 上开始交易的更详细快速入门指南，请访问 [Tycho 文档](https://docs.propellerheads.xyz/tycho)
+</Callout>
+
+如果你开发了 Hook、借贷市场、稳定币或任何需要供专业路由器访问的协议，可以免费集成 Tycho，并从所有 solver、交易填充者和做市商处获得订单流。
+
+如需集成你的协议，可以按照[集成指南](https://docs.propellerheads.xyz/tycho/for-dexs/protocol-integration)自行集成并提交 PR（需要 Rust 经验）。

@@ -1,0 +1,26 @@
+---
+title: 'Trading API 使用大写紧急程度值'
+description: '发布于：2026 年 10 月 22 日 | 生效日期：2026 年 11 月 6 日'
+type: changelog
+datePublished: '2026-10-22'
+---
+
+从 2026 年 11 月 6 日起，Trading API 兑换端点接受 `urgency` 字段的值 `NORMAL`、`FAST` 和 `URGENT`，并将其设为规范值。小写值仍会被接受。在 2026 年 11 月 6 日之前，API 只接受小写值。
+
+**有哪些变化？**
+
+从 2026 年 11 月 6 日起，`/quote`、`/check_approval`、`/swap`、`/swap_5792`、`/swap_7702` 和 `/plan` 上的 `urgency` 字段会将 `NORMAL`、`FAST` 和 `URGENT` 作为规范值接受，适用于裸字符串形式（`"urgency": "FAST"`）和对象形式（`"urgency": {"level": "FAST", "overrides": {...}}`）。在 OpenAPI 规范中，裸 `urgency` 字符串会优先列出大写值，并将小写值标为已弃用。对象形式的 `level` 只列出 `NORMAL`、`FAST` 和 `URGENT`。API 也仍会接受该字段的小写值。
+
+从 2026 年 11 月 6 日起，无效 `urgency` 的校验错误文本会更新。目前，裸字符串形式返回 `"urgency" must be one of [normal, fast, urgent, object]`，对象形式返回 `"urgency.level" must be one of [normal, fast, urgent]`。2026 年 11 月 6 日之后，裸字符串形式返回 `` "urgency" must be one of [NORMAL, FAST, URGENT], or an object carrying one as its `level`; the lowercase spelling is deprecated. ``，对象形式返回 `"urgency.level" must be one of [NORMAL, FAST, URGENT]; the lowercase spelling is deprecated.`。与之前一样，`Normal` 这类混合大小写值仍会被拒绝。
+
+**为什么要做这些更改？**
+
+流动性（`/lp/*`）端点已经使用大写的 `GasUrgency` 值。让兑换端点与其保持一致，可使两类端点使用相同的拼写，并减少同时使用两类端点的集成方遇到的困惑。
+
+**我需要做什么？**
+
+2026 年 11 月 6 日之后，请改为发送 `NORMAL`、`FAST` 或 `URGENT`。如果你以裸字符串形式发送 `urgency`，只需更改值。如果你使用根据 OpenAPI 规范生成的客户端，请在 2026 年 11 月 6 日之后重新生成，然后阅读下方关于生成客户端的说明。如果你根据校验错误文本进行匹配，请在 2026 年 11 月 6 日之后更新匹配逻辑。
+
+如果不做任何更改，API 调用会继续正常工作。小写的 `normal`、`fast` 和 `urgent` 仍会被接受，行为也与之前完全相同。我们会在后续版本中移除小写值，并会在移除前另行发布带日期的通知。
+
+如果你根据 OpenAPI 规范生成客户端，重新生成后，紧急程度枚举成员的名称会保持不变，但会发送大写值。`UrgencyWithOverridesLevelEnum.Urgent`（OpenAPI Generator `typescript-axios` 和 `typescript-fetch`）以及 `UrgencyWithOverrides.level.URGENT`（`openapi-typescript-codegen`）无需更改代码即可发送 `'URGENT'`。使用 `openapi-typescript` 时，`level` 类型会变为 `"NORMAL" | "FAST" | "URGENT"`。重新生成后，以下部分代码将无法编译：原始的小写 `level` 值，例如 `level: 'urgent'`（除 `openapi-typescript-codegen` 外的所有生成器；它在该生成器中原本就无法编译）、针对小写 `level` 分支的 `switch`、类似 `level === 'urgent'` 的比较，以及将 `level` 赋给仅接受小写值的类型。API 仍会接受小写值。如果你会比较、存储或记录紧急程度值，请注意原先的 `urgent` 现在会显示为 `URGENT`。

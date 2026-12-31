@@ -1,0 +1,18 @@
+---
+title: Gas 抽象
+description: 了解 Uniswap 智能钱包如何通过 ERC-4337 账户抽象实现免 Gas 交易。
+---
+
+Gas 抽象允许用户在无需持有用于支付 Gas 费用的 ETH 余额时进行交易。名为 [bundler](https://www.alchemy.com/overviews/what-is-a-bundler) 的第三方可以代用户支付或管理这些费用。
+
+## 工作原理
+
+Uniswap 智能钱包实现了 [ERC-4337](https://eips.ethereum.org/EIPS/eip-4337)：**使用替代内存池的账户抽象**。这是一项广泛采用的账户抽象标准。
+
+## EntryPoint 配置
+
+账户默认启用 EntryPoint v0.8（`0x4337084D9E255Ff0702461CF8895CE9E3b5Ff108`）。根签名者可以停用或更改此设置，但操作不当可能导致资金损失。
+
+## 参考
+
+你可以在[此处](https://github.com/eth-infinitism/account-abstraction/releases)查看 EntryPoint 部署详情。EntryPoint 由账户抽象社区作为公共物品合约维护。

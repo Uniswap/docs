@@ -1,0 +1,181 @@
+---
+title: 构建子图
+description: 为 Unichain 构建并发布子图，然后在你的应用中查询该子图。
+---
+
+在构建 dapp 时，获取智能合约的历史数据可能会令人头疼。借助 [The Graph](https://thegraph.com/)，任何人都可以创建或查询子图，让整个生态系统都能使用这些数据。
+
+## 快速入门
+
+按照以下步骤，只需几分钟即可创建子图：
+
+1. 初始化子图
+2. 将子图发布到 The Graph Network
+3. 使用专属 API 密钥在你的 dapp 中查询子图
+
+## 第 1 步：初始化子图
+
+### 在 Subgraph Studio 中创建子图
+
+前往 [Subgraph Studio](https://thegraph.com/studio/) 并连接你的钱包。连接钱包后，点击“Create a Subgraph”即可开始。为子图命名时，建议使用标题式大小写，并包含子图和链的名称，例如“我的 DApp 子图 Unichain”。
+
+![创建子图](/unichain/create-subgraph.png)
+
+进入子图页面后，你会在右侧看到所有 CLI 命令。
+
+![子图命令](/unichain/subgraph-commands.png)
+
+### 安装 Graph CLI
+
+```bash
+npm install -g @graphprotocol/graph-cli
+```
+
+### 初始化本地子图
+
+```bash
+graph init <SUBGRAPH_SLUG>
+```
+
+系统会提示你提供有关子图的信息：
+
+![初始化提示](/unichain/init-prompts.png)
+
+只需在区块浏览器中验证你的合约，CLI 就会自动获取 ABI 并设置子图。默认设置会为每个事件生成一个实体。
+
+## 第 2 步：部署并发布
+
+### 部署到 Subgraph Studio
+
+首先，运行以下命令：
+
+```bash
+$ graph codegen
+$ graph build
+```
+
+然后，运行以下命令进行身份验证并部署子图。你可以直接从 Studio 中的子图页面复制这些命令，其中包含专属于你的部署密钥和子图 slug：
+
+```bash
+$ graph auth <DEPLOY_KEY>
+$ graph deploy <SUBGRAPH_SLUG>
+```
+
+系统会要求你输入版本标签。你可以输入类似 v0.0.1 的标签，格式由你决定。
+
+### 测试子图
+
+你可以在 playground 部分发起示例查询来测试子图。“详情”选项卡会显示 API 端点。你可以在 dapp 中使用该端点进行测试。
+
+![Playground 测试](/unichain/playground-test.png)
+
+### 将子图发布到 The Graph 的去中心化网络
+
+子图准备好投入生产后，你可以将其发布到去中心化网络。在 Subgraph Studio 的子图页面中，点击“发布”按钮：
+
+![发布子图](/unichain/publish-subgraph.png)
+
+在你查询子图之前，索引器需要开始为其提供查询服务。为简化这一过程，你可以使用 GRT 为自己的子图策展。
+
+发布时，你会看到为子图策展的选项。建议至少使用 3,000 GRT 为自己的子图策展，以确保它尽快完成索引并可供查询。
+
+> **注意：** The Graph 的智能合约都部署在 Arbitrum One 上，即使你的子图索引的是 Unichain
+> [支持的链](https://thegraph.com/docs/en/supported-networks/unichain/)。
+
+## 第 3 步：查询子图
+
+恭喜！现在你可以在去中心化网络上查询自己的子图了！
+
+要查询去中心化网络上的任何子图，请将 GraphQL 查询传入子图的查询 URL。你可以在其 Explorer 页面的顶部找到该 URL。
+
+以下是 Messari 提供的
+[CryptoPunks Ethereum 子图](https://thegraph.com/explorer/subgraphs/HdVdERFUe8h61vm2fDyycHgxjsde5PbB832NHgJfZNqK)示例：
+
+![CryptoPunks 示例](/unichain/cryptopunk.png)
+
+此子图的查询 URL 为：
+
+```text
+https://gateway-arbitrum.network.thegraph.com/api/[api-key]/subgraphs/id/HdVdERFUe8h61vm2fDyycHgxjsde5PbB832NHgJfZNqK
+```
+
+现在，只需填入你自己的 API 密钥，即可开始向此端点发送 GraphQL 查询。
+
+### 获取自己的 API 密钥
+
+在 Subgraph Studio 中，你会在页面顶部看到“API 密钥”菜单。你可以在此创建 API 密钥。
+
+![API 密钥](/unichain/api-keys.png)
+
+## 附录
+
+### 示例查询
+
+此查询会显示售出的价格最高的 CryptoPunks。
+
+```graphql
+{
+  trades(orderBy: priceETH, orderDirection: desc) {
+    priceETH
+    tokenId
+  }
+}
+```
+
+将此查询传入查询 URL 后，会返回以下结果：
+
+```json
+{
+  "data": {
+    "trades": [
+      {
+        "priceETH": "124457.067524886018255505",
+        "tokenId": "9998"
+      },
+      {
+        "priceETH": "8000",
+        "tokenId": "5822"
+      },
+//      ...
+```
+
+### 示例代码
+
+```jsx
+const axios = require("axios");
+
+const graphqlQuery = `{
+  trades(orderBy: priceETH, orderDirection: desc) {
+    priceETH
+    tokenId
+  }
+}`;
+const queryUrl =
+  "https://gateway-arbitrum.network.thegraph.com/api/[api-key]/subgraphs/id/HdVdERFUe8h61vm2fDyycHgxjsde5PbB832NHgJfZNqK";
+
+const graphQLRequest = {
+  method: "post",
+  url: queryUrl,
+  data: {
+    query: graphqlQuery,
+  },
+};
+
+// Send the GraphQL query
+axios(graphQLRequest)
+  .then((response) => {
+    // Handle the response here
+    const data = response.data.data;
+    console.log(data);
+  })
+  .catch((error) => {
+    // Handle any errors
+    console.error(error);
+  });
+```
+
+### 更多资源
+
+- 如需了解优化和自定义子图以提升性能的所有方法，请阅读[此处的子图创建指南](https://thegraph.com/docs/en/subgraphs/developing/creating/starting-your-subgraph/)。
+- 如需了解[如何使用子图查询 Unichain 数据](https://thegraph.com/docs/en/subgraphs/querying/introduction/)。
+- [Subgraph Studio](https://thegraph.com/studio/)。

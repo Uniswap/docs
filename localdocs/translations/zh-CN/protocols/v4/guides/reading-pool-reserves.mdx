@@ -1,0 +1,151 @@
+---
+title: 读取池储备
+description: 使用 ReservesLens 在一次 eth_call 中读取 Uniswap v4 池的总储备。
+---
+
+## 返回值
+
+`getPoolTVL` 返回一个 `PoolTVL` 结构体：
+
+| Field | Meaning |
+|---|---|
+| `coreAmount0`, `coreAmount1` | 池的储备：以当前价格下流动性曲线表示的代币数量。**不含费用的本金**：不包括未收取的 LP 费用、协议费用和捐赠。 |
+| `sqrtPriceX96`, `tick`, `activeLiquidity` | 同一快照中的池价格状态，因此无需再调用一次。 |
+| `blockNumber` | 评估快照时所在的区块。 |
+| `hookPermissions` | 从池 hook 地址解码出的 14 个权限位。 |
+| `hasCustomAccounting` | 如果 hook 具有任意 return-delta 权限，则为 True，表示它可以持有曲线之外的价值。**如果为 true，应将 `coreAmount0/1` 视为近似可兑换深度。** |
+| `hookReserves0/1`, `hookEffective0/1`, `statsProvider`, `statsStatus` | 可选的、由 hook 自行报告的储备（见下文）。 |
+
+它不会悄悄返回错误数值：lens 会根据 `PoolManager` 存储重建流动性曲线，并且除非重建结果与池自身存储的流动性完全一致，否则会回滚（`LiquidityInvariantFailed`）。
+
+## 快速入门
+
+你需要：ReservesLens 地址（所有链上相同）、该链的规范 PoolManager 地址（每条链不同，见部署页面），以及池的完整 `PoolKey`（currency0、currency1、fee、tickSpacing、hooks）。可从 PoolManager 的 `Initialize` 事件中获取 `PoolKey`。注意，lens 接受 PoolKey，而不是 poolId；如果你在其他地方需要 poolId，其值为 `keccak256(abi.encode(key))`。
+
+### viem
+
+```typescript
+const result = await client.readContract({
+  address: RESERVES_LENS,
+  abi: reservesLensAbi,
+  functionName: 'getPoolTVL',
+  args: [POOL_MANAGER, {
+    currency0: '0x0000000000000000000000000000000000000000', // native ETH
+    currency1: '0xdAC17F958D2ee523a2206206994597C13D831ec7', // USDT
+    fee: 500,
+    tickSpacing: 10,
+    hooks: '0x0000000000000000000000000000000000000000',
+  }],
+  blockNumber, // pin when storing or comparing results over time
+})
+// result.coreAmount0, result.coreAmount1 = reserves in raw token units
+```
+
+### ethers
+
+`getPoolTVL` 有重载形式（2 个参数和 3 个参数），因此 ethers 要求提供完整签名：
+
+```typescript
+const result = await lens["getPoolTVL(address,(address,address,uint24,int24,address))"](
+  POOL_MANAGER, poolKey, { blockTag }
+)
+```
+
+### cast
+
+```bash
+cast call $LENS "getPoolTVL(address,(address,address,uint24,int24,address))\
+((uint256,uint256,uint256,uint256,uint256,uint256,uint160,int24,uint128,uint256,address,uint16,bool,uint8))" \
+  $POOL_MANAGER "(0x...,0x...,500,10,0x...)" --rpc-url $RPC
+```
+
+## Gas 和分页
+
+一次调用涵盖了几乎所有实际池。在实时测试中，主网中最耗费资源的池（tickSpacing=1 的 USDC/USDT，约 32M gas）通过默认公共 geth 节点（50M `eth_call` 上限）一次调用成功。对于将 `eth_call` 上限设为约 35M 以下的提供商，以及初始化 tick 数量极高的池，可以使用分页。
+
+```typescript
+async function getReserves(manager, key) {
+  try {
+    return await lens.read.getPoolTVL([manager, key])
+  } catch {
+    // paginate: default budget is 512 reads (~2M gas/page, fits any provider cap)
+    let cursor = '0x', result, done = false
+    while (!done) {
+      ;[result, cursor, done] = await lens.read.getPoolTVLPaged([manager, key, cursor],
+        { blockNumber }) // REQUIRED: all pages must use the same block tag
+    }
+    return result
+  }
+}
+```
+
+分页规则：每页都传入**相同的显式区块号**（在区块 N 生成的 cursor 如果用于区块 N+1，会触发 `CursorBlockMismatch`；如果池状态不匹配，例如传入 `pending` 标签，则会触发 `CursorStateMismatch`）；将返回的 cursor 原样传回；中间结果不完整，只有 `done == true` 的结果才是最终答案。不要信任从他人的 cursor 恢复后得到的结果。典型分页数：默认预算下，即使是 tickSpacing=1 的池也只需 1-2 页（将 `maxReads` 提高到 4096）；默认 512 次读取时约需 16 页。
+
+`getPoolTVLBatch(manager, keys)` 可以在一次调用中读取多个池，但一个开销较高的池就会导致整批调用回滚，因此建议只对已知开销较低的池使用。
+
+## Hook 池
+
+1. **`hasCustomAccounting`**：如果为 true，hook 可以在曲线之外移动价值，`coreAmount0/1` 可能低估（或错误表示）实际深度。应将这些池显示为近似值。
+2. **`statsStatus`**：表示是否能获取 hook 自行报告的储备（[URC-3](https://gov.uniswap.org/t/urc-3-hook-tvl-and-effective-liquidity-reporting/26155) / `IHookStats`）：
+
+| Status | Meaning | Hook fields valid? |
+|---|---|---|
+| `NO_HOOK` | 普通池 | n/a：核心数量精确（未收取费用除外） |
+| `DIRECT` / `EXTERNAL` | Hook（或指定提供方）报告了其储备 | 是：`hookReserves0/1` = hook 管理的资产，`hookEffective0/1` = 可立即兑换的资产 |
+| `NOT_SUPPORTED` | Hook 未实现 URC-3（当前常见情况） | 否 |
+| `INVALID_PROVIDER` / `CALL_FAILED` / `INVALID_RESPONSE` | 提供方行为异常；lens 已对此加固（限制 gas、避免返回数据炸弹） | 否 |
+| `INSUFFICIENT_GAS` | 剩余 gas 不足以查询 hook。**核心数量仍然有效。**如果需要 hook 统计信息，请使用更多 gas 重试。 | 否 |
+
+Hook 报告的数值由 hook 自行提供：lens 会验证提供方是否代表正确的 hook，并对数值进行合理性检查，但无法核实其是否诚实。应将这些数值显示为 hook 的声明，而不是链上事实。
+
+## 储备的含义
+
+- **储备是不含费用的本金**，也就是“当前流动性价值”。这是官方 v4-subgraph 也采用的定义（Uniswap/v4-subgraph#88）。池的实际代币余额 = 本金 + 尚未收取的费用；核心数量是可信的可兑换深度数值。修复前索引的子图数据包含“本金 + 历史累计的所有费用”，在交易活跃的池中数值偏高（见附录）。
+- v2 `pool_info` 风格的储备基于余额并包含费用；不要期待 lens 构造出的 v4 数值与之完全相同。
+- lens 无状态且仅供读取，设计用于链下 `eth_call`。不要在其他合约中组合调用它：其 gas 成本会随池的 tick 数量增长，而且面对恶意填充的池时没有上限。
+- `PoolManager` 是一个参数，因此同一个 lens 地址可用于所有链。传入错误或非规范的 manager 会导致无效数据或回滚；务必使用[部署页面](/docs/protocols/v4/deployments)列出的规范 `PoolManager`。
+
+## 错误
+
+| Error | Cause |
+|---|---|
+| `PoolNotInitialized` | 此 PoolKey 在该 manager 上没有对应的已初始化池（请检查字段顺序：currency0 &lt; currency1） |
+| `InvalidTickSpacing` | key 格式错误 |
+| `CursorBlockMismatch` / `CursorStateMismatch` / `CursorContextMismatch` / `InvalidCursor` | 分页用法错误：所有页固定使用一个区块，不要编辑 cursor，也不要跨池或跨链复用 |
+| `LiquidityInvariantFailed` / `TickInvariantFailed` | lens 自检失败：状态读取不一致（manager 错误、分叉链非规范，或读取期间发生链重组）。请在固定区块重试；如果问题持续存在，请报告。 |
+| `ManagerBatchReadFailed` | 提供的 manager 不符合 PoolManager 规范 |
+
+## 地址
+
+- [ReservesLens](https://github.com/Uniswap/v4-periphery/blob/main/src/lens/ReservesLens.sol)：`0x0000001b173C3bbF3984D417d8614E3eed34865B`（所有受支持的链上地址相同）（通过规范 CREATE2 部署器部署；硬编码前请使用 `cast code` 验证）
+- 各链的 `PoolManager`：[Uniswap v4 部署](/docs/protocols/v4/deployments)
+
+## 基于事件的记账
+
+lens 通过一次调用回答“此池当前的储备是多少”。如果你需要每个区块更新数万个池的储备（例如筛选器索引器），可以基于 `PoolManager` 事件增量维护储备，并将 lens 用作校准基准。官方 v4-subgraph 使用的就是此方法（采用 Uniswap/v4-subgraph#88 之后的实现，见下方历史说明）。
+
+### 事件处理方法
+
+跟踪每个池的三个事件，并维护 token0/token1 的运行总量：
+
+1. **`Swap`**：事件的 `amount0`/`amount1` 是兑换者的 delta；从池的角度计算时应取反。应用这些数值前，**先从输入一侧扣除费用部分**（费用率在事件的 `fee` 字段中；费用归 LP 所有，不属于可兑换本金）。如果不扣除，累计数值就会变成“本金 + 历史累计的所有费用”，并随交易量不断膨胀。
+2. **`ModifyLiquidity`**：事件仅包含 `liquidityDelta`，不包含代币数量。使用池当前的 `sqrtPriceX96`/tick 通过标准集中流动性数学进行换算（对 `[tickLower, tickUpper]` 使用 `getAmount0Delta`/`getAmount1Delta`，并在当前价格处拆分）。实现参考：Uniswap/v4-subgraph 中的 `src/mappings/modifyLiquidity.ts` 和 `src/utils/liquidityMath/`。
+3. **`Donate`**：捐赠会累积到费用增长，不会累积到曲线本金；若要与 lens 的含义一致，应将其排除。
+
+费用收取调用会表现为 `liquidityDelta = 0` 的 `ModifyLiquidity`，按照此记账方式会被正确视为无操作（因为费用从一开始就不在你的总量中）。
+
+### 你计算的 TVL 类型
+
+- **当前流动性价值（此方法和 lens）：**曲线上的代币，也就是实际可兑换深度。这是 Uniswap 子图在 #88 中为 v4 采用的定义。
+- **v3 子图旧含义：**本金 + 已累积但未收取的费用（v3 有在收取时扣除费用的 `Collect` 事件；v4 没有此类事件，因此 v4 必须在兑换发生时排除费用）。
+- v2 没有这种区分（费用会自动复投到储备中）。
+
+只有在使用修复后的代码完整重新索引后，历史数据才会得到修正：请检查你查询的部署是否为 #88 之后的版本，并且是否已完成重新同步（修复前的部署仍可通过旧 ID 查询，并且会永久保留膨胀的数据）。
+
+### 对照 ReservesLens 进行校准
+
+即使事件记账正确，也会产生少量偏差：每个事件的舍入误差（每个事件为百万分之一，已通过将完整池历史重放并与链上状态比较进行验证）、遗漏区块和链重组。定期（头部池每小时一次，长尾池每天一次，以及出现总量为负数等异常时）在固定区块调用 `getPoolTVL`，并据此重置累加器。lens 的自我验证特性意味着可以将其安全地视为权威结果：如果数据不一致，它会回滚，而不是返回不一致的数据。
+
+### 事件记账的限制
+
+自定义记账 hook 池（`hasCustomAccounting = true`）可以将价值移到核心事件之外；事件重放和 lens 的核心数量都无法捕获 hook 持有的余额。对于这些池，如果 hook 报告了 URC-3 字段（`hookReserves0/1`），请使用这些字段；如果没有报告，则将池标注为近似值。

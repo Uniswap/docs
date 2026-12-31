@@ -1,0 +1,35 @@
+---
+title: 'Trading API 现已支持 Solana 兑换'
+description: '发布于：2026 年 12 月 16 日'
+type: changelog
+datePublished: '2026-12-16'
+---
+
+Trading API 现已支持在 Solana 上兑换（链 ID `501000101`）。Solana 兑换由 Jupiter 提供支持。你通过同一个 `/quote` 端点请求 Solana 报价，让兑换发起方（swapper）签署返回的交易，然后将交易发送到新的 `/submit` 端点，由该端点负责广播。
+
+**有哪些变化？**
+
+当 `tokenInChainId` 和 `tokenOutChainId` 都为 `501000101` 时，`/quote` 会接受 Solana mint。Solana 报价会返回 `routing: "SVM_SWAP"`。如果请求包含 `swapper`，响应通常会带有 `swapTransaction`，其中包含以下字段（[集成指南](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana)说明了哪些情况下不会返回该字段）：
+
+| 字段 | 值 |
+| --- | --- |
+| `chainType` | `"solana"` |
+| `transaction` | 未签名交易，采用 base64 编码 |
+| `svmRequestId` | 不透明 ID，传回 `/submit` 时必须保持不变 |
+| `lastValidBlockHeight` 或 `expiresAt` | 交易失效的时间或区块高度。通过 RFQ 路由的报价会返回 `expiresAt`，即以秒为单位的 Unix 时间戳。其他报价会返回 `lastValidBlockHeight` |
+
+`POST /submit` 接收已签名交易并将其广播到 Solana；提交失败时会说明交易是在链上失败、从未上链，还是仍有可能上链（`UNKNOWN`）。`GET /supported_chains` 会列出 Solana。EVM 链没有变化：API 不会广播交易，需要由你自行发送。
+
+Solana 请求还需遵守其他规则，例如仅支持 `EXACT_INPUT`、使用 base58 地址，以及最多收取一笔集成方费用。[集成指南中的 Solana 章节](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana)列出了所有规则。
+
+现在，`/quote` 响应中的 `swapTransaction` 字段文档将其定义为 EVM 结构和 Solana 结构的联合类型，并通过 `chainType` 区分。自 2026 年 12 月 11 日起，EVM 报价的 `swapTransaction` 中已包含 `chainType: "evm"`。其他所有 EVM 字段均未更改，`/swap` 也未更改。
+
+**为什么要做这些更改？**
+
+集成方现在可以使用现有的 API 密钥和 `/quote` 端点，为 Solana 提供兑换功能；这些密钥和端点此前已用于 EVM 链。
+
+**我需要做什么？**
+
+EVM 集成无需更改。如果你目前读取 `swapTransaction` 的 EVM 字段，这些字段仍然存在。如果你会严格校验响应，请允许新增的 `chainType` 字段。如果你根据 OpenAPI 规范生成类型化客户端，重新生成后，`swapTransaction` 会变为 EVM 或 Solana 联合类型：根据 `chainType` 缩小类型范围；如果你从不请求 Solana 报价，也可以继续按 EVM 结构读取。
+
+要添加 Solana 支持，请按照[在 Solana 上兑换](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana)操作。所有 API 密钥会同时获得 Solana 支持。如果该功能将来关闭，发往 `/quote` 和 `/submit` 的 Solana 请求会返回 404。Solana 错误及其对应处理方法请参阅[常见错误](/docs/trading/swapping-api/common-errors#post-quote-and-submit-on-solana)。

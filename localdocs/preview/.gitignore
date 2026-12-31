@@ -1,0 +1,8 @@
+node_modules/
+.docusaurus/
+build/
+docs/
+sidebars.generated.cjs
+.generated-content.json
+src/generated/
+generated-static/

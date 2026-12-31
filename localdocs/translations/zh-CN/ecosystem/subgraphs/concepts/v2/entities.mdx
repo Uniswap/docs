@@ -1,0 +1,234 @@
+---
+title: v2 实体
+description: Uniswap v2 subgraph 实体及其字段的 schema 参考。
+---
+
+实体定义 subgraph 的 schema，并表示可查询的数据。以下列出 Uniswap v2 subgraph 中的所有实体，并说明各字段。
+
+如需查看所有实体的交互式沙盒，请访问 [Graph Explorer](https://thegraph.com/explorer/subgraphs/A3Np3RQbaBA6oKJgiwDJeo5T3zrYfGHPWFYayMwtNDum?view=Query&chain=arbitrum-one)。
+
+每个实体字段都有值类型，类型始终是基础 AssemblyScript 类型，或 The Graph 自定义 TypeScript 库提供的自定义类型。有关值类型的更多信息，请参阅[此处](https://thegraph.com/docs/en/developing/assemblyscript-api/#api-reference)。
+
+### Uniswap Factory
+
+Uniswap Factory 实体负责存储所有 Uniswap 交易对的汇总信息。你可以用它查看总流动性、交易量、交易对数量等统计数据。该 subgraph 中只有一个 UniswapFactory 实体。
+
+| 字段名 | 值类型 | 说明 |
+| --- | --- | --- |
+| id | ID | Factory 地址 |
+| pairCount | Int | Uniswap Factory 创建的交易对数量 |
+| totalVolumeUSD | BigDecimal | 所有交易对的历史美元交易量（美元价格为派生值） |
+| totalVolumeETH | BigDecimal | 所有交易对的历史 ETH 交易量（ETH 价格为派生值） |
+| totalLiquidityUSD | BigDecimal | 所有交易对的总流动性，以派生美元金额存储 |
+| totalLiquidityETH | BigDecimal | 所有交易对的总流动性，以派生 ETH 金额存储 |
+| txCount | BigInt | 所有交易对的历史交易笔数 |
+
+### Token
+
+存储某个代币在所有包含该代币的交易对中的汇总信息。
+
+| 字段名 | 值类型 | 说明 |
+| --- | --- | --- |
+| id | ID | 代币地址 |
+| symbol | String | 代币符号 |
+| name | String | 代币名称 |
+| decimals | BigInt | 代币精度 |
+| tradeVolume | BigDecimal | 该代币在所有交易对中的历史交易量 |
+| tradeVolumeUSD | BigDecimal | 该代币在所有交易对中的历史美元交易量（仅统计流动性高于最低阈值的代币） |
+| untrackedVolumeUSD | BigDecimal | 该代币在所有交易对中的历史美元交易量（不设最低流动性阈值） |
+| txCount | BigInt | 包含该代币的交易对中的历史交易笔数 |
+| totalLiquidity | BigDecimal | 所有交易对中作为流动性提供的该代币总量 |
+| derivedETH | BigDecimal | 每个代币对应的 ETH 数量 |
+
+### Pair
+
+交易对信息，包括对中每个代币的引用、交易量、流动性等。Pair 实体对应交易对智能合约，同时也包含使用情况的汇总信息。
+
+| 字段名 | 值类型 | 说明 |
+| --- | --- | --- |
+| id | ID | 交易对合约地址 |
+| factory | UniswapFactory | 对 Uniswap Factory 实体的引用 |
+| token0 | Token | 对交易对合约中 token0 的引用 |
+| token1 | Token | 对交易对合约中 token1 的引用 |
+| reserve0 | BigDecimal | token0 储备量 |
+| reserve1 | BigDecimal | token1 储备量 |
+| totalSupply | BigDecimal | 分发给 LP 的流动性代币总供应量 |
+| reserveETH | BigDecimal | 交易对总流动性，以 ETH 数量存储 |
+| reserveUSD | BigDecimal | 交易对总流动性，以美元金额存储 |
+| trackedReserveETH | BigDecimal | 交易对中纳入跟踪的流动性总量（参见跟踪金额） |
+| token0Price | BigDecimal | 每个 token1 对应的 token0 数量 |
+| token1Price | BigDecimal | 每个 token0 对应的 token1 数量 |
+| volumeToken0 | BigDecimal | 该交易对中兑换的 token0 数量 |
+| volumeToken1 | BigDecimal | 该交易对中兑换的 token1 数量 |
+| volumeUSD | BigDecimal | 该交易对的历史总兑换金额（以美元存储；仅在美元流动性高于最低阈值时纳入跟踪） |
+| untrackedVolumeUSD | BigDecimal | 该交易对的历史总兑换金额（以美元存储，不设最低流动性阈值） |
+| txCount | BigInt | 该交易对的历史交易笔数 |
+| createdAtTimestamp | BigInt | 合约创建时间戳 |
+| createdAtBlockNumber | BigInt | 合约创建时的 Ethereum 区块号 |
+| liquidityPositions | [LiquidityPosition] | 流动性提供者数组，用于引用 LP 实体 |
+
+### User
+
+任何地址在 Uniswap 资金池中提供流动性时，都会创建 User 实体。此实体可用于跟踪用户的未平仓头寸。可以引用 LiquidityPosition 实体，获取每个头寸的具体数据。
+
+| 字段名 | 值类型 | 说明 |
+| --- | --- | --- |
+| id | ID | 用户地址 |
+| liquidityPositions | [LiquidityPosition] | 用户所有未平仓流动性头寸的数组 |
+| usdSwapped | BigDecimal | 兑换的美元总值 |
+
+### LiquidityPosition
+
+此实体用于存储用户流动性头寸的数据。结合 Pair 本身的信息，可用于显示头寸规模、代币存入量等。
+
+| 字段名 | 值类型 | 说明 |
+| --- | --- | --- |
+| id | ID | 用户地址与交易对地址以连字符拼接 |
+| user | User | 对用户的引用 |
+| pair | Pair | 对提供流动性的交易对的引用 |
+| liquidityTokenBalance | BigDecimal | 为该头寸铸造的 LP 代币数量 |
+
+### Transaction
+
+对于每笔在 Uniswap 合约中发生交互的 Ethereum 交易，都会创建 Transaction 实体。此 subgraph 跟踪 Uniswap 核心合约中的 Mint、Burn 和 Swap 事件。每笔交易包含 3 个数组，其中至少一个数组的长度为 1。
+
+| 字段名 | 值类型 | 说明 |
+| --- | --- | --- |
+| id | ID | Ethereum 交易哈希 |
+| blockNumber | BigInt | 交易被打包进的区块号 |
+| timestamp | BigInt | 交易时间戳 |
+| mints | [Mint] | 交易中的 Mint 事件数组，数量可以为 0 或更多 |
+| burns | [Burn] | 交易中的 Burn 事件数组，数量可以为 0 或更多 |
+| swaps | [Swap] | 交易中的 Swap 事件数组，数量可以为 0 或更多 |
+
+### Mint
+
+Uniswap 核心合约每发出一个 Mint 事件，都会创建一个 Mint 实体。此实体存储事件的关键数据，例如代币数量、交易发送方、流动性接收方等，可用于跟踪交易对中的流动性提供情况。
+
+| 字段名 | 值类型 | 说明 |
+| --- | --- | --- |
+| id | ID | 交易哈希加该事件在交易 Mint 数组中的索引 |
+| transaction | Transaction | 对包含该 Mint 的交易的引用 |
+| timestamp | BigInt | Mint 时间戳，用于对近期流动性提供记录排序 |
+| pair | Pair | 对交易对的引用 |
+| to | Bytes | 流动性代币接收方 |
+| liquidity | BigDecimal | 铸造的流动性代币数量 |
+| sender | Bytes | 发起流动性提供操作的地址 |
+| amount0 | BigDecimal | 提供的 token0 数量 |
+| amount1 | BigDecimal | 提供的 token1 数量 |
+| logIndex | BigInt | 事件发出时在交易中的索引 |
+| amountUSD | BigDecimal | token0 数量加 token1 数量的派生美元价值 |
+| feeTo | Bytes | 费用接收方地址（启用费用时） |
+| feeLiquidity | BigDecimal | 发送给费用接收方的流动性数量（启用费用时） |
+
+### Burn
+
+Uniswap 核心合约每发出一个 Burn 事件，都会创建一个 Burn 实体。此实体存储事件的关键数据，例如代币数量、销毁 LP 代币者、代币接收方等，可用于跟踪交易对中的流动性移除情况。
+
+| 字段名 | 值类型 | 说明 |
+| --- | --- | --- |
+| id | ID | 交易哈希加该事件在交易 Burn 数组中的索引 |
+| transaction | Transaction | 对包含该 Burn 的交易的引用 |
+| timestamp | BigInt | Burn 时间戳，用于对近期流动性移除记录排序 |
+| pair | Pair | 对交易对的引用 |
+| to | Bytes | 代币接收方 |
+| liquidity | BigDecimal | 销毁的流动性代币数量 |
+| sender | Bytes | 发起流动性移除操作的地址 |
+| amount0 | BigDecimal | 移除的 token0 数量 |
+| amount1 | BigDecimal | 移除的 token1 数量 |
+| logIndex | BigInt | 事件发出时在交易中的索引 |
+| amountUSD | BigDecimal | token0 数量加 token1 数量的派生美元价值 |
+| feeTo | Bytes | 费用接收方地址（启用费用时） |
+| feeLiquidity | BigDecimal | 发送给费用接收方的代币数量（启用费用时） |
+
+### Swap
+
+每次在交易对中兑换代币，都会创建一个 Swap 实体。可用它查询兑换规模（代币数量和美元金额）、发送方、接收方等信息。有关金额的更多信息，请参阅 Swap 概览页面。
+
+| 字段名 | 值类型 | 说明 |
+| --- | --- | --- |
+| id | ID | 交易哈希加该事件在 Transaction 的 swap 数组中的索引 |
+| transaction | Transaction | 对包含该 Swap 的交易的引用 |
+| timestamp | BigInt | Swap 时间戳，用于排序查询 |
+| pair | Pair | 对交易对的引用 |
+| sender | Bytes | 发起兑换的地址 |
+| amount0In | BigDecimal | 卖出的 token0 数量 |
+| amount1In | BigDecimal | 卖出的 token1 数量 |
+| amount0Out | BigDecimal | 收到的 token0 数量 |
+| amount1Out | BigDecimal | 收到的 token1 数量 |
+| to | Bytes | 输出代币接收方 |
+| logIndex | BigInt | 事件在交易中的索引 |
+| amountUSD | BigDecimal | 卖出代币数量的派生美元金额 |
+
+### Bundle
+
+Bundle 用作全局存储，保存派生的 ETH 美元价格。由于交易对之间没有保证使用共同的基础代币，因此全局美元价格参考值有助于推导其他美元金额。Bundle 实体会存储 ETH 与稳定币交易对价格的更新后加权平均值。这可以为 ETH 美元价格提供较可靠的估值，供 subgraph 的其他部分使用。
+
+| 字段名 | 值类型 | 说明 |
+| --- | --- | --- |
+| id | ID | 固定为 1 |
+| ethPrice | BigDecimal | 根据稳定币交易对推导的 ETH 美元价格 |
+
+## 历史实体
+
+Subgraph 会按天汇总数据，以便分析 Uniswap 每日活动。虽然可以使用[时间旅行查询](https://thegraph.com/docs/en/subgraphs/querying/graphql-api/#time-travel-queries-example)直接比较过去的值，但查询汇总数据的成本要高得多。因此，subgraph 使用合约事件提供的时间戳，按日分桶跟踪信息。这些实体可用于查询某一天的总交易量、代币价格等数据。
+
+每种 DayData 类型每天都会创建一个新实体。
+
+### UniswapDayData
+
+跟踪所有交易对数据，并汇总到每日数据桶中。
+
+| 字段名 | 值类型 | 说明 |
+| --- | --- | --- |
+| id | ID | 当日开始的 Unix 时间戳除以 86400，得到唯一的日期索引 |
+| date | Int | 当日开始时的 Unix 时间戳 |
+| dailyVolumeETH | BigDecimal | 当天所有交易对的总交易量，以派生 ETH 金额存储 |
+| dailyVolumeUSD | BigDecimal | 当天所有交易对的总交易量，以派生美元金额存储 |
+| totalVolumeETH | BigDecimal | 截至当天（含当天）所有交易对的历史 ETH 交易量 |
+| totalLiquidityETH | BigDecimal | 截至当天（含当天）所有交易对的 ETH 总流动性 |
+| totalVolumeUSD | BigDecimal | 截至当天（含当天）所有交易对的历史美元交易量 |
+| totalLiquidityUSD | BigDecimal | 截至当天（含当天）所有交易对的美元总流动性 |
+| maxStored | Int | 用于存储流动性最高代币的引用值，供历史流动性图表使用 |
+| mostLiquidTokens | [TokenDayData!] | Uniswap 中流动性最高的代币 |
+| txCount | BigInt | 当天的交易笔数 |
+
+### Pair day data
+
+跟踪每个交易对每天的数据。
+
+| 字段名 | 值类型 | 说明 |
+| --- | --- | --- |
+| id | ID | 交易对合约地址与日期 ID（当日开始的 Unix 时间戳 / 86400）以连字符拼接 |
+| date | Int | 当日开始时的 Unix 时间戳 |
+| pairAddress | Bytes | 交易对合约地址 |
+| token0 | Token | 对 token0 的引用 |
+| token1 | Token | 对 token1 的引用 |
+| reserve0 | BigDecimal | token0 储备量（每笔交易对交易都会更新） |
+| reserve1 | BigDecimal | token1 储备量（每笔交易对交易都会更新） |
+| totalSupply | BigDecimal | 分发给 LP 的流动性代币总供应量 |
+| reserveUSD | BigDecimal | token0 与 token1 储备量之和，以派生美元金额存储 |
+| dailyVolumeToken0 | BigDecimal | 当天兑换的 token0 总量 |
+| dailyVolumeToken1 | BigDecimal | 当天兑换的 token1 总量 |
+| dailyVolumeUSD | BigDecimal | 该交易对当天的总交易量 |
+| dailyTxns | BigInt | 该交易对当天的交易笔数 |
+
+### TokenDayData
+
+跟踪包含该代币的所有交易对中的汇总代币数据。
+
+| 字段名 | 值类型 | 说明 |
+| --- | --- | --- |
+| id | ID | 代币地址与日期 ID（当日开始的 Unix 时间戳 / 86400）以连字符拼接 |
+| date | Int | 当日开始时的 Unix 时间戳 |
+| token | Token | 对 Token 实体的引用 |
+| dailyVolumeToken | BigDecimal | 当天该代币在所有交易对中的兑换总量 |
+| dailyVolumeETH | BigDecimal | 当天该代币在所有交易对中的兑换总量，以派生 ETH 金额存储 |
+| dailyVolumeUSD | BigDecimal | 当天该代币在所有交易对中的兑换总量，以派生美元金额存储 |
+| dailyTxns | BigInt | 当天所有交易对中涉及该代币的交易笔数 |
+| totalLiquidityToken | BigDecimal | 所有交易对中存入的该代币总量 |
+| totalLiquidityETH | BigDecimal | 所有交易对中存入的代币数量，以 ETH 金额存储 |
+| totalLiquidityUSD | BigDecimal | 所有交易对中存入的代币数量，以美元金额存储 |
+| priceUSD | BigDecimal | 该代币的派生美元价格 |
+| maxStored | Int | 流动性最高交易对中存入的代币数量；仅用作保存该代币流动性最高交易对的引用 |
+| mostLiquidPairs | [PairDayData] | 该代币流动性最高的交易对 |

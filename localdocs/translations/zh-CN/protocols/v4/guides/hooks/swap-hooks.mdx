@@ -1,0 +1,204 @@
+---
+title: 兑换 Hook
+description: 实现 beforeSwap 和 afterSwap Hook 逻辑，以自定义 Uniswap v4 兑换。
+---
+
+兑换是与 Uniswap 协议交互最常见的方式。你可以使用以下两个 Hook 函数自定义和扩展兑换行为：
+
+- `beforeSwap`
+- `afterSwap`
+
+顾名思义，`beforeSwap`/`afterSwap` 会在池中执行兑换之前或之后调用。
+
+本指南将介绍 `beforeSwap` 和 `afterSwap` 的参数，并提供一个简单的兑换 Hook 示例。
+
+注意：此兑换 Hook 并非可用于生产环境的代码，为便于学习，采用了简化实现。
+
+## 设置合约
+
+声明用于编译合约的 Solidity 版本。由于使用了瞬态存储，这里使用 `>=0.8.24` 的 Solidity 版本。
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+```
+
+从 `v4-core` 和 `v4-periphery` 导入相关依赖项：
+
+```solidity
+import {BaseHook} from "v4-periphery/src/utils/BaseHook.sol";
+
+import {Hooks} from "v4-core/src/libraries/Hooks.sol";
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
+import {SwapParams} from "v4-core/src/types/PoolOperation.sol";
+import {PoolKey} from "v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "v4-core/src/types/PoolId.sol";
+import {BalanceDelta} from "v4-core/src/types/BalanceDelta.sol";
+import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "v4-core/src/types/BeforeSwapDelta.sol";
+```
+
+创建名为 `SwapHook` 的合约，并使用 `PoolIdLibrary` 为 `PoolKey` 添加计算 `poolId` 的函数。声明两个映射，分别作为 `beforeSwap` 和 `afterSwap` 的计数器。
+
+```solidity
+contract SwapHook is BaseHook {
+    using PoolIdLibrary for PoolKey;
+
+    // NOTE: ---------------------------------------------------------
+    // state variables should typically be unique to a pool
+    // a single hook contract should be able to service multiple pools
+    // ---------------------------------------------------------------
+
+    mapping(PoolId => uint256 count) public beforeSwapCount;
+    mapping(PoolId => uint256 count) public afterSwapCount;
+
+    constructor(IPoolManager _poolManager) BaseHook(_poolManager) {}
+```
+
+重写 `BaseHook` 中的 `getHookPermissions()`，使其返回一个权限结构体，以标明要实现哪些 Hook 函数。
+部署时也会使用该结构体验证 Hook 地址是否正确表示预期权限。
+
+```solidity
+function getHookPermissions() public pure override returns (Hooks.Permissions memory) {
+    return Hooks.Permissions({
+        beforeInitialize: false,
+        afterInitialize: false,
+        beforeAddLiquidity: false,
+        afterAddLiquidity: false,
+        beforeRemoveLiquidity: false,
+        afterRemoveLiquidity: false,
+        beforeSwap: true,
+        afterSwap: true,
+        beforeDonate: false,
+        afterDonate: false,
+        beforeSwapReturnDelta: false,
+        afterSwapReturnDelta: false,
+        afterAddLiquidityReturnDelta: false,
+        afterRemoveLiquidityReturnDelta: false
+    });
+}
+```
+
+## beforeSwap
+
+此示例展示了每次在池中执行兑换__之前__，该池的 `beforeSwapCount` 都会加一。
+
+```solidity
+function _beforeSwap(address, PoolKey calldata key, SwapParams calldata, bytes calldata)
+    internal
+    override
+    returns (bytes4, BeforeSwapDelta, uint24)
+{
+    beforeSwapCount[key.toId()]++;
+    return (BaseHook.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
+}
+```
+
+### `beforeSwap` 参数
+
+触发 `beforeSwap` Hook 函数时，可以使用一些参数来自定义或扩展 `swap` 的行为。`IHooks` 中的 [`beforeSwap`](https://github.com/Uniswap/v4-core/blob/d153b048868a60c2403a3ef5b2301bb247884d46/src/interfaces/IHooks.sol#L103) 对这些参数作了说明。
+
+参数简述：
+- `sender` `PoolManager.swap` 调用最初的 `msg.sender`，通常是兑换路由器
+- `key` 池的 key
+- `params` 兑换参数，即 `IPoolManager` 中的 [`SwapParams`](https://github.com/Uniswap/v4-core/blob/d153b048868a60c2403a3ef5b2301bb247884d46/src/types/PoolOperation.sol#L19)
+- `hookData` 兑换方传给 `PoolManager` 并转交给 Hook 的任意数据
+
+## afterSwap
+
+与上面的示例类似，每次在池中执行兑换__之后__，该池的 `afterSwapCount` 都会加一。
+
+```solidity
+function _afterSwap(address, PoolKey calldata key, SwapParams calldata, BalanceDelta, bytes calldata)
+    internal
+    override
+    returns (bytes4, int128)
+{
+    afterSwapCount[key.toId()]++;
+    return (BaseHook.afterSwap.selector, 0);
+}
+```
+
+### `afterSwap` 参数
+
+触发 `afterSwap` Hook 函数时，可以使用一些参数来自定义或扩展 `swap` 的行为。`IHooks` 中的 [`afterSwap`](https://github.com/Uniswap/v4-core/blob/d153b048868a60c2403a3ef5b2301bb247884d46/src/interfaces/IHooks.sol#L114) 对这些参数作了说明。
+
+参数简述：
+- `sender` `PoolManager.swap` 调用最初的 `msg.sender`，通常是兑换路由器
+- `key` 池的 key
+- `params` 兑换参数，即 `IPoolManager` 中的 [`SwapParams`](https://github.com/Uniswap/v4-core/blob/d153b048868a60c2403a3ef5b2301bb247884d46/src/types/PoolOperation.sol#L19)
+- `delta` 欠调用方的金额（正数）或欠池的金额（负数）
+- `hookData` 兑换方传给 `PoolManager` 并转交给 Hook 的任意数据
+   
+
+
+## 完整的兑换 Hook 合约
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {BaseHook} from "v4-periphery/src/utils/BaseHook.sol";
+
+import {Hooks} from "v4-core/src/libraries/Hooks.sol";
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
+import {SwapParams} from "v4-core/src/types/PoolOperation.sol";
+import {PoolKey} from "v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "v4-core/src/types/PoolId.sol";
+import {BalanceDelta} from "v4-core/src/types/BalanceDelta.sol";
+import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "v4-core/src/types/BeforeSwapDelta.sol";
+
+contract SwapHook is BaseHook {
+    using PoolIdLibrary for PoolKey;
+
+    // NOTE: ---------------------------------------------------------
+    // state variables should typically be unique to a pool
+    // a single hook contract should be able to service multiple pools
+    // ---------------------------------------------------------------
+
+    mapping(PoolId => uint256 count) public beforeSwapCount;
+    mapping(PoolId => uint256 count) public afterSwapCount;
+
+    constructor(IPoolManager _poolManager) BaseHook(_poolManager) {}
+
+    function getHookPermissions() public pure override returns (Hooks.Permissions memory) {
+        return Hooks.Permissions({
+            beforeInitialize: false,
+            afterInitialize: false,
+            beforeAddLiquidity: false,
+            afterAddLiquidity: false,
+            beforeRemoveLiquidity: false,
+            afterRemoveLiquidity: false,
+            beforeSwap: true,
+            afterSwap: true,
+            beforeDonate: false,
+            afterDonate: false,
+            beforeSwapReturnDelta: false,
+            afterSwapReturnDelta: false,
+            afterAddLiquidityReturnDelta: false,
+            afterRemoveLiquidityReturnDelta: false
+        });
+    }
+
+    // -----------------------------------------------
+    // NOTE: see IHooks.sol for function documentation
+    // -----------------------------------------------
+
+    function _beforeSwap(address, PoolKey calldata key, SwapParams calldata, bytes calldata)
+        internal
+        override
+        returns (bytes4, BeforeSwapDelta, uint24)
+    {
+        beforeSwapCount[key.toId()]++;
+        return (BaseHook.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
+    }
+
+    function _afterSwap(address, PoolKey calldata key, SwapParams calldata, BalanceDelta, bytes calldata)
+        internal
+        override
+        returns (bytes4, int128)
+    {
+        afterSwapCount[key.toId()]++;
+        return (BaseHook.afterSwap.selector, 0);
+    }
+}
+```

@@ -1,0 +1,250 @@
+---
+title: 交易概览
+sidebarTitle: 概览
+description: 了解如何通过自定义链接、Uniswap API、SDK 和智能合约，将 Uniswap v4 兑换功能集成到应用中。
+keywords:
+  - 兑换集成
+  - Trading API
+  - 自定义链接
+  - Universal Router
+  - 兑换 Hook
+  - 滑点
+faqs:
+  - question: 如何将 Uniswap 兑换功能集成到我的应用中？
+    answer: |-
+      集成方式有四种，复杂度依次递增。自定义链接通过 URL 查询字符串将用户引导至已预填兑换参数的 Uniswap Web 应用。Uniswap Trading API 是托管服务，可处理路由、报价和交易构建。Uniswap SDK 在客户端本地计算路由和报价。直接通过 Universal Router 或 PoolManager 集成智能合约，可让链上合约获得直接控制权和可组合性。
+  - question: Uniswap Trading API 会替我执行兑换吗？
+    answer: |-
+      在 EVM 链上不会。Uniswap Trading API 负责路由、报价和交易构建，并返回编码后的交易数据。你的应用通过自己的签名器或 RPC 提供商处理钱包签名和链上提交。流程依次为：调用 check_approval 验证 Permit2 或路由器授权，调用 quote 获取路由和报价数据，然后调用 swap 获取编码后的交易。在 Solana 上，你的应用将已签名交易发送到 submit，由其进行广播。
+  - question: 如何在不构建兑换界面的情况下，将 Uniswap 兑换功能添加到网站？
+    answer: |-
+      使用自定义链接。在 Uniswap Web 应用的兑换 URL 中附加查询参数，即可预填输入和输出代币、金额以及界面主题。Uniswap 界面会自动为用户配置兑换，因此你无需管理交易、报价或自定义界面。
+  - question: 如何从智能合约执行 Uniswap 兑换？
+    answer: |-
+      与 Universal Router（推荐的入口）或 PoolManager 直接交互。Universal Router 使用命令编码模式：将一系列操作（例如兑换、结算输入代币和提取输出代币）打包成字节数组，并在单笔交易中执行。务必通过 amountOutMinimum 或链上价格预言机限制滑点；将其设为零会使合约容易受到三明治攻击和价格操纵。
+  - question: 我可以自定义 Uniswap v4 的兑换执行方式吗？
+    answer: |-
+      可以，通过编写 Hook 合约实现。Uniswap v4 资金池会在生命周期的特定阶段调用外部 Hook 合约。对于兑换，beforeSwap 在兑换执行前运行，可修改费用、强制执行条件或拒绝兑换；afterSwap 在执行后运行，并接收产生的余额差值。Hook 通过 getHookPermissions 声明其实现的生命周期阶段。
+---
+
+Uniswap 提供多种将兑换功能集成到应用中的方式。选择合适的方案取决于你对自定义能力、控制权和开发资源的具体需求。
+
+| 方案 | 适用场景 | 说明 | 复杂度 | 开始使用 |
+| :--- | :--- | :--- | :--- | :--- |
+| **自定义链接** | 简单推荐 | 将用户引导至预填兑换参数的 Uniswap Web 应用。 | 极低 | [查看](/docs/trading/custom-interface-links) |
+| **Uniswap API** | DApp、钱包、机器人 | 托管 API，为你的应用处理路由、报价和交易构建。 | 低 | [查看](/docs/trading/swapping-api/getting-started) |
+| **Uniswap SDK** | 前端、自定义交互 | JavaScript/TypeScript 库，可在客户端本地计算路由和报价。 | 中 | [查看](/docs/sdks/v4/guides/swapping/quoting) |
+| **智能合约** | 链上集成、套利 | 通过 Solidity 直接与 Router 或 Pool 合约交互。 | 高 | [查看](/docs/protocols/v4/guides/swapping/swapping) |
+
+## 自定义链接（最简单）
+
+如果应用需要提供兑换功能，但不想管理交易、报价或自定义界面，可以使用 URL 查询参数直接链接到 Uniswap 界面。这样可以预填输入和输出代币、金额，甚至界面主题。[查看所有自定义链接参数并开始使用](/docs/trading/custom-interface-links)。
+
+**工作原理**
+在 `https://app.uniswap.org/#/swap` 后附加特定参数后，Uniswap 前端会自动为用户配置兑换界面。
+
+**使用示例**
+如果要创建链接，将某个特定代币的 10 个单位设为输入金额，可以使用：
+`https://app.uniswap.org/#/swap?field=input&value=10&inputCurrency=0x0F5D2fB29fb7d3CFeE444a200298f468908cC942`
+
+## Uniswap API（最轻松）
+
+Uniswap API 提供了简单直接的集成方式。它会抽象处理根据当前输入寻找最高效路由（在 Uniswap v2、v3、v4 和 UniswapX 之间拆分及跳转）以及构建交易 calldata 的复杂工作。你的应用仍需处理签名，并在 EVM 链上提交交易。[开始使用 API](/docs/trading/swapping-api/getting-started)。
+
+### 工作原理
+在 Solana 上，跳过第 1 步和第 3 步。
+
+1. **检查授权**：使用 `/check_approval` 检查用户是否已授权 Permit2 或路由器。
+2. **获取报价**：发送 `/quote` 请求。API 会返回路由和报价数据。
+3. **获取交易**：发送 `/swap` 请求。API 会返回编码后的交易数据。
+4. **提交**：用户签署返回的交易，然后你的应用通过签名器或 RPC 提供商将交易提交到链上。在 Solana 上，报价会连同交易一起返回，你需要改为将已签名交易发送到 `/submit`。参阅 [在 Solana 上兑换](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana)。
+
+### 由你处理的部分
+你无需编译 Solidity 或管理资金池状态。你需要处理 JSON 响应、钱包签名和交易提交。
+
+```json
+{
+  "requestId": "<string>",
+  "quote": {
+    "orderInfo": {
+      "chainId": 1,
+      "input": {
+        "startAmount": "1000000",
+        "endAmount": "0",
+        "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+      },
+      "outputs": [
+        {
+          "startAmount": "0",
+          "endAmount": "1000000",
+          "token": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+          "recipient": "0x123..."
+        }
+      ]
+    }
+  }
+}
+```
+
+## Uniswap SDK（灵活）
+
+如果你需要离线计算、自定义路由逻辑，或无法依赖托管服务，TypeScript SDK 是标准的客户端解决方案。SDK 提供了用于构建资金池密钥、计算报价和编码兑换参数的实用类，但**不会**执行交易。你可以使用 SDK 的输出构建交易，再通过 Ethers.js 或 Viem 等库提交。[开始使用 SDK](/docs/sdks/v4/guides/swapping/quoting)。
+
+### 工作原理
+
+要使用 Uniswap v4 SDK 生成交易方案，先构建一个标识资金池的 `PoolKey`，再调用链上的 `Quoter` 合约模拟兑换并获取预期输出金额。Quoter 使用设计为会回滚的状态更改调用，因此必须通过 `callStatic` 在链下获取报价。
+
+### 由你处理的部分
+
+你需要管理 RPC 连接、代币定义和资金池配置。SDK 可帮助你正确组织这些内容。
+
+```typescript
+import { ethers, parseUnits, formatUnits } from 'ethers'
+import { Token, ChainId } from '@uniswap/sdk-core'
+
+// Define tokens
+const ETH_TOKEN = new Token(ChainId.MAINNET, '0x0000000000000000000000000000000000000000', 18, 'ETH')
+const USDC_TOKEN = new Token(ChainId.MAINNET, '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', 6, 'USDC')
+
+// Construct the PoolKey identifying the V4 pool
+const poolKey = {
+  currency0: ETH_TOKEN.address,
+  currency1: USDC_TOKEN.address,
+  fee: 500,
+  tickSpacing: 10,
+  hooks: '0x0000000000000000000000000000000000000000',
+}
+
+// Reference the V4 Quoter contract
+const quoterContract = new ethers.Contract(QUOTER_ADDRESS, QUOTER_ABI, provider)
+
+// Simulate the swap off-chain to get a quote
+const result = await quoterContract.callStatic.quoteExactInputSingle({
+  poolKey: poolKey,
+  zeroForOne: true,
+  exactAmount: parseUnits('1', ETH_TOKEN.decimals).toString(),
+  hookData: '0x00',
+})
+
+console.log(`Expected output: ${formatUnits(result.amountOut, USDC_TOKEN.decimals)} USDC`)
+```
+
+## 智能合约（原生集成）
+
+直接基于 Uniswap v4 智能合约构建，可获得最大的控制权和可组合性。根据目标不同，有两种构建路径：
+
+### 路径 A：执行兑换
+
+如果目标是**从链上合约执行兑换**，例如在套利机器人、金库策略或需要在运行过程中兑换代币的 DeFi 协议中，你可以直接与 `Universal Router` 或 `PoolManager` 交互。[开始使用智能合约](/docs/protocols/v4/guides/swapping/swapping)。
+
+Universal Router 是推荐的入口。它使用命令编码模式：将一系列操作（兑换、结算输入代币、提取输出代币）打包成字节数组，并在单笔交易中执行。
+
+```solidity
+// Encode the command: we want a V4 swap
+bytes memory commands = abi.encodePacked(uint8(Commands.V4_SWAP));
+
+// Encode the action sequence: swap → settle input → take output
+bytes memory actions = abi.encodePacked(
+    uint8(Actions.SWAP_EXACT_IN_SINGLE),
+    uint8(Actions.SETTLE_ALL),
+    uint8(Actions.TAKE_ALL)
+);
+
+// Encode parameters for each action
+bytes[] memory params = new bytes[](3);
+params[0] = abi.encode(
+    IV4Router.ExactInputSingleParams({
+        poolKey: key,
+        zeroForOne: true,
+        amountIn: amountIn,
+        amountOutMinimum: minAmountOut,
+        hookData: bytes("")
+    })
+);
+params[1] = abi.encode(key.currency0, amountIn);      // settle
+params[2] = abi.encode(key.currency1, minAmountOut);   // take
+
+inputs[0] = abi.encode(actions, params);
+router.execute(commands, inputs, deadline);
+```
+
+> **安全提示**：从智能合约进行交易时，**必须**通过 `amountOutMinimum` 限制滑点，或使用链上价格预言机。将其设为零会使合约容易受到三明治攻击和价格操纵。
+
+### 路径 B：使用 Hook 自定义兑换
+
+如果目标是**扩展或修改兑换行为本身**，例如实现动态费用、兑换时预言机、限价订单或访问控制，则应编写 **Hook** 合约。[开始使用 Hook](/docs/protocols/v4/guides/hooks/swap-hooks)。
+
+Uniswap v4 资金池会在生命周期的特定阶段调用外部 Hook 合约。兑换可使用两个 Hook 函数：
+
+- **`beforeSwap`**：在兑换执行前调用。可修改费用、强制执行条件，或完全拒绝兑换。
+- **`afterSwap`**：在兑换执行后调用。会接收产生的 `BalanceDelta`，并可执行后续逻辑。
+
+Hook 合约通过 `getHookPermissions()` 声明其实现的生命周期阶段，并在部署时与资金池关联。
+
+## 常见问题
+
+<details>
+  <summary>如何将 Uniswap 兑换功能集成到我的应用中？</summary>
+
+  <FaqAnswer>
+
+  集成方式有四种，复杂度依次递增：
+
+  * **[自定义链接](/docs/trading/custom-interface-links)**：通过 URL 查询字符串将用户引导至已预填兑换参数的 Uniswap Web 应用。
+  * **[Uniswap Trading API](/docs/trading/swapping-api/getting-started)**：托管服务，可处理路由、报价和交易构建。
+  * **[Uniswap SDK](/docs/sdks/v4/guides/swapping/quoting)**：在客户端本地计算路由和报价。
+  * **[智能合约](/docs/protocols/v4/guides/swapping/swapping)**：直接集成 Universal Router 或 `PoolManager`，以获得链上控制权和可组合性。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>Uniswap Trading API 会替我执行兑换吗？</summary>
+
+  <FaqAnswer>
+
+  在 EVM 链上不会。[Trading API](/docs/trading/swapping-api/getting-started) 负责路由、报价和交易构建，并返回编码后的交易数据。你的应用通过自己的签名器或 RPC 提供商处理钱包签名和链上提交。
+
+  流程依次为：调用 `/check_approval` 验证 Permit2 或路由器授权，调用 `/quote` 获取路由和报价数据，然后调用 `/swap` 获取编码后的交易。
+
+  在 Solana 上，兑换方会签署随报价一同返回的交易，然后你的应用将其发送到 `/submit`，由其进行广播。参阅[在 Solana 上兑换](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana)。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>如何在不构建兑换界面的情况下，将 Uniswap 兑换功能添加到网站？</summary>
+
+  <FaqAnswer>
+
+  使用[自定义链接](/docs/trading/custom-interface-links)。在 `https://app.uniswap.org/#/swap` 后附加 URL 查询参数，即可预填输入和输出代币、金额以及界面主题。Uniswap 界面会自动为用户配置兑换，因此你无需管理交易、报价或自定义界面。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>如何从智能合约执行 Uniswap 兑换？</summary>
+
+  <FaqAnswer>
+
+  与 [Universal Router](/docs/protocols/universal-router/overview)（推荐的入口）或 `PoolManager` 直接交互。Universal Router 使用命令编码模式：将一系列操作（例如兑换、结算输入代币和提取输出代币）打包成字节数组，并在单笔交易中执行。参阅[使用智能合约兑换](/docs/protocols/v4/guides/swapping/swapping)。
+
+  务必通过 `amountOutMinimum` 或链上价格预言机限制滑点；将其设为零会使合约容易受到三明治攻击和价格操纵。
+
+  </FaqAnswer>
+
+</details>
+
+<details>
+  <summary>我可以自定义 Uniswap v4 的兑换执行方式吗？</summary>
+
+  <FaqAnswer>
+
+  可以，通过编写 [Hook](/docs/protocols/v4/guides/hooks/swap-hooks) 合约实现。Uniswap v4 资金池会在生命周期的特定阶段调用外部 Hook 合约。对于兑换，`beforeSwap` 在兑换执行前运行，可修改费用、强制执行条件或拒绝兑换；`afterSwap` 在执行后运行，并接收产生的 `BalanceDelta`。Hook 通过 `getHookPermissions` 声明其实现的生命周期阶段。
+
+  </FaqAnswer>
+
+</details>

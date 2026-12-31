@@ -1,0 +1,91 @@
+---
+title: Uniswap 技能
+description: 浏览适用于兑换集成、Hook 开发、流动性管理等场景的 Uniswap AI 技能。
+keywords:
+  - Uniswap AI
+  - 技能
+  - 插件
+  - 编码代理
+  - llms.txt
+  - 开源
+
+---
+
+使用 Uniswap AI 技能运行专门的工作流，支持兑换集成、Hook 开发、EVM 交互和流动性规划。
+
+## Uniswap 技能
+
+以下是安装程序目前提供的官方技能：
+
+- `configurator`
+- `copy-trade`
+- `dca-bot`
+- `deployer`
+- `index-bot`
+- `liquidity-planner`
+- `pay-with-any-token`
+- `swap-integration`
+- `swap-planner`
+- `v4-security-foundations`
+- `viem-integration`
+
+## 可用插件
+
+| 插件 | 技能 | 用途 | 调用方式 |
+|---|---|---|---|
+| `uniswap-hooks` | `v4-security-foundations` | 在实现前审查 v4 Hook 架构和安全风险 | `/v4-security-foundations` |
+| `uniswap-cca` | `configurator` | 为新的部署配置 CCA 拍卖参数 | `/configurator` |
+| `uniswap-cca` | `deployer` | 使用工厂部署模式部署 CCA 合约 | `/deployer` |
+| `uniswap-trading` | `swap-integration` | 使用 Uniswap API、Universal Router 或直接调用智能合约来集成兑换 | `/swap-integration` |
+| `uniswap-trading` | `pay-with-any-token` | 使用 Uniswap 兑换代币，以代币支付 HTTP 402 挑战（x402 和 MPP） | `/pay-with-any-token` |
+| `uniswap-viem` | `viem-integration` | 使用 viem 和 wagmi 设置 EVM 客户端并与合约交互 | `/viem-integration` |
+| `uniswap-driver` | `swap-planner` | 规划代币兑换并生成界面深层链接 | `/swap-planner` |
+| `uniswap-driver` | `liquidity-planner` | 规划 LP 头寸并生成界面深层链接 | `/liquidity-planner` |
+| `uniswap-trading-tools` | `dca-bot` | 按计划定期将固定金额兑换为某种代币，也可选择设置价格条件 | `/dca-bot` |
+| `uniswap-trading-tools` | `index-bot` | 构建加权多资产组合、一次性买入，并按固定周期再平衡 | `/index-bot` |
+| `uniswap-trading-tools` | `copy-trade` | 跟随另一个钱包的兑换操作，并受链、资产、规模和投资组合限制约束 | `/copy-trade` |
+
+## 安装技能
+
+使用 Skills CLI 安装 Uniswap AI 技能：
+
+```bash
+npx skills add Uniswap/uniswap-ai
+```
+
+如果你的环境支持交互式选择，可以在安装提示中选择特定技能。
+
+## 使用技能
+
+### 直接调用
+
+使用斜杠命令显式调用技能：
+
+```text
+/v4-security-foundations
+```
+
+### 上下文激活
+
+当你的提示与技能领域匹配时，技能也会根据上下文激活：
+
+```text
+What are the security risks of beforeSwapReturnDelta?
+```
+
+在此示例中，助手可以自动激活 v4 security foundations 技能。
+
+## 技能结构
+
+每项技能都在 `SKILL.md` 文件中定义，通常包含：
+
+- Frontmatter 元数据（`name`、`description` 和插件元数据）
+- 面向代理的分步指令
+- `references/` 目录中的可选参考资料
+
+## 添加新技能
+
+1. 在 `packages/plugins/<plugin>/skills/<skill-name>/` 下创建技能文件夹
+2. 添加包含 frontmatter 和清晰指令的 `SKILL.md` 文件
+3. 在插件清单（`plugin.json`）中注册该技能
+4. 在提交 PR 前使用 lint 和测试检查验证技能

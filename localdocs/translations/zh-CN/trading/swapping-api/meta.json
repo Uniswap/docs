@@ -1,0 +1,13 @@
+{
+  "title": "Uniswap API",
+  "pages": [
+    "getting-started",
+    "supported-chains",
+    "concepts",
+    "start-building",
+    "amm-vs-uniswapx-routing",
+    "swapping-permissioned-pools",
+    "common-errors",
+    "faqs"
+  ]
+}

@@ -1,0 +1,26 @@
+---
+title: 'Trading API 不再接受小写紧急程度值'
+description: '发布于：2026 年 11 月 13 日 | 生效日期：2027 年 1 月 19 日'
+type: changelog
+datePublished: '2026-11-13'
+---
+
+从 2027 年 1 月 19 日起，Trading API 兑换端点将拒绝小写的 `urgency` 值 `normal`、`fast` 和 `urgent`。请改为发送 `NORMAL`、`FAST` 或 `URGENT`。[大写紧急程度值通知](/docs/changelog/completed-notifications/uppercase-urgency-values)已将大写值设为规范值，并承诺会在移除小写值之前发布这则带有日期的通知。
+
+**有哪些变化？**
+
+从 2027 年 1 月 19 日起，`/quote`、`/check_approval`、`/swap`、`/swap_5792`、`/swap_7702` 和 `/plan` 上的 `urgency` 字段只接受 `NORMAL`、`FAST` 和 `URGENT`。这适用于裸字符串形式（`"urgency": "FAST"`）和对象形式中的 `level`（`"urgency": {"level": "FAST", "overrides": {...}}`）。与之前一样，`Normal` 这类混合大小写值仍会被拒绝。不提供 `urgency` 的请求不受影响。
+
+发送小写值的请求会收到带有 `errorCode` `RequestValidationError` 的 `400` 响应。届时，`detail` 文本也会更改：其中关于已弃用小写拼写的句子将被移除。裸字符串形式返回 `` "urgency" must be one of [NORMAL, FAST, URGENT], or an object carrying one as its `level` ``；对象形式返回 `"urgency.level" must be one of [NORMAL, FAST, URGENT]`。
+
+OpenAPI 规范也会在同一天移除已弃用的小写 `urgency` 值。
+
+**为什么要做这些更改？**
+
+同一个值接受两种拼写，会增加集成方和 API 的复杂度。移除小写值后，兑换端点和流动性端点将只接受相同的大写拼写。
+
+**我需要做什么？**
+
+在 2027 年 1 月 19 日之前，凡是发送 `urgency` 的地方都改为发送 `NORMAL`、`FAST` 或 `URGENT`。现在已经接受大写值，因此可以立即切换。如果你以裸字符串形式发送 `urgency`，只需更改值。如果你使用根据 OpenAPI 规范生成的客户端，请重新生成；生成的枚举成员已经会发送大写值。如果你根据校验错误文本进行匹配，请在 2027 年 1 月 19 日之后更新匹配逻辑。
+
+如果不做更改并继续发送小写值，从 2027 年 1 月 19 日起，这些请求将以 `400` 失败。

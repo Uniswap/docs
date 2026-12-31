@@ -1,0 +1,48 @@
+---
+title: 连接生命周期
+description: Stream 如何接受、保持、迁移和关闭连接，以及 Stream 会发送的所有错误代码。
+---
+
+## 打开连接
+
+Stream 会在 WebSocket 握手期间检查凭据。若握手被拒绝，连接不会打开，并会返回 HTTP 状态码：
+
+| 状态码 | 含义 | 操作 |
+| --- | --- | --- |
+| `401` | API 密钥无效 | 检查密钥 |
+| `503` | Stream 已达容量上限或正在重启 | 随机等待一小段时间后重试 |
+
+如果 Stream 暂时无法检查密钥，连接会以匿名身份打开（`welcome` 中的 `"auth": "anon"`），需要密钥的主题会返回 `auth_unavailable` 并拒绝订阅。请短暂等待后重连。
+
+连接打开期间，Stream 每分钟重新检查一次凭据。如果密钥被撤销，Stream 会通过 `revoked` 帧仅结束凭据不再允许的订阅，连接本身保持打开。
+
+## 控制帧
+
+除数据帧外，Stream 还会发送以下带有 `op` 的控制帧：
+
+| 帧 | 含义 | 操作 |
+| --- | --- | --- |
+| `{"op":"hb","ts":…}` | 20 秒内没有发送其他内容。`ts` 是服务器的 Unix 毫秒时钟值。 | 若客户端长时间静默（例如 60 秒），请将其视为连接已失效并重新连接。 |
+| `{"op":"reconnect","in":30,"reason":"max_lifetime"}` | 连接将在 `in` 秒后关闭：连接生命周期约一小时达到上限（`max_lifetime`）时为 30 秒，部署更新时（`deploy`）为 5 秒。 | 打开新连接并重新订阅，然后关闭旧连接。请参阅[重连后恢复](/docs/ecosystem/stream/concepts/history-and-replay#resume-after-a-reconnect)。 |
+| `{"op":"dropped","n":…}` | 读取速度太慢，丢失了 `n` 个帧。 | 加快读取速度，或减少订阅主题数，也可以订阅 `@1s` 主题。对保留历史记录的主题，请[修复缺口](/docs/ecosystem/stream/concepts/history-and-replay#repair-a-gap)。 |
+| `{"op":"revoked","topics":[…],"code":…,"msg":…}` | 凭据不再允许订阅这些主题，因此这些订阅已结束；其他订阅保持不变。 | 修复凭据，然后重新订阅。 |
+| `{"op":"error","code":…,"msg":…}` | 连接即将关闭，随后会收到关闭帧。 | 修复 `code` 所指的请求问题，然后重新连接。 |
+
+## 关闭代码
+
+`4000` 范围内的关闭代码为 Stream 专用：`4002` 表示连接达到生命周期上限；`4008` 表示客户端读取太慢，socket 在 5 秒内无法写入。其他代码采用标准 WebSocket 含义；部署更新导致重连时会使用 `1001`。请使用短暂的随机等待时间重连，以免所有客户端同时返回。
+
+## 错误
+
+`ack` 会在 `err` 中列出每个被拒绝的主题，格式为 `{ "t", "code", "msg" }`。`revoked` 帧也会使用相同的代码：
+
+| 代码 | 含义 | 操作 |
+| --- | --- | --- |
+| `bad_topic` | 主题名称与任何[主题](/docs/ecosystem/stream/all-topics/overview)都不匹配 | 检查名称、链 ID、小写地址和 `@1s` 后缀 |
+| `auth_required` | 主题需要连接不具备的凭据 | 在 `x-api-key` 标头中提供 API 密钥进行连接 |
+| `auth_unavailable` | Stream 暂时无法检查你的凭据 | 随机等待一小段时间后重试 |
+| `too_many_topics` | 连接已订阅 500 个主题 | 取消订阅部分主题，或打开另一个连接 |
+| `rate_limited` | 发送消息的速度超过了[限制](/docs/ecosystem/stream/overview#limits)。该消息中的所有主题（包括 `unsubscribe`）都会被拒绝，因此这些主题保持原状态。 | 随机等待一小段时间后重试 |
+| `bad_start`、`history_auth_required`、`history_unavailable`、`no_history` | 无法按请求开始读取历史记录 | 请参阅[历史记录与重放](/docs/ecosystem/stream/concepts/history-and-replay#errors) |
+
+`error` 帧中的错误代码包括：`bad_message`（消息不是有效 JSON，或包含未知 `op`）、`message_too_big`、`unsupported_data`（二进制帧）、`invalid_utf8`、`protocol_error`、`max_lifetime` 和 `draining`（Stream 正在重启；此前已发送 `reconnect` 帧）。

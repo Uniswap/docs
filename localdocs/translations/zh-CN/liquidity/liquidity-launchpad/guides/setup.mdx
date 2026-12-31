@@ -1,0 +1,56 @@
+---
+title: 设置 CCA 环境
+description: 使用 Foundry 为 Uniswap 流动性启动平台搭建本地连续清算拍卖开发环境。
+---
+
+**代码库：**[github.com/Uniswap/continuous-clearing-auction](https://github.com/Uniswap/continuous-clearing-auction)
+
+## 前置条件
+
+- [Foundry](https://getfoundry.sh/)
+- 能运行 `anvil` 的本地终端
+
+## 第 1 步：克隆代码库
+```bash
+git clone https://github.com/Uniswap/continuous-clearing-auction.git
+cd continuous-clearing-auction
+```
+
+## 第 2 步：安装 Foundry（如需）
+在本地开发 CCA 需要[安装 Foundry](https://getfoundry.sh/)。
+
+```bash
+curl -L https://foundry.paradigm.xyz | bash
+```
+
+## 第 3 步：安装依赖并构建
+```bash
+forge install
+forge build
+```
+
+## 第 4 步：运行可选检查并启动本地节点
+
+如果想在提交前自动执行检查，可以安装 pre-commit hooks。
+
+```bash
+pre-commit install
+pre-commit run --all-files
+```
+
+启动本地节点，以运行本地脚本和测试。
+
+```bash
+anvil
+```
+
+`foundry.toml` 中已预先配置 Remappings。只有在现有 Foundry 项目中导入 CCA 时才需要调整。
+
+## 验证
+
+- `forge build` 成功完成且未报错。
+- `anvil` 成功启动，并监听 `http://localhost:8545`。
+
+## 后续步骤
+
+- 使用 CCA 启动代币？可在 Uniswap 界面的[拍卖页面](https://app.uniswap.org/explore/auctions)上[申请认证列表](/cca)。

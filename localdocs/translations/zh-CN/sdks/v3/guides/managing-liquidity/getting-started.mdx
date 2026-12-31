@@ -1,0 +1,210 @@
+---
+description: 了解 Uniswap v3 头寸，并设置用于流动性管理任务的 SDK 工作流程。
+title: 了解流动性头寸
+---
+
+本指南将介绍 Uniswap v3 中的**流动性头寸**，并展示用于与协议交互的 `v3-sdk` 类和合约。
+这里展示的概念和代码片段可在 Uniswap 代码示例[仓库](https://github.com/Uniswap/examples)中的 **Pooling Liquidity（提供流动性）**示例中找到。
+
+本指南将介绍 `Position` 和 `NonfungiblePositionManager` 类，以及 [NonfungiblePositionManager 合约](https://github.com/Uniswap/uniswap-v3-periphery/blob/main/contracts/NonfungiblePositionManager.sol)。
+
+读完本指南后，我们应该熟悉用于与流动性头寸交互的最重要类。
+我们还应该了解如何从 **NonfungiblePositionManager 合约**获取头寸。
+
+本指南使用以下 Uniswap 软件包：
+
+- [`@uniswap/v3-sdk`](https://www.npmjs.com/package/@uniswap/v3-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+- [`@uniswap/v3-periphery`](https://www.npmjs.com/package/@uniswap/v3-periphery)
+
+本指南提到的代码可在以下示例中找到：[铸造头寸](https://github.com/Uniswap/examples/blob/main/v3-sdk/minting-position/src)、[收取费用](https://github.com/Uniswap/examples/blob/main/v3-sdk/collecting-fees/src)、[修改头寸](https://github.com/Uniswap/examples/blob/d34a53412dbf905802da2249391788a225719bb8/v3-sdk/modifying-position/src)以及[兑换并添加流动性](https://github.com/Uniswap/examples/blob/main/v3-sdk/swap-and-add-liquidity/src)。
+
+## 前提条件
+
+要了解什么是头寸，我们需要先了解 Uniswap 协议的一些基础概念。
+
+可以先查看[概念部分](/docs/get-started/concepts/liquidity-providers/concentrated-liquidity)，以及 [Uniswap Book](https://uniswapv3book.com/docs/introduction/uniswap-v3/)。
+
+### 集中流动性
+
+Uniswap v3 资金池使用集中流动性，使流动性能够更密集地集中在特定价格上。
+与 Uniswap v2 使用的全范围流动性模型相比，这使交易者能够以更低的价格影响进行更大额的交易。
+流动性提供者可以选择交易使用其流动性的特定价格区间。
+
+为实现这一点，Uniswap v3 资金池使用 **tick** 划分价格区间。
+
+### Tick
+
+Tick 是离散价格区间之间的边界。
+每变化 1 个 tick，价格始终会相对当前价格变化 0.01%。
+Uniswap v3 资金池可以有不同的 `tickSpacings`，这是用于描述资金池中哪些 tick 可以使用的常量。
+只有索引可被 tickSpacing 整除的 tick 才能初始化。
+此值取决于资金池的费用；费用较高的资金池具有较大的 tickSpacing。
+
+例如，**HIGH** 费率（1%）的资金池，其 tickSpacing 为 200，这意味着可初始化 tick 之间的价格差为：
+
+$$1.0001^{200} = 1.0202$$ 或 $$2.02$$%
+
+### 流动性头寸
+
+当有人向资金池提供流动性时，就会创建一个**流动性头寸**。
+该头寸由提供的流动性数量、起始 tick 和结束 tick（即头寸的价格区间）定义。
+
+由于 v3 资金池允许用户选择想要提供流动性的任意价格区间，因此可以创建不包含资金池当前价格的头寸。
+在这种情况下，流动性提供者只需向资金池中存入一种代币，从而创建**单边流动性头寸**。
+
+要进一步了解 tick 和流动性头寸的工作方式，可以阅读[白皮书](https://uniswap.org/whitepaper-v3.pdf)或上文提到的其他资源。
+
+现在我们对 Uniswap v3 中的流动性头寸有了初步了解，接下来看看 SDK 提供的相应类。
+
+## Position 类
+
+**SDK** 提供了 [`Position`](https://github.com/Uniswap/v3-sdk/blob/main/src/entities/position.ts) 类，用于创建链上头寸的本地表示。
+它用于创建对链上头寸进行铸造或修改的链上调用所需的 calldata。
+
+构造头寸有四种方式。
+
+直接使用[构造函数](https://github.com/Uniswap/v3-sdk/blob/08a7c05/src/entities/position.ts#L40)：
+
+```typescript
+import { Pool, Position } from '@uniswap/v3-sdk'
+import JSBI from 'jsbi'
+
+const pool = new Pool(...)
+const tickLower: number = -100
+const tickUpper: number = 200
+const liquidity: JSBI = JSBI.BigInt('1000000000000000000')
+
+const position = new Position({
+    pool,
+    liquidity,
+    tickLower,
+    tickUpper
+})
+```
+
+使用 [`fromAmounts()`](https://github.com/Uniswap/v3-sdk/blob/08a7c05/src/entities/position.ts#L312) 函数：
+
+```typescript
+import { BigIntish } from '@uniswap/sdk-core'
+
+const pool = new Pool(...)
+const tickLower: number = -100
+const tickUpper: number = 200
+const amount0: BigIntish = '1000000000000000000'
+const amount1: BigIntish = JSBI.BigInt('1000000000000000000')
+const useFullPrecision: boolean = true
+
+const position = Position.fromAmounts({
+    pool, 
+    tickLower, 
+    tickUpper, 
+    amount0, 
+    amount1, 
+    useFullPrecision
+})
+```
+
+也可以使用 [`fromAmount0()`](https://github.com/Uniswap/v3-sdk/blob/08a7c050cba00377843497030f502c05982b1c43/src/entities/position.ts#L354) 或 [`fromAmount1()`](https://github.com/Uniswap/v3-sdk/blob/08a7c050cba00377843497030f502c05982b1c43/src/entities/position.ts#L378) 函数：
+
+```typescript
+import { BigIntish } from '@uniswap/sdk-core'
+...
+
+const pool = new Pool(...)
+const tickLower: number = -200
+const tickUpper: number = 100
+const amount0: BigIntish = '1000000000000000000'
+const useFullPrecision: boolean = true
+
+const singleSidePositionToken0 = Position.fromAmount0({
+    pool, 
+    tickLower, 
+    tickUpper, 
+    amount0,
+    useFullPrecision
+})
+
+const amount1: BigIntish = 100000000
+
+const singleSidePositionToken1 = Position.fromAmount1({
+    pool, 
+    tickLower, 
+    tickUpper, 
+    amount1,
+    useFullPrecision
+})
+```
+
+最后这两个函数会根据给定的 tick 区间以及 `token0` 或 `token1` 的数量计算头寸。第二种代币的数量根据该 tick 区间内的代币比例和第一种代币的数量计算。
+
+如果钱包没有足够的 `token1`，或者合约未获得必要的**转账授权**，创建交易就会失败。
+
+所有这些函数都接受一个包含**命名值**的对象作为调用参数。数量和流动性值的类型为 `BigIntish`，可接受 `number`、`string` 和 `JSBI`。
+
+`tickLower` 和 `tickUpper` 的值必须与资金池中**可初始化的 tick**相匹配。
+
+## NonfungiblePositionManager
+
+`NonfungiblePositionManager` 类主要用于为 **NonfungiblePositionManager 合约**上的函数创建 calldata。
+
+本节将介绍这个 **SDK** 类，并编写对合约的调用函数。
+
+### 创建头寸
+
+要在资金池中创建头寸，需要调用合约上的 `mint` 函数。
+**SDK** 类提供了 `addCallParameters` 函数，用于为交易创建 calldata：
+
+```typescript
+import { MintOptions, NonfungiblePositionManager } from '@uniswap/v3-sdk'
+
+const mintOptions: MintOptions = {
+  recipient: address,
+  deadline: Math.floor(Date.now() / 1000) + 60 * 20,
+  slippageTolerance: new Percent(50, 10_000),
+}
+
+// get calldata for minting a position
+const { calldata, value } = NonfungiblePositionManager.addCallParameters(
+  positionToMint,
+  mintOptions
+)
+```
+
+如果头寸不存在，此调用会创建头寸；也可以使用它来增加现有头寸。
+要了解详情，请查看[铸造头寸指南](/docs/sdks/v3/guides/managing-liquidity/position-minting)和[修改头寸指南](/docs/sdks/v3/guides/managing-liquidity/modifying-position)。
+
+### 减少和增加头寸
+
+要减少或增加头寸的流动性，需要调用合约上的 `decreaseLiquidity` 或 `increaseLiquidity` 函数。
+如上所述，增加流动性时使用 `addCallParameters`；减少流动性时则使用 `removeCallParameters`：
+
+```typescript
+const { calldata, value } = NonfungiblePositionManager.removeCallParameters(
+  currentPosition,
+  removeLiquidityOptions
+)
+```
+
+查看[修改头寸指南](modifying-position)，了解如何创建 `currentPosition` 和 `removeLiquidityOptions` 参数。
+
+### 收取费用
+
+要收取已累积的费用，需要调用合约上的 `collect` 函数。
+**SDK 类**提供了 `collectCallParameters` 函数来为此创建 calldata：
+
+```typescript
+const { calldata, value } =
+  NonfungiblePositionManager.collectCallParameters(collectOptions)
+```
+
+
+## 下一步
+
+- 在[铸造头寸](/docs/sdks/v3/guides/managing-liquidity/position-minting)中创建头寸
+- 在[获取头寸](/docs/sdks/v3/guides/managing-liquidity/position-fetching)中读取所有权数据
+- 在[添加和移除流动性](/docs/sdks/v3/guides/managing-liquidity/modifying-position)中更新头寸区间
+- 在[收取费用](/docs/sdks/v3/guides/managing-liquidity/collect-fees)中提取已累积的费用
+- 在[兑换并添加流动性](/docs/sdks/v3/guides/managing-liquidity/swap-and-add)中重新平衡资金
+- 在[活跃流动性](/docs/sdks/v3/guides/managing-liquidity/active-liquidity)中跟踪区间内深度
+- 在[区间订单](/docs/sdks/v3/guides/managing-liquidity/range-orders)中构建策略流程

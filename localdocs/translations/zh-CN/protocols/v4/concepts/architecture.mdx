@@ -1,0 +1,74 @@
+---
+title: Uniswap v4 架构
+sidebarTitle: 架构
+description: 了解 Uniswap v4 的核心设计支柱，包括 hooks、单例架构和闪电记账。
+---
+
+Uniswap v4 继承了 Uniswap v3 的所有资本效率优势，并通过 *hooks* 和贯穿整个生命周期的 gas 优化提供了灵活性。
+
+如需了解更多信息，请参阅 [Uniswap v4 白皮书](https://app.uniswap.org/whitepaper-v4.pdf)。
+
+## Hooks
+
+开发者可以通过 hooks 将 Solidity 逻辑附加到_兑换生命周期_中。该逻辑会在池创建、添加和移除流动性、兑换以及捐赠等主要操作之前和/或之后执行。Hooks 是已部署的合约，由 Uniswap v4 PoolManager 调用，以免许可的方式执行。
+
+Hooks 的灵活性可支持：
+- 限价订单
+- 自定义预言机
+- 费用管理
+- 自动化流动性管理
+
+## 动态费用
+
+Uniswap v4 支持动态费用，允许池提高或降低费用。其他 AMM 可能会将动态费用逻辑硬编码，而 v4 不会对费用计算方式作出预设。*流动性费用*的更新频率也很灵活，由开发者决定。费用可以在每次兑换、每个区块或按任意计划（每周、每月、每年等）更新。
+
+动态费用为费用优化、价值再分配和研究拓展了设计空间。
+
+## 单例设计
+
+从架构上看，所有池状态和操作都由一个合约 `PoolManager.sol` 管理。单例设计可显著节省 gas。例如，创建池现在只需更新状态，而无需部署新合约。通过多个池兑换时，也不再需要在中间池之间转移代币。
+
+## 闪电记账
+
+v4 利用 EIP-1153 瞬态存储实现了一种称为*闪电记账*的优化。兑换、流动性修改和捐赠都会产生*余额变化*，也就是需要转入和转出的代币。通过*闪电记账*，这些余额变化会高效地记录在瞬态存储中并相互抵销。这样，用户只需结算最终余额变化，无需结算中间余额变化。
+
+## 原生 ETH
+
+Uniswap v4 支持原生代币资产（Ether），无需将原生代币包装为 Wrapped Ether（WETH9）或从中解包。
+
+## 自定义记账
+
+自定义记账允许开发者更改兑换和流动性修改中的代币数量。这项功能为 hooks 拓展了设计空间，可用于收取费用或放弃底层的集中流动性模型。
+
+示例用例：
+- 自定义曲线：不采用集中流动性曲线，改用独立的定价机制
+- Hook 兑换费用：在兑换中收取并结算费用
+- 流动性提取费用：对费用收入施加惩罚和/或进行再分配
+
+## 核心库
+
+`PoolManager` 将大部分算术运算和状态处理委托给 `v4-core` 中的一组库。分析 tick、价格、delta 和 hook 权限时，v4 集成会用到这些合约。
+
+| 库 | 功能 |
+| --- | --- |
+| [TickMath](https://github.com/Uniswap/v4-core/blob/main/src/libraries/TickMath.sol) | 根据 tick 计算平方根价格，或根据平方根价格计算 tick |
+| [SqrtPriceMath](https://github.com/Uniswap/v4-core/blob/main/src/libraries/SqrtPriceMath.sol) | 基于 Q64.96 平方根价格和流动性的价格与数量函数 |
+| [SwapMath](https://github.com/Uniswap/v4-core/blob/main/src/libraries/SwapMath.sol) | 计算单个 tick 范围内的兑换结果 |
+| [Pool](https://github.com/Uniswap/v4-core/blob/main/src/libraries/Pool.sol) | 可对池执行的所有操作 |
+| [Position](https://github.com/Uniswap/v4-core/blob/main/src/libraries/Position.sol) | 按所有者和 tick 范围索引的头寸状态 |
+| [CurrencyDelta](https://github.com/Uniswap/v4-core/blob/main/src/libraries/CurrencyDelta.sol) | 在瞬态存储中记录调用方的货币 delta，是闪电记账的基础 |
+| [TransientStateLibrary](https://github.com/Uniswap/v4-core/blob/main/src/libraries/TransientStateLibrary.sol) | 读取管理器在锁定期间维护的瞬态状态 |
+| [ProtocolFeeLibrary](https://github.com/Uniswap/v4-core/blob/main/src/libraries/ProtocolFeeLibrary.sol) | 打包并读取每个兑换方向的协议费用 |
+| [FullMath](https://github.com/Uniswap/v4-core/blob/main/src/libraries/FullMath.sol) | 执行 512 位乘法和除法，避免精度损失 |
+| [LiquidityMath](https://github.com/Uniswap/v4-core/blob/main/src/libraries/LiquidityMath.sol) | 将有符号流动性 delta 加到流动性上 |
+| [TickBitmap](https://github.com/Uniswap/v4-core/blob/main/src/libraries/TickBitmap.sol) | 以紧凑格式记录已初始化的 tick |
+
+其中三个库各自有独立页面，而没有列在此表中，因为它们承载的是概念而非算术功能：[Hooks](/docs/protocols/v4/concepts/hooks)、[LPFeeLibrary](/docs/protocols/v4/concepts/dynamic-fees) 和 [StateLibrary](/docs/protocols/v4/guides/state-view)。
+
+此外还有数值和编码辅助库：`BitMath`、`FixedPoint96`、`FixedPoint128`、`SafeCast`、`UnsafeMath`、`CustomRevert`、`ParseBytes`、`Lock`、`NonzeroDeltaCount` 和 `CurrencyReserves`。
+
+每个库的每个函数都带有 NatSpec 注释，因此源代码就是参考资料。
+
+<Callout title="">
+源代码：[src/libraries/](https://github.com/Uniswap/v4-core/tree/main/src/libraries)
+</Callout>

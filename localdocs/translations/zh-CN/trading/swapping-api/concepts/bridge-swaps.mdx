@@ -1,0 +1,309 @@
+---
+title: 桥接兑换
+sidebarTitle: 桥接兑换
+description: 通过桥接提供方和 Uniswap Universal Router，从一次存入开始完成结算的跨链兑换。
+---
+
+桥接兑换是一种从一次存入开始的跨链交易。Uniswap API 会在 `/quote` 响应中返回 `"routing": "BRIDGE_SWAP"`。Relay 负责桥接资金，Uniswap Universal Router 则在桥接的一侧执行兑换：
+
+- **买入：**先桥接输入代币，然后在目标链上将其兑换为输出代币。例如，将 Base 上的 USDC 兑换为 Arbitrum 上的 ARB。
+- **卖出：**先在来源链上将输入代币兑换为可桥接代币，然后进行桥接。例如，将 Base 上的 cbBTC 兑换为 Arbitrum 上的 USDC。
+
+由 API 选择交易方向。如果输入代币是 ERC-20 代币，且桥接会将它带到目标链，则交易属于买入；因此，将 Base 上的 WETH 兑换为 Arbitrum 上的 USDC 也属于买入。其他情况均为卖出。
+
+桥接兑换是与[链式操作](/docs/trading/swapping-api/concepts/chained-actions)不同的产品。它不需要创建或推进计划：报价中包含兑换方发起交易所需的全部信息。两种方式的比较请参阅[跨链兑换](/docs/trading/swapping-api/concepts/cross-chain-swaps)。
+
+## 集成步骤
+
+1. **请求报价。**使用启用标头，并在 `bridgeProviders` 中包含 `RELAY` 调用 `/quote`。如果使用 EIP-7702 钱包，还要发送 `walletExecutionContext`（参阅 [EIP-7702 钱包](#eip-7702-wallets)）。参阅[请求桥接兑换](#requesting-a-bridge-swap)。
+2. **读取报价。**向用户显示 `quote.output.amount` 作为预期结果，并显示 `quote.output.minimumAmount` 作为保证的最低金额。使用[集成方费用](#integrator-fees)时，这两个值都已扣除费用。参阅[报价](#the-quote)。
+3. **开始交易。**执行 `quote.deposit`：普通钱包发送一笔交易，EIP-7702 钱包发送一个原子批次。参阅[买入](#buys)和 [EIP-7702 钱包](#eip-7702-wallets)。
+4. **跟踪交易。**使用交易哈希轮询 `GET /swaps`，直到桥接提供方完成交易。参阅[跟踪桥接兑换](#tracking-a-bridge-swap)。
+
+| 钱包 | 买入 | 卖出 |
+| --- | --- | --- |
+| 普通钱包（EOA） | `TRANSACTION`：如有需要先授权，然后发送存入交易 | 不支持 |
+| 在 `walletExecutionContext` 中声明的 EIP-7702 钱包 | `BATCH`：一个包含授权的原子批次 | `BATCH`：一个包含授权、兑换和存入的原子批次 |
+
+## 请求桥接兑换
+
+桥接兑换需要选择启用。在 `/quote` 请求中同时发送以下两项：
+
+- `x-bridge-swap-enabled: true` 标头
+- 在 `bridgeProviders` 中指定 `RELAY`（参阅[桥接提供方](/docs/trading/swapping-api/start-building/integration-guide#bridge-providers)）
+
+```bash
+curl -X POST https://trade-api.gateway.uniswap.org/v1/quote \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -H "x-bridge-swap-enabled: true" \
+  -d '{
+    "type": "EXACT_INPUT",
+    "amount": "10000000",
+    "tokenInChainId": 8453,
+    "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "tokenOutChainId": 42161,
+    "tokenOut": "0x912CE59144191C1204E64559FE8253a0e49E6548",
+    "swapper": "0x...",
+    "bridgeProviders": ["RELAY"]
+  }'
+```
+
+此示例从普通钱包开始，使用 Base 上的 10 USDC 在 Arbitrum 上买入 ARB。卖出时，应交换代币和链 ID，将 `amount` 设为新输入代币的最小单位金额，并添加 `walletExecutionContext`（参阅 [EIP-7702 钱包](#eip-7702-wallets)）。
+
+- `type` 必须为 `EXACT_INPUT`。
+- `amount` 以输入代币的最小单位计。USDC 有 6 位小数，因此 `10000000` 表示 10 USDC。
+- `recipient` 为可选字段，默认值为 `swapper`。该地址会在目标链上收到输出代币。
+- `slippageTolerance` 为可选字段，单位是百分比：`0.5` 表示 0.5%。
+- `integratorFees` 为可选字段。参阅[集成方费用](#integrator-fees)。
+- 请求的 `amount` 不应超过兑换方持有的数量。参阅[错误](#errors)。
+
+使用该标头时，即使桥接兑换无法处理交易，请求也绝不会返回 `CHAINED` 报价，因此不要在想要获取[链式报价](/docs/trading/swapping-api/concepts/chained-actions)的请求中发送此标头。直接桥接能够处理的交易对（两条链上的相同代币，或 USDC 和 USDC.e 这样的同一代币系列）永远不会作为 `BRIDGE_SWAP` 报价返回。它可能会作为 `bridgeProviders` 中某个提供方的 `BRIDGE` 报价返回。标头值不区分大小写。不发送标头或标头值不是 `true` 时，API 永远不会返回 `BRIDGE_SWAP`，其他行为也不会改变。
+
+## 报价
+
+桥接兑换报价会列出兑换方、两条链、输入和输出以及桥接提供方。精简示例如下：
+
+```json
+{
+  "routing": "BRIDGE_SWAP",
+  "quote": {
+    "quoteId": "<uuid>",
+    "chainId": 8453,
+    "destinationChainId": 42161,
+    "swapper": "0x...",
+    "provider": "RELAY",
+    "input": { "token": "0x8335...2913", "amount": "10000000" },
+    "output": {
+      "token": "0x912C...6548",
+      "amount": "<expected ARB>",
+      "minimumAmount": "<guaranteed ARB>",
+      "recipient": "0x..."
+    },
+    "estimatedFillTimeMs": 4000,
+    "deposit": { "type": "TRANSACTION", "approvalSpender": "0x...", "transaction": { "to": "0x...", "data": "0x...", "value": "0x0" } }
+  }
+}
+```
+
+- `quote.output.amount` 是预期输出；`quote.output.minimumAmount` 是接收方在目标链上收到的最低金额。两者都以输出代币的最小单位计。
+- `quote.estimatedFillTimeMs` 是桥接提供方估算的交易完成时间，单位为毫秒。
+- `quote.chainId` 是来源链，存入交易会在该链上执行。
+
+只要请求设置了 `slippageTolerance`（包括设为 `0`），兑换就会使用该值。如果未设置，兑换会根据执行链使用固定默认值：Ethereum、Avalanche、BNB 和 Monad 上为 0.5%，其他链上为 2.5%。`autoSlippage` 不适用。`quote.output.minimumAmount` 会反映该滑点。买入的最低金额除计入滑点外，还会为桥接提供方在目标链上执行兑换的预估费用留出余量，其中包括该兑换的 gas。如果提供方收费更高，差额将由滑点吸收。
+
+`quote.deposit` 通过 `type` 告诉兑换方如何开始交易：
+
+| `deposit.type` | 返回条件 | 处理方式 |
+| --- | --- | --- |
+| `TRANSACTION` | 普通钱包买入：请求未在来源链上将钱包[声明为 EIP-7702 钱包](#eip-7702-wallets)时适用 | 如果设置了 `approvalSpender`，且兑换方对它的授权额度低于输入金额，则至少授权输入金额（对 USDT 等代币参阅 [`TRANSACTION` 买入](#transaction-buys)）。然后发送 `transaction`。 |
+| `BATCH` | 卖出，以及从请求中声明为来源链上 EIP-7702 钱包的钱包买入 | 从兑换方钱包将 `calls` 作为一个原子批次执行，并为每个调用发送对应的 `value`。这些调用包含报价时交易所需的所有授权。 |
+
+<Callout title="BATCH 必须整体成功或整体回滚" type="warn">
+
+`BATCH` 存入中的所有调用必须作为一个整体批次执行，任何调用失败时都要整体回滚：使用不带 try 或可回滚模式的 EIP-7702 批次，或使用 `atomicRequired: true` 的 `wallet_sendCalls`。绝不要将它们拆成多笔交易发送。卖出时，在这些调用执行期间，兑换输出会暂存在桥接提供方的路由器中，任何人都可以取走。
+
+</Callout>
+
+只有普通钱包买入可能需要兑换方授权。`BATCH` 永远不需要。务必根据 `deposit.type` 进行分流：即使你将某个钱包声明为 EIP-7702，它仍可能收到 `TRANSACTION`（参阅 [`BATCH` 买入](#batch-buys)）。
+
+## 集成方费用
+
+桥接兑换接受 `integratorFees`，限制与任何 [`/quote` 请求](/docs/trading/swapping-api/faqs#fees)相同：最多 4 个条目，每个接收方只能出现一次，合计最多 500 bips。费用以桥接代币支付，并在执行兑换的链上收取，绝不会以输出代币收取：
+
+- **买入：**在目标链上，从桥接交付的金额中先扣费用，再兑换。例如，在 Arbitrum 上买入 ARB、在 Base 上使用 USDC 时，费用以 Arbitrum 上的 USDC 支付。
+- **卖出：**在来源链上，从兑换输出中先扣费用，再桥接。例如，在 Base 上将 cbBTC 卖成 Arbitrum 上的 USDC 时，费用以 Base 上的 USDC 支付。
+
+API 只会检查每个费用接收方是否为有效地址，因此请确保该地址能在对应链上接收相应代币。
+
+存入交易已经支付费用，无需额外发送。带费用的报价会添加 `aggregatedOutputs`：首先是接收方的份额，然后按请求顺序为每项费用各添加一个 `fee: "INTEGRATOR"` 的份额。以下是包含一个 25 bip 费用的卖出报价精简示例：
+
+```json
+{
+  "output": {
+    "token": "0xaf88...5831",
+    "amount": "<expected USDC on Arbitrum, after fees>",
+    "minimumAmount": "<guaranteed USDC on Arbitrum, after fees>",
+    "recipient": "0x..."
+  },
+  "aggregatedOutputs": [
+    { "token": "0xaf88...5831", "amount": "<same as output.amount>", "minAmount": "<same as output.minimumAmount>", "recipient": "0x...", "bps": 9975 },
+    { "token": "0x8335...2913", "amount": "<expected fee in USDC on Base>", "minAmount": "<guaranteed fee>", "recipient": "0x<fee recipient>", "bps": 25, "fee": "INTEGRATOR" }
+  ]
+}
+```
+
+- `quote.output.amount` 和 `quote.output.minimumAmount` 是接收方扣费后得到的金额。经典兑换中的 `output.amount` 是扣费前金额，因此不要在此处沿用经典费用计算方式。
+- 费用份额的 `amount` 是从中支付费用的预期金额所对应的份额，`minAmount` 则是保证金额所对应的份额。
+- 费用份额没有 `chainId`。其 `token` 是支付费用的链上桥接代币；它可能与另一条链上某代币的地址相同（例如 OP Stack 链上的 WETH）。
+- 接收方份额会重复列出 `output`。其 `bps` 是扣除费用后剩余的比例。
+- 可选端点会按报价 `/quote` 所签发的数据提供费用，并忽略你发送回去的 `aggregatedOutputs`。
+
+桥接兑换不会为了返回报价而省略费用。无法支付费用时，不会返回 `BRIDGE_SWAP` 报价；如果其他方式也没有返回结果，404 的 `errorCode` 将为 `NoRouteFoundError`，`detail` 为 "This bridge route cannot deliver the requested integratorFees."。当用于支付费用的 Universal Router 版本早于 2.1.1 时，就会出现这种情况：
+
+- **买入：**由目标链的默认路由器支付费用，`x-universal-router-version` 不会改变这一点。使用费用买入 zkSync 上的代币时，由于该链的路由器为 2.0，因此不会获得桥接兑换。
+- **卖出：**由来源链的路由器支付费用：若设置了 `x-universal-router-version`，则使用其指定的版本；否则使用该链的默认版本。使用费用从 zkSync 卖出时不会获得桥接兑换，发送 `x-universal-router-version: 2.0` 时也不会获得桥接兑换。
+
+## 端点
+
+你只需要 `/quote` 端点。直接执行其响应中的 `deposit`。下方其他端点（`/check_approval`、`/swap` 和 `/swap_7702`）均为可选项：它们会以另一种形式返回已签发报价的存入交易或相应授权，而不会重新获取报价。
+
+| 端点 | `TRANSACTION`（普通钱包买入） | `BATCH`（卖出或 EIP-7702 钱包买入） |
+| --- | --- | --- |
+| `/quote` | 返回开始交易所需的全部信息：`deposit.transaction`；输入为 ERC-20 时还会返回需要授权的合约 `approvalSpender` | 返回开始交易所需的全部信息：`deposit.calls`，其中包含所有所需授权 |
+| `/check_approval` | 可选：授权额度不足时，返回对 `approvalSpender` 的无限额度授权 | 400：该批次已包含授权 |
+| `/swap` | 可选：以交易形式返回相同的存入交易 | 400：请执行批次，或使用 `/swap_7702` |
+| `/swap_7702` | 可选：将所需授权和存入交易作为一个批次返回 | 可选：返回已为 Uniswap 委托合约编码的批次，并根据兑换方当前授权额度重新构建授权 |
+| 其他 `/swap_*` 端点 | 400 | 400 |
+
+如果使用可选端点，请原样传入报价。对于无法处理的报价，它们会返回 400，`detail` 为以下值之一：
+
+| `detail` | 原因 |
+| --- | --- |
+| "Bridge provider quote expired or unknown; request a new quote" | 报价已超过 15 分钟，或 `/quote` 未签发该 `quoteId` |
+| "Bridge swap quote does not match the quote /quote returned" | 报价中的交易信息（提供方、兑换方、链、代币、输入 `amount` 或接收方）已被更改 |
+
+请获取新报价后重试。
+
+## 买入
+
+普通钱包买入会返回 `TRANSACTION` 类型的存入交易。请求将钱包[声明为来源链上的 EIP-7702 钱包](#eip-7702-wallets)时，买入会返回 `BATCH`。
+
+### `TRANSACTION` 买入
+
+这是唯一一种兑换方可能需要进行授权的情况。存入交易通过 `approvalSpender` 使用输入代币。执行步骤如下：
+
+1. 读取兑换方对输入代币的 `approvalSpender` 授权额度。如果低于输入金额，请至少授权该金额给 `approvalSpender`。某些代币（例如 Ethereum 上的 USDT）在非零授权额度发生变化时会回滚授权操作，因此除非当前额度已经为 0，否则请先将其设为 0。你可以自行构建这些交易。也可以将报价放入请求的 `quote` 字段并调用 `/check_approval`：作为便利方式，它会在 `approval` 中返回对同一合约的无限额度授权，需要重置额度时还会在 `cancel` 中返回重置交易；如果额度已经足够，则两者都不会返回。
+2. 发送 `deposit.transaction`。
+
+普通钱包只能买入。卖出需要使用 [EIP-7702 钱包](#eip-7702-wallets)。
+
+### `BATCH` 买入
+
+请求将钱包声明为来源链上的 EIP-7702 钱包时，买入会返回 `BATCH`。批次调用已经包含存入交易所需的授权，因此兑换方无需再授权。`calls` 按以下顺序排列：
+
+1. 对要求先重置的代币（例如 Ethereum 上的 USDT），将授权额度重置为 0。
+2. 对存入交易的目标合约进行无限额度授权，与普通钱包买入通过 `/check_approval` 返回的授权相同。
+3. 存入交易。
+
+只有在报价时钱包授权额度低于输入金额或无法读取额度时，才会包含前两个调用；只有当前授权额度不为 0 时，才会包含重置调用。将这些调用作为一个原子批次执行。如果报价后授权额度降低，请重新获取报价。委托给 Uniswap 委托合约的钱包可以改为将请求发送到 `/swap_7702`，该端点会根据当前额度重新构建授权。批次买入调用 `/swap` 和 `/check_approval` 会返回 400。
+
+如果 API 无法读取钱包的委托信息，买入会改为返回 `TRANSACTION`。
+
+## EIP-7702 钱包
+
+卖出和批次买入需要使用在来源链上具有 EIP-7702 委托的兑换方钱包，例如升级为智能账户的嵌入式钱包。`/quote` 请求必须通过 `walletExecutionContext` 声明该钱包。以下示例在 Arbitrum 上卖出 5 ARB，换成 Base 上的 USDC：
+
+```json
+{
+  "type": "EXACT_INPUT",
+  "amount": "5000000000000000000",
+  "tokenInChainId": 42161,
+  "tokenIn": "0x912CE59144191C1204E64559FE8253a0e49E6548",
+  "tokenOutChainId": 8453,
+  "tokenOut": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "swapper": "0x...",
+  "bridgeProviders": ["RELAY"],
+  "walletExecutionContext": {
+    "scopes": {
+      "eip155:0": {
+        "accounts": ["0x..."],
+        "chains": ["eip155:0"],
+        "methods": ["eth_sendTransaction"],
+        "capabilities": {},
+        "clientContext": {
+          "directPrivateKeyAccess": true,
+          "nextEvmUpgradeAddress": "0x..."
+        }
+      }
+    }
+  }
+}
+```
+
+| 字段 | 应发送的值 |
+| --- | --- |
+| scope 键 | `eip155:0` 覆盖所有来源链。也可以使用 `eip155:42161` 这样的按链键，但每条来源链都需要一个 scope。如果两者都存在，则使用来源链对应的 scope。 |
+| `accounts` | 兑换方钱包。 |
+| `methods` | 至少包含一种方法，例如 `eth_sendTransaction`。 |
+| `clientContext.directPrivateKeyAccess` | `true`。只有设为此值后，API 才会将钱包视为 EIP-7702 钱包。 |
+| `clientContext.nextEvmUpgradeAddress` | 钱包委托到的合约，即其 EIP-7702 授权中指定的地址。对钱包调用 `eth_getCode` 会返回 `0xef0100` 后接此地址。 |
+
+始终发送 `nextEvmUpgradeAddress`，并且只在钱包具有委托时发送：API 会直接采用你提供的值而不进行链上验证，因此未委托的钱包会收到无法执行的 `BATCH` 买入。不发送该值时，API 会在链上读取钱包的委托，并且只把委托给 Uniswap 委托合约的情况计入。若不存在来源链或 `eip155:0` 的 scope，钱包会被视为 EOA。无论是哪种情况，卖出都不会获得 `BRIDGE_SWAP` 报价，而买入会返回 `TRANSACTION`。
+
+只要钱包能将调用作为一个原子批次执行，任何委托合约都可以使用。
+
+### 运行批次
+
+按顺序执行报价中的 `deposit.calls`，并作为兑换方钱包发起的一笔交易发送；任何调用失败时必须整体回滚。绝不要逐个发送。
+
+- **EIP-5792 钱包：**使用 `atomicRequired: true` 调用 `wallet_sendCalls`。每个调用的 `to`、`data` 和 `value` 都要原样传入（`value` 已经是十六进制格式）：
+
+```json
+{
+  "method": "wallet_sendCalls",
+  "params": [{
+    "version": "2.0.0",
+    "chainId": "0xa4b1",
+    "from": "0x...",
+    "atomicRequired": true,
+    "calls": [
+      { "to": "0x...", "data": "0x...", "value": "0x0" }
+    ]
+  }]
+}
+```
+
+- **其他 EIP-7702 钱包：**调用钱包上委托合约本身的批次函数，不使用 try 或可回滚模式。
+- **委托给 Uniswap 委托合约的钱包：**可选的 `/swap_7702` 端点会返回已为该合约的 `execute` 编码的批次。
+
+要[跟踪交易](#tracking-a-bridge-swap)，请使用执行该批次的交易哈希。使用 `wallet_sendCalls` 时，从 `wallet_getCallsStatus` 返回的回执中读取哈希。
+
+### 卖出
+
+卖出的 `BATCH` 会按顺序执行兑换所需的所有授权、兑换和存入交易，因此兑换方无需再授权。与买入一样，其中的授权基于报价时钱包的授权额度。如果报价后授权额度降低，批次会回滚且不会转移资产：请重新获取报价。委托给 Uniswap 委托合约的钱包可以改为将请求发送到 `/swap_7702`，该端点会根据当前额度重新构建授权。
+
+卖出的来源代币也可以是该链的原生代币，例如将 Base 上的 ETH 换成 Arbitrum 上的 USDC。其 `BATCH` 不包含授权，兑换调用会在 `value` 中携带 ETH。
+
+## 跟踪桥接兑换
+
+发送存入交易后，使用存入交易哈希填入 `txHashes`，并将来源链填入 `chainId`，轮询 [`GET /swaps`](/docs/api-reference/get_swaps)。对于 `BATCH`，应使用执行该批次的交易哈希。存入交易上链之前，API 会报告 `swapType: CLASSIC`；存入交易回滚时仍会报告 `CLASSIC`，状态为 `FAILED`。存入交易上链后，API 会将其报告为 `swapType: BRIDGE`，并继续跟踪直至目标链成交。只有 `swapType` 为 `BRIDGE` 时，才将 `SUCCESS` 视为已成交：
+
+| `status` | 含义 |
+| --- | --- |
+| `PENDING` | 存入交易尚未上链，或桥接提供方尚未完成交易。继续轮询。 |
+| `SUCCESS` | 桥接提供方已在目标链完成交易。对于买入，该成交还包含目标链兑换。 |
+| `EXPIRED` | 桥接提供方不会完成存入交易：它已退款，或请求失败。 |
+| `FAILED` | 存入交易在来源链上回滚，因此没有发生桥接。 |
+| `NOT_FOUND` | API 目前还无法在来源链上找到该交易。 |
+
+桥接提供方报告成交后，`SUCCESS` 还会包含目标链上的成交交易 `fillTxHash`，以及该链的 `fillChainId`。
+
+## 错误
+
+没有任何路由能处理请求时，`/quote` 会返回 404，`errorCode` 会说明原因。桥接兑换新增的错误如下，其他常见错误参阅[常见错误](/docs/trading/swapping-api/common-errors#404-no-quotes-available)：
+
+| `errorCode` | 桥接兑换出错原因 | 处理方法 |
+| --- | --- | --- |
+| `QuoteAmountTooLowError` | 金额过小：桥接提供方拒绝该金额；或在买入时，它在目标链执行兑换的预估费用超过桥接到账金额的 5% | 请求更大金额的报价 |
+| `NoRouteFoundError` | 桥接提供方或兑换没有可用路由；`bridgeProviders` 列出了提供方但不含 `RELAY`；桥接提供方收费超过小额买入的滑点可承受范围；或报价[无法支付集成方费用](#integrator-fees)（参阅 `detail`） | 不要原样重试 |
+| `UpstreamTimeoutError` | 桥接提供方或路由超时或失败 | 采用退避方式重试 |
+
+达到费用上限的最小买入金额会随目标链 gas 价格变化。根据近期价格，向大多数链买入的金额约为 5 美元或更低；向 Linea 买入约为 5 至 15 美元；向 Ethereum 买入约为 8 至 20 美元。Zora 在默认滑点下的金额为 20 至 40 美元，与 gas 价格无关：桥接提供方会收取较高的固定费用以在该链上执行兑换，滑点无法覆盖该费用的买入会返回 `NoRouteFoundError`。提高 `slippageTolerance` 会降低该金额。
+
+对于买入，如果兑换方已授权桥接提供方，但输入代币持有量低于 `amount`，`/quote` 可能会返回 404 `NoRouteFoundError`，而不是报价。请为钱包充值，或请求较小金额的报价。
+
+## 不支持的请求
+
+以下请求不会获得 `BRIDGE_SWAP` 报价。其他路由仍可能处理这些请求；如果也没有其他路由可用，`/quote` 会返回 404。
+
+- **精确输出：**`type: EXACT_OUTPUT` 的请求。
+- **没有可桥接的代币：**买入的输入代币或卖出的输出代币必须是桥接服务可在两条链之间转移的代币：USDC 或 USDC.e 等变体、Tempo 上的 pathUSD、Robinhood 上的 USDG、Ethereum 与 Robinhood 之间的 USDG、USDT、DAI、WETH 或 WBTC。
+- **桥接提供方不服务的链：**来源链或目标链为 X Layer、Celo，或[支持的链](/docs/trading/swapping-api/supported-chains)中列出的测试网。
+- **没有 Uniswap AMM 协议：**请求中的 `protocols` 没有列出 `V2`、`V3` 或 `V4`。省略 `protocols` 即可使用默认设置。
+- **原生代币：**买入时桥接代币会以目标链原生代币的形式到账；卖出时来源链上的桥接代币是该链的原生代币；或原生代币卖出只能执行包装（例如将 Base 上的 ETH 兑换为 Arbitrum 上的 WETH）。此处 Arc 上的 USDC 计为 ERC-20，因此支持买入到 Arc。
+- **金额极小的买入：**桥接提供方在目标链执行兑换的预估费用超过桥接到账金额的 5%（参阅[错误](#errors)）。
+- **未使用 EIP-7702 钱包的卖出：**卖出必须使用按 [EIP-7702 钱包](#eip-7702-wallets)中所述方式声明的钱包。
+
+桥接兑换始终不提供 gas 代付。存入交易的 gas 由兑换方支付。

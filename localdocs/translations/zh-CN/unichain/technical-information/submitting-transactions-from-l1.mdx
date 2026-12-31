@@ -1,0 +1,114 @@
+---
+title: 从 L1 提交交易
+description: 使用 Optimism Portal 合约，将交易从以太坊 L1 提交到 Unichain。
+---
+
+## 通过 L1 交易提取 ETH
+
+在 OP Stack 上从 L1 发起 L2 提款分为三个步骤：
+
+1. 在 L2 上发起提款（通过 L1 存款交易，或直接在 L2 上发起）。
+2. 将提款中继到 L1。
+   - 在 L2 上发生提款且 L1 上提出 output 后，即可执行此步骤。
+   - 此步骤可在 L2 上发起提款后约 1 小时内执行。
+3. 在 L1 上完成提款。
+   - 由于 OP Stack 的故障挑战期，此步骤必须在中继完成至少 7 天后才能执行。
+
+## Unichain 合约地址
+
+```bash
+PORTAL_ADDR=0x0bd48f6B86a26D3a217d0Fa6FfE2B491B956A7a2
+DGF_ADDRESS=0x2F12d621a16e2d3285929C9996f478508951dFe4
+```
+
+
+
+## 从 L1 发起提款
+
+在命令行中调用 L1 上的 Optimism Portal Proxy，创建一笔 L2 存款交易。该 L2 交易会将 ETH 发送到 `L2ToL1Messenger` 合约，以发起提款。你最多可以提取 L2 上的全部余额（使用 `cast balance $ADDR -r $L2_RPC_URL` 获取 L2 上的 ETH 余额）。
+
+```bash
+cast send $PORTAL_ADDR \
+    "depositTransaction(address _to, uint256 _value, uint64 _gasLimit,bool _isCreation,bytes memory _data)" \
+    0x4200000000000000000000000000000000000016 \
+    $AMOUNT_IN_WEI_TO_WITHDRAW \
+    300000 \
+    false \
+    0x --private-key=$PK
+```
+
+存款交易在 L1 上完成后，获取对应的 L2 交易哈希：
+
+```bash
+git clone https://github.com/ethereum-optimism/optimism
+cd optimism/op-chain-ops/cmd
+
+# Run the following command to get your L2 deposit tx hash
+go run ./deposit-hash -rpc https://eth.merkle.io -tx $L1_DEPOSIT_TX_HASH
+```
+
+## 将提款从 L2 中继到 L1
+
+此步骤会在 L1 上发起提款。执行此步骤前，必须有提议者提出一个包含该提款的 output。提议大约每小时进行一次。
+
+```bash
+git clone https://github.com/base/withdrawer
+cd withdrawer
+
+export L2_TX_HASH=... # Take from the deposit-hash command
+export L1_RPC=https://eth.merkle.io
+export L2_RPC=https://mainnet.unichain.org
+PORTAL_ADDR=0x0bd48f6B86a26D3a217d0Fa6FfE2B491B956A7a2
+DGF_ADDRESS=0x2F12d621a16e2d3285929C9996f478508951dFe4
+export PK=... # L1 private key. Can also use a ledger.
+
+go run main.go --withdrawal $L2_TX_HASH --rpc=$L1_RPC --fault-proofs --l2-rpc=$L2_RPC --portal-address=$PORTAL_ADDR --dgf-address=$DGF_ADDRESS --private-key=$PK --network=op-mainnet
+```
+
+## 完成 L1 提款
+
+7 天后，再次运行 withdrawer 命令以完成提款。
+
+```bash
+cd withdrawer
+
+export L2_TX_HASH=... # Take from the deposit-hash command
+export L1_RPC=https://eth.merkle.io
+export L2_RPC=https://mainnet.unichain.org
+PORTAL_ADDR=0x0bd48f6B86a26D3a217d0Fa6FfE2B491B956A7a2
+DGF_ADDRESS=0x2F12d621a16e2d3285929C9996f478508951dFe4
+export PK=... # L1 private key. Can also use a ledger.
+
+go run main.go --withdrawal $L2_TX_HASH --rpc=$L1_RPC --fault-proofs --l2-rpc=$L2_RPC --portal-address=$PORTAL_ADDR --dgf-address=$DGF_ADDRESS --private-key=$PK --network=op-mainnet
+```
+
+## 从 L1 提交任意交易
+
+你可以通过存款交易在 L2 上执行任意合约调用（例如兑换）。要在 L2 上创建存款交易，请调用 Optimism Portal Proxy 合约：
+
+```bash
+cast send $PORTAL_ADDR \
+    "depositTransaction(address _to, uint256 _value, uint64 _gasLimit,bool _isCreation,bytes memory _data)" \
+    $TO $VALUE $GAS_LIMIT false $CALLDATA \
+    --rpc-url $L1_RPC_URL \
+    --private-key # or other cast wallet options
+```
+
+例如，要使用此方法在 L2 上的 Uniswap v2 池分叉上进行兑换，可以：
+
+1. 使用 Uniswap v2 SDK 生成兑换所需的 calldata（参阅[此处的文档](/docs/sdks/v2/guides/swapping)）
+2. 将第 1 步生成的 calldata 提交到 v2 池分叉的 `$DEX_ADDRESS`：
+
+    ```bash
+    cast send $PORTAL_ADDR \
+        "depositTransaction(address _to, uint256 _value, uint64 _gasLimit,bool _isCreation,bytes memory _data)" \
+        $DEX_ADDRESS \
+        0 \
+        $GAS_LIMIT \
+        false \
+        $CALLDATA \
+        --rpc-url $L1_RPC_URL \
+        --private-key # or other cast wallet options
+    ```
+
+3. 如果你使用此方法在 L2 上兑换回 ETH，可以使用上文所述的方法提取兑换得到的 ETH。

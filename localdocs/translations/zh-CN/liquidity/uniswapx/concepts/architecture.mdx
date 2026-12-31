@@ -1,0 +1,52 @@
+---
+title: UniswapX 架构
+sidebarTitle: 架构
+description: 了解 UniswapX Reactor、填充合约和直接填充，以及各类当前订单由哪个 Reactor 结算。
+---
+
+![UniswapX 架构图，展示 Reactor、填充合约与订单结算之间的关系](./images/UniswapX.png)
+
+## Reactor
+
+订单 Reactor 用于_结算_ UniswapX 订单。它们会验证特定订单类型、解析输入和输出、根据填充方策略执行，并验证订单是否履行。
+
+Reactor 按以下步骤处理订单：
+- 验证订单
+- 将订单解析为输入和输出
+- 使用 `Permit2` 和 `permitWitnessTransferFrom`（以订单作为 witness）将输入代币从兑换方转入填充合约
+- 在填充合约上调用 `reactorCallback`
+- 验证输出代币是否已发送给接收方
+
+Reactor 实现了 [IReactor](https://github.com/Uniswap/UniswapX/blob/main/src/interfaces/IReactor.sol) 接口。该接口抽象了订单规范的具体细节，因此不同 Reactor 实现可以使用不同订单格式，同时共享同一接口，便于填充方共享基础设施并扩展功能。
+
+当前负责结算订单的 Reactor：
+
+| Reactor | 说明 |
+|---|---|
+| [`V2DutchOrderReactor`](https://github.com/Uniswap/UniswapX/blob/main/src/reactors/V2DutchOrderReactor.sol) | 结算以太坊上的荷兰式订单（`Dutch_V2`），独占期和价格衰减按区块时间戳计算 |
+| [`V3DutchOrderReactor`](https://github.com/Uniswap/UniswapX/blob/main/src/reactors/V3DutchOrderReactor.sol) | 结算其他所有 UniswapX 链上的荷兰式订单（`Dutch_V3`），独占期和价格衰减按区块编号计算 |
+| [`ExclusiveDutchOrderReactor`](https://github.com/Uniswap/UniswapX/blob/main/src/reactors/ExclusiveDutchOrderReactor.sol) | 结算以太坊限价订单，使用原始荷兰式订单格式（`Dutch`） |
+
+代码库中还包含不再结算新订单的 Reactor：`PriorityOrderReactor`（优先级拍卖已停止），以及 Uniswap API 和界面不会使用的 `DutchOrderReactor` 和 `LimitOrderReactor`。
+
+## 填充合约
+
+订单填充合约用于_填充_ UniswapX 订单。它们定义填充方履行订单的策略，并由 Reactor 通过 `reactorCallback` 调用。
+
+[UniswapX 代码库](https://github.com/Uniswap/UniswapX)提供了填充合约示例实现：
+
+| 合约 | 说明 |
+|---|---|
+| [`SwapRouter02Executor`](https://github.com/Uniswap/UniswapX/blob/main/src/sample-executors/SwapRouter02Executor.sol) | 通过 `SwapRouter02` 路由器使用 Uniswap v2 和 Uniswap v3 填充订单 |
+| [`MultiFillerSwapRouter02Executor`](https://github.com/Uniswap/UniswapX/blob/main/src/sample-executors/MultiFillerSwapRouter02Executor.sol) | 与 `SwapRouter02Executor` 相同，但允许一组地址调用 |
+| [`UniversalRouterExecutor`](https://github.com/Uniswap/UniswapX/blob/main/src/sample-executors/UniversalRouterExecutor.sol) | 通过 Universal Router 填充订单 |
+
+有关填充方实现和运营指南，请参阅[填充方集成概览](/docs/liquidity/uniswapx/filling/overview)。
+
+## 直接填充
+
+填充方也可以使用手头资金直接填充，无需填充合约。先将输出代币授权给 Reactor，然后从填充地址调用 `execute` 或 `executeBatch`。Reactor 会将输入代币发送给 `msg.sender`，并从该地址提取输出代币，不会调用回调函数。
+
+<Callout type="info" title="">
+有关 UniswapX 协议的更多详情，请参阅 [UniswapX 白皮书](https://uniswap.org/whitepaper-uniswapx.pdf)和 [UniswapX 代码库](https://github.com/Uniswap/UniswapX)。
+</Callout>

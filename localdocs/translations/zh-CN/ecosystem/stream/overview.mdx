@@ -1,0 +1,113 @@
+---
+title: Stream 概览
+sidebarTitle: 概览
+description: 通过单个连接，以 WebSocket 实时流式传输 Uniswap 数据，例如代币价格。
+---
+
+Uniswap Stream 通过 WebSocket 推送实时数据。数据会发布到各个主题：建立一个连接，订阅所需主题，每条新消息发布后都会推送给你。你无需轮询。
+
+不同类型的数据各有对应主题，例如某条链上某个代币的价格；随着时间推移，也会添加新的主题类型。请参阅[所有主题](/docs/ecosystem/stream/all-topics/overview)，了解可用主题及其传输内容。
+
+<Callout title="在服务器端使用 API 密钥" type="info">
+
+大多数主题都需要凭据。连接时请使用与 Uniswap API 相同的 API 密钥，并在连接建立时通过 `x-api-key` 标头发送。请将密钥保存在服务器上，再将数据转发给自己的客户端；不要将密钥放入网页或应用中。
+
+</Callout>
+
+## 端点
+
+```
+wss://rpc.uniswap.org/stream
+```
+
+在 WebSocket 握手的 `x-api-key` 标头中发送 API 密钥。浏览器的 `WebSocket` 无法设置标头，因此请从服务器连接。
+
+## 连接并订阅
+
+以下步骤使用 `heartbeat` 主题。该主题每 100 毫秒发布一条消息，并且对所有连接开放，因此你可以端到端检查配置。
+
+<Steps>
+
+<Step>
+
+### 打开连接
+
+Stream 会通过 `welcome` 帧向每个连接问候。`auth` 表示接受的凭据：API 密钥对应 `key`，未提供密钥对应 `anon`。
+
+```json
+{ "op": "welcome", "conn": "c0ffee-1", "proto": 1, "auth": "key", "limits": { "topics": 500, "maxLifetimeS": 3600 } }
+```
+
+</Step>
+
+<Step>
+
+### 订阅
+
+发送包含整数 `id` 和要加入主题的 `subscribe` 消息。取消订阅主题时，发送相同格式的 `unsubscribe` 消息。
+
+```json
+{ "op": "subscribe", "id": 1, "topics": ["heartbeat"] }
+```
+
+Stream 会针对每条消息回复一个 `ack`，其中列出已接受和拒绝的主题；拒绝项会附带[错误](/docs/ecosystem/stream/concepts/connection-lifecycle#errors)代码：
+
+```json
+{ "op": "ack", "id": 1, "ok": ["heartbeat"], "err": [] }
+```
+
+默认情况下，订阅从下一条消息开始。保留历史记录的主题也可以从较早的消息开始：请参阅[历史记录与重放](/docs/ecosystem/stream/concepts/history-and-replay)。
+
+</Step>
+
+<Step>
+
+### 读取消息
+
+每条消息都是一个数据帧，没有 `op`：
+
+```json
+{
+  "t": "heartbeat",
+  "v": "1796774162806-0",
+  "pv": "1796774162707-0",
+  "pt": 1796774162806314,
+  "d": { "seq": 1080710, "sent_at_us": 1796774162806314, "clock_error": { "max_us": 55092, "estimated_us": 9 } }
+}
+```
+
+`t` 是主题，`d` 是负载，`v` 和 `pv` 用于确定消息在主题中的位置。请参阅[消息](/docs/ecosystem/stream/concepts/messages)。
+
+</Step>
+
+</Steps>
+
+你可以在终端中使用 [websocat](https://github.com/vi/websocat) 试用：
+
+```bash
+echo '{"op":"subscribe","id":1,"topics":["heartbeat"]}' \
+  | websocat -n -H 'x-api-key: YOUR_API_KEY' wss://rpc.uniswap.org/stream
+```
+
+## 限制
+
+| 限制 | 数值 |
+| --- | --- |
+| 每个连接的主题数 | 500 |
+| 每个连接发送的消息数 | 每分钟 600 条：约每秒 10 条；突发时最多可达 60 条。请在一条 `subscribe` 消息中添加多个主题，而不是每个主题发送一条。 |
+| 每个连接重放的历史帧数 | 每次最多 10,000 条尚未送达的消息 |
+| 连接生命周期 | 1 小时 ±10%（54 至 66 分钟）；Stream 会在 30 秒前通过 `reconnect` 帧通知 |
+| 你发送的消息大小 | 最多 64 KiB；超过上限会以 `message_too_big` 关闭连接 |
+| 客户端静默时间 | 60 秒后关闭连接。响应 Stream 的 ping 也算活动，WebSocket 库会替你处理。 |
+| 为慢速读取方排队的帧 | 每个连接 1,024 条；超过后会丢弃最早的帧，并通过 `dropped` 帧报告丢弃数量。若 5 秒内无法写入 socket，则以 `4008` 关闭。 |
+
+## 后续步骤
+
+- [消息](/docs/ecosystem/stream/concepts/messages)：你发送的帧和 Stream 返回的帧。
+- [主题](/docs/ecosystem/stream/concepts/topic)：主题的命名方式、订阅权限及其保留的历史记录。
+- [所有主题](/docs/ecosystem/stream/all-topics/overview)：面向集成开发者的 Stream 文档主题，以及每个主题的示例消息。
+- [历史记录与重放](/docs/ecosystem/stream/concepts/history-and-replay)：从较早的消息开始、重连后继续接收，以及修复消息缺口。
+- [连接生命周期](/docs/ecosystem/stream/concepts/connection-lifecycle)：控制帧、重连、关闭代码和错误代码。
+- [流式传输代币价格](/docs/ecosystem/stream/guides/token-price)：可打印实时价格的最小客户端。
+
+如需开发者支持，请通过 <HelpCenter topic="uniswap-api">帮助表单</HelpCenter>联系我们的团队。

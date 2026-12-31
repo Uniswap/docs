@@ -1,0 +1,68 @@
+---
+title: 收取 Uniswap v3 手续费
+sidebarTitle: 收取手续费
+description: 通过 NonfungiblePositionManager 流程收取 Uniswap v3 头寸累积的手续费。
+---
+
+- 继续本节之前，请先阅读[第一篇指南](/docs/protocols/v3/guides/managing-liquidity/getting-started)。
+
+- 对于这些流动性交互示例，合约必须持有流动性头寸 NFT。因此，如果示例函数中没有编写 NFT 存入流程，就假设合约已经持有该 NFT。
+
+若要收取某个所有者头寸的手续费，请从调用地址转入 NFT，在函数中将 NFT 的相关变量赋给局部变量，再将这些变量传给 `nonfungiblePositionManager` 并调用 `collect`。
+
+此函数会收取所有手续费并发送给 NFT 的原所有者，同时继续托管头寸 NFT。
+
+```solidity
+    /// @notice Collects the fees associated with provided liquidity
+    /// @dev The contract must hold the erc721 token before it can collect fees
+    /// @param tokenId The id of the erc721 token
+    /// @return amount0 The amount of fees collected in token0
+    /// @return amount1 The amount of fees collected in token1
+    function collectAllFees(uint256 tokenId) external returns (uint256 amount0, uint256 amount1) {
+        // Caller must own the ERC721 position
+        // Call to safeTransfer will trigger `onERC721Received` which must return the selector else transfer will fail
+        nonfungiblePositionManager.safeTransferFrom(msg.sender, address(this), tokenId);
+
+        // set amount0Max and amount1Max to uint256.max to collect all fees
+        // alternatively can set recipient to msg.sender and avoid another transaction in `sendToOwner`
+        INonfungiblePositionManager.CollectParams memory params =
+            INonfungiblePositionManager.CollectParams({
+                tokenId: tokenId,
+                recipient: address(this),
+                amount0Max: type(uint128).max,
+                amount1Max: type(uint128).max
+            });
+
+        (amount0, amount1) = nonfungiblePositionManager.collect(params);
+
+        // send collected feed back to owner
+        _sendToOwner(tokenId, amount0, amount1);
+    }
+```
+
+## 向调用地址发送手续费
+
+此内部辅助函数会将任何代币（手续费或头寸代币）发送给 NFT 的所有者。
+
+在 `_sendToOwner` 中，我们将上一个函数中已填入的应付手续费数量作为参数传给 `safeTransfer`，由它将手续费转给 `owner`。
+
+```solidity
+    /// @notice Transfers funds to owner of NFT
+    /// @param tokenId The id of the erc721
+    /// @param amount0 The amount of token0
+    /// @param amount1 The amount of token1
+    function _sendToOwner(
+        uint256 tokenId,
+        uint256 amount0,
+        uint256 amount1
+    ) internal {
+        // get owner of contract
+        address owner = deposits[tokenId].owner;
+
+        address token0 = deposits[tokenId].token0;
+        address token1 = deposits[tokenId].token1;
+        // send collected fees to owner
+        TransferHelper.safeTransfer(token0, owner, amount0);
+        TransferHelper.safeTransfer(token1, owner, amount1);
+    }
+```

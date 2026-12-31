@@ -1,0 +1,86 @@
+---
+title: 销毁头寸
+description: 销毁现有 Uniswap v4 流动性头寸并提取其底层资产。
+---
+
+## 背景
+
+要清算头寸，可以调用 _burn_ 功能。
+头寸中的资金将被提取，
+且底层代币的所有信息都会被清除。
+销毁头寸是流动性提供者
+退出的一种低成本方式。
+
+## 设置
+
+请参阅[设置指南](/docs/protocols/v4/guides/managing-liquidity/getting-started)
+
+## 指南
+
+以下是销毁头寸的分步指南。
+
+### 1. 导入并定义 `IPositionManager`
+
+```solidity
+import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
+
+// inside a contract, test, or foundry script:
+IPositionManager posm = IPositionManager(<address>);
+```
+
+### 2. 编码操作
+
+要销毁头寸，需要执行两个操作：
+
+* 销毁操作 - 完全清除头寸并提取资金
+* 提取代币对 - 将提取的资金发送给接收方
+
+```solidity
+import {Actions} from "v4-periphery/src/libraries/Actions.sol";
+
+bytes memory actions = abi.encodePacked(uint8(Actions.BURN_POSITION), uint8(Actions.TAKE_PAIR));
+```
+
+### 3. 编码参数
+
+```solidity
+bytes[] memory params = new bytes[](2);
+```
+
+`BURN_POSITION` 操作需要以下参数：
+
+| 参数         | 类型      | 说明                                                                   |
+|--------------|-----------|------------------------------------------------------------------------|
+| `tokenId`    | _uint256_ | 头寸标识符                                                             |
+| `amount0Min` | _uint128_ | msg.sender 预期收回的 currency0 流动性最小数量                    |
+| `amount1Min` | _uint128_ | msg.sender 预期收回的 currency1 流动性最小数量                    |
+| `hookData`   | _bytes_   | 将转发给 hook 函数的任意数据                                           |
+
+```solidity
+params[0] = abi.encode(tokenId, amount0Min, amount1Min, hookData);
+```
+
+`TAKE_PAIR` 操作需要以下参数：
+
+| 参数        | 类型       | 说明                  |
+|-------------|------------|-----------------------|
+| `currency0` | _Currency_ | 第一种代币            |
+| `currency1` | _Currency_ | 第二种代币            |
+| `recipient` | _address_  | 接收代币的地址        |
+
+```solidity
+params[1] = abi.encode(currency0, currency1, recipient);
+```
+
+### 4. 提交调用
+
+所有流动性操作的入口点都是 `modifyLiquidities()`。
+
+```solidity
+uint256 deadline = block.timestamp + 60;
+
+posm.modifyLiquidities(
+    abi.encode(actions, params),
+    deadline
+);
+```

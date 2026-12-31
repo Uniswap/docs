@@ -1,0 +1,217 @@
+---
+title: 链式操作集成指南
+sidebarTitle: 链式兑换指南
+description: 使用 Uniswap API 计划端点构建跨链兑换，包含 cURL 示例和完整执行流程。
+---
+
+本指南是[使用链式操作兑换](/docs/trading/swapping-api/concepts/chained-actions)的操作指南。当 [`/quote`](/docs/api-reference/aggregator_quote) 返回 `"routing": "CHAINED"` 时，你需要通过 `/plan` 端点，使用一个 `planId` 按顺序驱动一系列交易步骤。
+
+有关概念背景（计划、步骤、状态机和路由模式），请阅读[概念页面](/docs/trading/swapping-api/concepts/chained-actions)。如需将链式操作与单次存入的[桥接兑换](/docs/trading/swapping-api/concepts/bridge-swaps)进行比较，请参阅[跨链兑换](/docs/trading/swapping-api/concepts/cross-chain-swaps)。完整请求和响应架构请参阅 [API 参考](/docs/api-reference)。AI 构建工具可以使用完整的 OpenAPI Specification：[https://trade-api.gateway.uniswap.org/v1/api.json](https://trade-api.gateway.uniswap.org/v1/api.json)。
+
+## 端点
+
+| 端点 | 用途 |
+| --- | --- |
+| [`POST /plan`](/docs/api-reference/create_plan) | 根据 `CHAINED` 报价创建计划。返回 `planId` 和按顺序排列的步骤。 |
+| [`PATCH /plan/:planId`](/docs/api-reference/update_plan) | 提交已完成步骤的证明，以推进计划。 |
+| [`GET /plan/:planId`](/docs/api-reference/get_plan) | 获取计划及其步骤的当前状态。传入 `?forceRefresh=true` 可重新检查步骤状态并重新请求剩余步骤的报价。 |
+
+所有请求都使用基础 URL `https://trade-api.gateway.uniswap.org/v1`，并且需要 API 密钥。各端点的完整架构请参阅 [API 参考](/docs/api-reference)。
+
+计划归创建它的凭据所有。后续对该计划调用 `PATCH` 和 `GET` 时，请使用同一个 API 密钥，否则请求会返回 `403`。
+
+## 执行循环
+
+计划是一个状态机。执行当前步骤，提交证明以推进计划，并轮询直到步骤确认。重复这些操作，直到所有步骤都达到 `COMPLETE`。
+
+### 1. 获取链式报价
+
+在 `/quote` 请求中发送 `x-chained-actions-enabled: true`，不要发送 `x-bridge-swap-enabled`，后者会屏蔽 `CHAINED`（参阅[标头组合](/docs/trading/swapping-api/concepts/cross-chain-swaps#header-combinations)）。请求正文不变。链式操作按精确输入方式执行。`EXACT_OUTPUT` 请求不会被拒绝，但 API 会将其 `amount` 作为输入金额使用，因此请发送 `EXACT_INPUT`。
+
+```bash
+curl -X POST https://trade-api.gateway.uniswap.org/v1/quote \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "x-chained-actions-enabled: true" \
+  -d '{
+    "tokenIn": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "tokenOut": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
+    "tokenInChainId": 1,
+    "tokenOutChainId": 42161,
+    "amount": "1000000000",
+    "swapper": "0x3e5E7b5565331B5B891fE4293B4bc6164687B705",
+    "type": "EXACT_INPUT",
+    "slippageTolerance": 0.5
+  }'
+```
+
+响应中包含 `"routing": "CHAINED"` 和 `quote` 对象。链式报价的 `permitData` 始终为 `null`。
+
+```json
+{
+  "requestId": "36f53002-bac2-4b2c-a1d1-770def0dd0a4",
+  "routing": "CHAINED",
+  "quote": {
+    "quoteId": "a9fb962c-13dd-41ba-88cd-0722593464fc",
+    "swapper": "0x3e5E7b5565331B5B891fE4293B4bc6164687B705",
+    "tradeType": "EXACT_INPUT",
+    "tokenInChainId": 1,
+    "tokenOutChainId": 42161,
+    "input": { "amount": "1000000000", "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" },
+    "output": { "amount": "994370397", "token": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", "recipient": "0x3e5E7b5565331B5B891fE4293B4bc6164687B705" }
+  },
+  "permitData": null
+}
+```
+
+以上是精简示例。链式 `quote` 还包含 gas 和时间估算。按顺序排列的步骤由 `POST /plan` 返回，而不是由 `/quote` 返回。
+
+### 2. 创建计划
+
+同时发送顶层的 `routing: "CHAINED"` 和 `/quote` 返回的完整 `quote` 对象。这两个字段都是必需的。
+
+```bash
+curl -X POST https://trade-api.gateway.uniswap.org/v1/plan \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "routing": "CHAINED",
+    "quote": {
+      "quoteId": "a9fb962c-13dd-41ba-88cd-0722593464fc",
+      "swapper": "0x3e5E7b5565331B5B891fE4293B4bc6164687B705",
+      "tradeType": "EXACT_INPUT",
+      "tokenInChainId": 1,
+      "tokenOutChainId": 42161,
+      "input": { "amount": "1000000000", "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" },
+      "output": { "amount": "994370397", "token": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", "recipient": "0x3e5E7b5565331B5B891fE4293B4bc6164687B705" }
+    }
+  }'
+```
+
+原样传入 `quote` 对象。报价中没有 `type` 字段；顶层的 `routing` 值用于标记这是链式计划。
+
+响应会返回 `planId`、`currentStepIndex` 和按顺序排列的 `steps`。请保存 `planId`：后续每次调用都会用到它，也通过它恢复计划。第一步初始状态为 `AWAITING_ACTION`，其他每一步都为 `NOT_READY`。
+
+```json
+{
+  "planId": "plan-uuid",
+  "status": "AWAITING_ACTION",
+  "currentStepIndex": 0,
+  "expectedOutput": "985050000",
+  "steps": [
+    {
+      "stepIndex": 0,
+      "stepType": "APPROVAL_TXN",
+      "method": "SEND_TX",
+      "payloadType": "TX",
+      "status": "AWAITING_ACTION",
+      "payload": { "...": "..." }
+    },
+    {
+      "stepIndex": 1,
+      "stepType": "CLASSIC",
+      "method": "SEND_TX",
+      "payloadType": "TX",
+      "status": "NOT_READY"
+    }
+  ]
+}
+```
+
+以上为精简响应；每个步骤还包含代币、金额和 gas 字段，此处省略了剩余步骤。完整的 `PlanStep` 架构请参阅 [API 参考](/docs/api-reference)。
+
+### 3. 执行当前步骤
+
+通过 `currentStepIndex` 找到当前步骤（其状态为 `AWAITING_ACTION`）。根据其 `method` 和 `payloadType` 执行操作：
+
+| `method` | `payloadType` | 操作 |
+| --- | --- | --- |
+| `SEND_TX` | `TX` | 链上交易（ERC-20 授权、AMM 兑换或桥接）。广播负载中的交易并记录 `txHash`。 |
+| `SIGN_MSG` | `EIP_712` | 链下 EIP-712 签名（Permit2 或 UniswapX 订单）。签署负载并记录 `signature`。此步骤不会上链。 |
+| `SEND_CALLS` | `EIP_5792` | EIP-5792 批量调用。 |
+
+`method` 和 `payloadType` 是大写枚举值，因此请根据 `SEND_TX`、`SIGN_MSG` 和 `SEND_CALLS` 进行分支处理。只有当前步骤和已完成步骤的负载会被填充。UniswapX 订单步骤使用 `SIGN_MSG` 和 `EIP_712` 负载，其中包含订单的 domain、types 和 message；完整负载结构请参阅 [API 参考](/docs/api-reference)。
+
+### 4. 提交证明
+
+将已完成步骤的证明提交到 `PATCH /plan`，以推进计划。使用 `stepIndex`（从 0 开始的数字）标识步骤；`SEND_TX` 步骤提交 `txHash`，`SIGN_MSG` 步骤提交 `signature`。
+
+```bash
+curl -X PATCH https://trade-api.gateway.uniswap.org/v1/plan/plan-uuid \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "steps": [
+      {
+        "stepIndex": 0,
+        "proof": { "txHash": "0x05e5a61cb4b26f4b5b7005d5bc1e7a26a6a66bda51450a8723c3e858a4d77867" }
+      }
+    ]
+  }'
+```
+
+步骤最终确认后会标记为 `COMPLETE`，下一步会变为 `AWAITING_ACTION`。如果你的证明仍在等待确认，`PATCH` 可能不会立即返回下一步。请轮询 `GET /plan` 直到返回下一步。如果证明未通过验证，调用会返回 `4xx` 并拒绝该证明；步骤会保持 `AWAITING_ACTION`，以便你修正交易后重试。
+
+<Callout title="证明验证" type="warn">
+
+提交证明时，服务器会根据步骤验证交易：`from` 地址必须与预期的 `swapper` 匹配，calldata 必须与步骤指定的内容匹配。提交前对交易做任何修改都会导致验证失败。Permit2 签名由服务器验证，UniswapX 签名则由 UniswapX 验证。
+
+</Callout>
+
+### 5. 轮询确认状态
+
+使用 `GET /plan` 读取当前状态，等待当前步骤达到 `COMPLETE` 或 `STEP_ERROR`。桥接步骤可能需要几分钟才能确认。
+
+```bash
+curl https://trade-api.gateway.uniswap.org/v1/plan/plan-uuid \
+  -H "x-api-key: YOUR_API_KEY"
+```
+
+当前步骤为 `IN_PROGRESS` 时，普通的 `GET /plan` 会重新获取剩余步骤的报价；不是每次调用都会重新报价。
+
+#### 强制刷新
+
+如需强制检查状态并在状态变化之间重新报价（例如在提示用户使用钱包之前显示当前金额），请添加 `forceRefresh` 查询参数：
+
+```bash
+curl "https://trade-api.gateway.uniswap.org/v1/plan/plan-uuid?forceRefresh=true" \
+  -H "x-api-key: YOUR_API_KEY"
+```
+
+如果步骤已完成、步骤失败或市场状况发生变化，刷新会重新获取剩余步骤的报价，并从最后一个 `COMPLETE` 步骤开始重新生成计划。已完成的计划不能刷新。
+
+重复执行第 3 至第 5 步，直到所有步骤都为 `COMPLETE`。此时交易已结算。
+
+## 错误处理和恢复
+
+有两种不同的失败路径：
+
+- **提交时证明被拒绝。**如果 `PATCH /plan` 证明未通过验证（例如 calldata 不匹配），调用会返回 `4xx` 并拒绝该证明。步骤保持 `AWAITING_ACTION`，因此你可以修正交易后重试。步骤不会变成 `STEP_ERROR`。
+- **轮询期间发生链上失败。**如果当前步骤在链上失败，轮询会将该步骤转为 `STEP_ERROR`，并将它保留在计划中以供查看历史记录。
+
+请在 `steps` 数组中查找 `STEP_ERROR`，不要假设失败的是哪个索引。要恢复，请使用 `GET /plan/:planId?forceRefresh=true` 刷新计划。服务器会自动根据最后一个 `COMPLETE` 步骤重新生成计划；无需发送空的 `PATCH` 请求来恢复。
+
+**中间状态。**如果交易链中某一步失败，用户可能会持有既不是输入代币、也不是预期输出代币的代币。对于 `USDC (Mainnet)` 兑换为 `PEPE (Base)` 且路由为 S→B→S 的交易，桥接失败可能会让用户在 Mainnet 上持有 ETH，而最后一步兑换失败则可能让用户在 Base 上持有 ETH。读取最后一个 `COMPLETE` 步骤中的 `tokenOut` 和 `tokenOutChainId`，即可确定用户持有什么代币。
+
+## 滑点
+
+`slippageTolerance` 是 `/quote` 请求中设置的值，或省略该值时 API 使用的默认值。它适用于计划中的 AMM 兑换步骤。在报价时确定后，该值会分别应用于每个兑换步骤，而不是作为单一的端到端保证。对于滑点为 0.5% 的 S→B→S 计划，每笔兑换都会单独应用 0.5%，因此两笔兑换的累计偏差可能超过 0.5%。`quote.output.minimumAmount` 会累积各步骤的滑点；如果重新报价后的输出低于该金额，计划会返回 422 并要求获取新报价。计划创建后无法更改滑点。如果容差范围内没有有效兑换路由，该步骤会失败，且不会自动恢复。
+
+桥接步骤不是 AMM 兑换。创建计划时，会通过桥接提供方（Across，或者你在 [`bridgeProviders`](/docs/trading/swapping-api/start-building/integration-guide#bridge-providers) 中列出时使用 Relay）为其请求报价，因此 `slippageTolerance` 不适用于桥接步骤。桥接会与授权和兑换一起作为 `SEND_TX` 步骤运行（参阅[执行流程](/docs/trading/swapping-api/concepts/chained-actions#execution-flow)），但只有兑换步骤具有滑点容差范围。
+
+## Gas
+
+Gas 只适用于 `SEND_TX` 步骤（授权、兑换和桥接）。`SIGN_MSG` 步骤（Permit2 和 UniswapX 订单）不产生 gas 费用。每个 `SEND_TX` 负载都包含自己的 gas 字段，交易响应还包含顶层 `gasFee`，表示计划中所有 `SEND_TX` 步骤的预估 gas 总费用。
+
+## 限制
+
+- **精确输入行为：**链式操作按精确输入方式执行。`EXACT_OUTPUT` 请求不会被拒绝，但其 `amount` 会作为输入金额使用。不要依赖精确输出行为。
+- **不支持 Solana 链。**
+- **最长计划形式：**三个生成报价的步骤（例如 S→B→S 路由），再加上任意授权步骤。这是路由器生成的最长形式，不是强制的上限。
+- 链式报价中的 `permitData` 始终为 `null`。任何所需授权都会作为计划中的明确步骤出现。
+
+## API 参考
+
+完整请求和响应架构请参阅 [API 参考](/docs/api-reference)。概念背景请参阅[使用链式操作兑换](/docs/trading/swapping-api/concepts/chained-actions)。
+
+如需开发者支持，请通过 <HelpCenter topic="uniswap-api">帮助表单</HelpCenter> 联系我们的团队。

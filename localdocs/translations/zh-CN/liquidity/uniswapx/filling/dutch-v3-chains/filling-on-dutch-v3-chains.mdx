@@ -1,0 +1,107 @@
+---
+title: 填充 Dutch V3 拍卖
+description: 在使用 DutchV3 Reactor 的链上填充 UniswapX 订单；这些链按区块编号计算独占期和价格衰减。
+---
+
+Ethereum 使用 Dutch V2 Reactor。其他所有运行荷兰式拍卖的 UniswapX 链都使用 [DutchV3 Reactor](https://github.com/Uniswap/UniswapX/blob/main/src/reactors/V3DutchOrderReactor.sol)，因此这些链的执行流程相同。本指南涵盖：
+
+- **Arbitrum、Arc、Avalanche、Base、BNB Smart Chain、Ink、Monad、Robinhood Chain、Tempo 和 Unichain**：采用 RFQ 和独占填充，与 [Ethereum 主网](/docs/liquidity/uniswapx/filling/mainnet/filling-on-mainnet)使用相同模式，但按区块计时。
+
+Reactor、报价方和 Permit2 地址请参阅 [Deployments](/docs/liquidity/uniswapx/deployments) 页面。
+
+## 何时可以填充订单？
+
+在这些链上，通过 RFQ 获胜的[报价方](/docs/liquidity/uniswapx/filling/become-a-quoter)在独占窗口内优先填充订单。无许可填充方在以下两种情况下可以填充：
+
+- **软独占覆盖**：如果订单的 `exclusivityOverrideBps` 大于零，非独占填充方可以在独占窗口内通过向兑换方提供额外代币来填充订单。每个输出金额都会按覆盖阈值增加。例如，如果 `exclusivityOverrideBps` 为 `25`，非独占填充方必须比独占价格多提供 0.25% 的输出金额，因此兑换方不会得到更差的结果。如果你在独占期间尝试填充但没有达到此增幅，Reactor 会回滚并返回 `NoExclusiveOverride`。
+- **独占期结束**：窗口结束后，订单会进入对所有填充方开放且不设罚金的荷兰式拍卖。
+
+在所有这些链上，独占窗口和拍卖价格衰减均按**区块编号**而非时间戳计算。各链的独占窗口时长请参阅[填充方常见问题](/docs/liquidity/uniswapx/filling/faq#order-mechanics)。这样可以利用更快的出块速度，使价格更新粒度比按秒计时的衰减更细。
+
+## 获取已签名订单 {#retrieving-signed-orders}
+
+通过 Uniswap 界面创建的所有已签名荷兰式订单都可通过 UniswapX 订单端点获取。可参考 [Swagger 文档](https://api.uniswap.org/v2/uniswapx/docs)。传入你要填充的链 ID：
+
+```bash
+GET https://api.uniswap.org/v2/orders?orderStatus=open&chainId=42161&limit=50&orderType=Dutch_V3
+```
+
+该端点提供缓存的响应，每次最多返回最近的 50 笔订单，并按最新时间排序。轮询频率不得超过 4 RPS；超过此频率的请求会返回 `429`。
+
+使用以下链 ID 之一：Arbitrum `42161`、Arc `5042`、Avalanche `43114`、Base `8453`、BNB Smart Chain `56`、Ink `57073`、Monad `143`、Robinhood Chain `4663`、Tempo `4217`、Unichain `130`。报价请求包含 `tokenInChainId` 字段，该字段标识意图所在的链。如果你不打算为某条链报价，请返回 HTTP 状态码 `204`。
+
+使用 [UniswapX SDK](https://github.com/Uniswap/sdks/tree/main/sdks/uniswapx-sdk) 解码端点返回的 `encodedOrder` 字段。每笔订单都代表一笔可填充的用户交易。
+
+<Callout type="warn" title="请按 Reactor 解析订单的方式为订单定价">
+任一输入或输出中的 `startingBaseFee` 或 `adjustmentPerGweiBaseFee` 非零的订单均不受支持。请检查所解码的每笔订单中的这两个字段，无论订单来自何处。如果任一字段非零，请跳过该订单或使用链上模拟为其定价。
+
+Reactor 会根据区块基础费用与 `startingBaseFee` 之间的差值调整金额，将其限制在输入 `maxAmount` 和输出 `minAmount` 的范围内，并应用独占覆盖。要获得相同的金额，请使用 `@uniswap/uniswapx-sdk` 4.0.1 或更高版本，并在调用 `resolve()` 时传入 `blockBaseFee` 和 `filler`（即调用 Reactor 的地址，通常是你的 Executor 合约）；或者使用 `UniswapXOrderQuoter.quote` 在链上模拟。
+</Callout>
+
+## 填充订单
+
+要执行发现的订单，请调用所获取 `encodedOrder` 正文中指定 Reactor 的 [`execute`](https://github.com/Uniswap/UniswapX/blob/main/src/reactors/BaseReactor.sol#L31) 方法。提交交易前，务必确认获取到的订单中 Reactor 地址正确。
+
+### 直接填充策略
+
+最简单的填充策略是 `Direct Filler`，即直接使用填充方地址持有的代币执行交易。将订单输出代币授权给 Reactor，然后调用 `execute` 或 `executeBatch`：
+
+```solidity
+// Execute direct filler order
+outputToken.approve(reactor, type(uint256).max);
+reactor.execute(order);
+```
+
+### 自定义 Executor 策略
+
+更复杂的填充方可以部署自己的 `Executor` 合约，并实现 [`IReactorCallback`](https://github.com/Uniswap/UniswapX/blob/v2.0.0-deploy/src/interfaces/IReactorCallback.sol) 接口。该合约会接收带有输入代币的订单，并为调用方获取指定数量的输出代币。它必须将输出代币授权给 Reactor；随后 Reactor 会将这些代币转给订单输出接收方，以结算订单。`Executor` 合约必须调用 `reactor.executeWithCallback` 或 `reactor.executeBatchWithCallback`，并且可以指定任意回调数据；这些数据会传入 `reactorCallback` 调用。
+
+```solidity
+import {IReactor} from "UniswapX/src/interfaces/IReactor.sol";
+import {IReactorCallback} from "UniswapX/src/interfaces/IReactorCallback.sol";
+import {ResolvedOrder, SignedOrder} from "UniswapX/src/base/ReactorStructs.sol";
+
+contract Executor is IReactorCallback {
+    IReactor public immutable reactor;
+    address public immutable owner;
+
+    constructor(IReactor _reactor) {
+        reactor = _reactor;
+        owner = msg.sender;
+    }
+
+    function execute(SignedOrder calldata order, bytes calldata callbackData) external {
+        require(msg.sender == owner, "only owner");
+        reactor.executeWithCallback(order, callbackData);
+    }
+
+    function reactorCallback(ResolvedOrder[] calldata orders, bytes calldata callbackData) external {
+        require(msg.sender == address(reactor), "only reactor");
+        // Implement the strategy here, then approve each output token to the reactor.
+    }
+}
+```
+
+要填充订单，请使用签名订单和回调数据调用你的 Executor：
+
+```solidity
+executor.execute(signedOrder, fillData);
+```
+
+为方便起见，可以参考[示例 Executor 合约](https://github.com/Uniswap/UniswapX/blob/v2.0.0-deploy/src/sample-executors/SwapRouter02Executor.sol)，了解如何通过 Uniswap v3 资金池填充 UniswapX 订单。你希望支持的每条链上都应部署这些合约。
+
+## DutchV3 与主网的差异
+
+如果你已经在主网上进行填充，集成方式相同，只需注意以下差异。各链的参考实现位于 [UniswapX SDK](https://github.com/Uniswap/sdks/tree/main/sdks/uniswapx-sdk)。
+
+- **按区块计时**：Reactor 对独占期和价格衰减都使用区块编号。共同签名方数据只包含 `decayStartBlock`；由于价格衰减终点由曲线隐含表示，因此没有单独的结束时间。请参阅 [`dutchBlockDecay.ts`](https://github.com/Uniswap/sdks/blob/main/sdks/uniswapx-sdk/src/utils/dutchBlockDecay.ts)。
+- **共同签名摘要中包含链 ID**：摘要会将 `chainid` 纳入哈希，格式为 `orderHash || chainid || cosignerData`。请参阅 [`V3DutchOrder.ts`](https://github.com/Uniswap/sdks/blob/main/sdks/uniswapx-sdk/src/order/V3DutchOrder.ts) 中的 `cosignerDigest()`。
+- **目前未使用基础费用调整**：DutchV3 支持对输入和输出进行动态基础费用调整。目前未使用此功能，因此请将每个输入和输出的 `startingBaseFee` 和 `adjustmentPerGweiBaseFee` 设为零，使其不起作用。不支持这些值非零的订单。
+- **报价响应时限相同**：报价响应必须在 500ms 内返回，与 Ethereum 的时限相同。
+- **不得超时**：请响应每个报价请求，包括不打算报价的请求。完整响应要求请参阅[成为报价方](/docs/liquidity/uniswapx/filling/become-a-quoter#performance-expectations)。
+
+使用 [`V3DutchOrderBuilder.ts`](https://github.com/Uniswap/sdks/blob/main/sdks/uniswapx-sdk/src/builder/V3DutchOrderBuilder.ts) 构建订单（可对照 `V2DutchOrderBuilder.ts`）。
+
+放弃率断路器与主网上相同，并且在所有链上通用：如果你在某条链上放弃，可能会暂时无法在任何链上接收请求。
+
+有关常见 RFQ 和执行问题，请参阅[填充方常见问题](/docs/liquidity/uniswapx/filling/faq)。

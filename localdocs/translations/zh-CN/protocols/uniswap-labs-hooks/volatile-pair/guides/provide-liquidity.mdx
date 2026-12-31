@@ -1,0 +1,27 @@
+---
+title: 在 VolatilePair 上提供流动性
+description: 使用标准 Uniswap v4 头寸流程，在 VolatilePair 资金池中添加和移除流动性。
+---
+
+在 VolatilePair 资金池中添加和移除流动性的方式与其他 Uniswap v4 资金池相同。使用 `PositionManager` 即可。Hook 无需额外 calldata、许可列表或存款包装器。
+
+## Hook 权限
+
+- 移除流动性的回调已禁用。Hook 无法阻止提取。
+- Hook 不具备返回 delta 权限，因此无法更改铸造或销毁时的数量。
+- 添加流动性的回调已启用，但不会执行任何操作。
+
+在运行中的资金池里，Hook 只会设置兑换时的 LP 费用。
+
+## 在价格两侧都保留流动性
+
+兑换穿过无流动性的价格区间时，价格会免费变动。Hook 会将该变动记录为价格影响。如果资金池的所有流动性都位于价格的一侧，这种免费变动可能会设定区块开始价、永久费用和临时费用。VolatilePair 资金池应在价格两侧都保留流动性。
+
+## 资金池创建
+
+任何人都可以添加流动性。资金池本身由 Uniswap Labs 创建，详见[资金池创建与配置](/docs/protocols/uniswap-labs-hooks/volatile-pair/concepts/pool-creation)。
+
+## 后续阅读
+
+- [VolatilePair 部署](/docs/protocols/uniswap-labs-hooks/volatile-pair/deployments)
+- [VolatilePair 安全](/docs/protocols/uniswap-labs-hooks/volatile-pair/security)

@@ -1,0 +1,83 @@
+---
+description: 使用 Uniswap v2 SDK 计算兑换集成的中间价和成交价。
+title: 使用 v2 SDK 定价
+sidebarTitle: 定价
+---
+
+下面讨论定价。本指南将重点介绍 Uniswap 中最重要的两种价格：**中间价**和**成交价**。
+
+## 中间价
+
+在 Uniswap 中，中间价是反映_一个或多个交易对储备量比值_的价格。我们可以从三个角度理解这个价格。最简单地说，它表示一种代币相对于另一种代币的价值。它也表示理论上可以用一种代币兑换另一种代币的无穷小数量（ε）时的价格。最后，它也可以理解为资产当前的_市场出清价或公允价格_。
+
+以 DAI-WETH 的中间价为例（即每 1 WETH 对应的 DAI 数量）。
+
+## 直接获取
+
+获取 DAI-WETH 中间价最简单的方式，是直接查看该交易对：
+
+```typescript
+import { ChainId, Token, WETH9 } from '@uniswap/sdk-core'
+import { Route } from '@uniswap/v2-sdk'
+
+const DAI = new Token(ChainId.MAINNET, '0x6B175474E89094C44Da98b954EedeAC495271d0F', 18)
+
+// To learn how to get Pair data, refer to the previous guide.
+const pair = await createPair(DAI, WETH9[ChainId.MAINNET])
+
+const route = new Route([pair], WETH9[DAI.chainId], DAI)
+
+console.log(route.midPrice.toSignificant(6)) // 1901.08
+console.log(route.midPrice.invert().toSignificant(6)) // 0.000526017
+```
+
+你可能会想，为什么要构造一条_route_才能获取中间价，而不能直接从交易对获取（毕竟其中已经包含所有必要数据）。原因很简单：路由要求我们明确交易_方向_。路由由一个或多个交易对、一个输入代币和一个输出代币组成（这些信息共同定义了一条交易路径）。在此示例中，我们传入 WETH 作为输入代币、DAI 作为输出代币，表示我们关注的是 WETH -> DAI 这笔交易。
+
+现在我们知道，中间价将以 DAI/WETH 表示。不过，如果需要 WETH/DAI 价格，也可以轻松求倒数。
+
+最后，你可能注意到我们将价格格式化为 6 位有效数字。这是因为价格在内部以精确分数形式存储，可按需转换为其他表示形式。完整选项列表请参阅 `Price`。
+
+## 间接获取
+
+举例来说，假设 DAI 和 WETH 之间_不存在_直接交易对。要获取 DAI-WETH 中间价，我们需要选择一条有效路由。假设 DAI 和 WETH 都与第三种代币 USDC 有交易对。在这种情况下，我们可以通过 USDC 交易对计算间接中间价：
+
+```typescript
+import { ChainId, Token, WETH9} from '@uniswap/sdk-core'
+import { Route, Pair } from '@uniswap/v2-sdk'
+
+const USDC = new Token(ChainId.MAINNET, '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', 6)
+const DAI = new Token(ChainId.MAINNET, '0x6B175474E89094C44Da98b954EedeAC495271d0F', 18)
+
+// To learn how to get Pair data, refer to the previous guide.
+const USDCWETHPair = await createPair(USDC, WETH9[ChainId.MAINNET])
+const DAIUSDCPair = await createPair(DAI, USDC)
+
+const route = new Route([USDCWETHPair, DAIUSDCPair], WETH9[ChainId.MAINNET], DAI)
+
+console.log(route.midPrice.toSignificant(6)) // 1896.34
+console.log(route.midPrice.invert().toSignificant(6)) // 0.000527331
+```
+
+## 成交价
+
+中间价很好地反映了一条路由的_当前_状态，但交易又如何呢？因此，我们还需要定义另一种价格：交易的_成交价_，即发送资产与收到资产的比值。
+
+假设我们想用 1 WETH 兑换 DAI：
+
+```typescript
+import { ChainId, Token, WETH9, CurrencyAmount, TradeType } from '@uniswap/sdk-core'
+import { Route, Pair, Trade } from '@uniswap/v2-sdk'
+
+const DAI = new Token(ChainId.MAINNET, '0x6B175474E89094C44Da98b954EedeAC495271d0F', 18)
+
+// To learn how to get Pair data, refer to the previous guide.
+const pair = await createPair(DAI, WETH9[DAI.chainId])
+
+const route = new Route([pair], WETH9[DAI.chainId], DAI)
+
+const trade = new Trade(route, CurrencyAmount.fromRawAmount(WETH9[DAI.chainId], '1000000000000000000'), TradeType.EXACT_INPUT)
+
+console.log(trade.executionPrice.toSignificant(6)) // 1894.91
+```
+
+请注意，我们构造的是一笔用 1 WETH 尽可能多地兑换 DAI 的交易，_具体数量取决于直接交易对的当前储备量_。成交价表示这笔交易的平均 DAI/WETH 价格。当然，任何交易对的储备量都可能每个区块发生变化，从而影响成交价。

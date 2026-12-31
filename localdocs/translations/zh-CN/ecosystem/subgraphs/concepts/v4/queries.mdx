@@ -1,0 +1,150 @@
+---
+title: v4 查询
+description: Uniswap v4 subgraph 的核心实体和查询模式。
+---
+
+Uniswap v4 subgraph 会为 PoolManager 单例合约中的链上事件编制索引，并通过 [The Graph](https://thegraph.com/) 提供 GraphQL API。你可以使用它查询资金池状态、兑换历史、代币指标、头寸数据和汇总统计信息。
+
+完整 schema 见 [v4-subgraph 代码库](https://github.com/Uniswap/v4-subgraph/blob/main/schema.graphql)。
+
+## 与 v3 的主要区别
+
+v4 subgraph 体现了 v4 中的架构变更：
+
+- **PoolManager 取代 Factory：** 全局协议指标通过 `poolManager` 实体查询，而不是 `factory` 实体。所有受支持链上的 PoolManager 地址都是 `0x000000000004444c5dc75cb358380d2e3de08a90`。
+- **资金池 ID 是哈希值：** 资金池由资金池键（代币对、费用、tick 间距和 Hook 地址）推导出的 bytes32 哈希标识，而不是已部署的合约地址。有关资金池 ID 的计算详情，请参阅 [PoolId Library](https://github.com/Uniswap/v4-core/blob/main/src/types/PoolId.sol)。
+- **Hook 是一等功能：** 资金池实体包含 `hooks` 字段，用于引用 Hook 合约地址（如有）。
+- **订阅和通知：** 头寸实体跟踪 `subscriptions`、`unsubscriptions` 和 `transfers`，而 v3 在头寸级别使用的是 mint、burn 和 collect 模型。
+
+## 核心实体
+
+| 实体 | 说明 |
+|---|---|
+| **PoolManager** | 全局协议指标：资金池数量、交易笔数、总交易量 |
+| **Pool** | 单个资金池状态：流动性、价格、费率档位、tick、交易量和关联的 Hook |
+| **Token** | 代币元数据，以及所有资金池的汇总指标 |
+| **Swap** | 单笔兑换事件，包含金额、发送方和交易详情 |
+| **Position** | 按 NFT tokenId 跟踪的流动性头寸 |
+| **PoolDayData / PoolHourData** | 资金池指标的时间序列汇总数据 |
+| **TokenDayData / TokenHourData** | 代币指标的时间序列汇总数据 |
+
+## 常见查询模式
+
+### 协议范围的指标
+
+查询 PoolManager 实体以获取协议汇总数据：
+
+```graphql
+{
+  poolManager(id: "0x000000000004444c5dc75cb358380d2e3de08a90") {
+    poolCount
+    txCount
+    totalVolumeUSD
+    totalVolumeETH
+  }
+}
+```
+
+### 资金池状态
+
+按资金池 ID 获取指定资金池的当前状态：
+
+```graphql
+{
+  pool(id: "0x21c67e77068de97969ba93d4aab21826d33ca12bb9f565d8496e8fda8a82ca27") {
+    token0 { symbol }
+    token1 { symbol }
+    feeTier
+    liquidity
+    sqrtPrice
+    tick
+  }
+}
+```
+
+### 近期兑换
+
+按时间顺序查询兑换事件，并按资金池筛选：
+
+```graphql
+{
+  swaps(orderBy: timestamp, orderDirection: desc, where: {
+    pool: "0x21c67e77068de97969ba93d4aab21826d33ca12bb9f565d8496e8fda8a82ca27"
+  }) {
+    sender
+    amount0
+    amount1
+    timestamp
+  }
+}
+```
+
+### 代币数据
+
+汇总某个代币在所有 v4 资金池中的指标：
+
+```graphql
+{
+  token(id: "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984") {
+    symbol
+    name
+    decimals
+    volumeUSD
+    poolCount
+  }
+}
+```
+
+### 头寸数据
+
+按 NFT tokenId 查询头寸详情：
+
+```graphql
+{
+  position(id: 3) {
+    id
+    subscriptions { id }
+    unsubscriptions { id }
+    transfers { id }
+  }
+}
+```
+
+## 分页
+
+The Graph 每次请求最多返回 1000 个结果。使用 `first` 和 `skip` 对较大的结果集分页：
+
+```graphql
+{
+  pools(first: 1000, skip: 0, orderBy: liquidity, orderDirection: desc) {
+    id
+    token0 { symbol }
+    token1 { symbol }
+    liquidity
+  }
+}
+```
+
+之后每次请求都将 `skip` 增加 1000，直到返回结果少于 1000 条。
+
+## 历史数据
+
+传入 `block` 参数，即可查询指定区块号的数据：
+
+```graphql
+{
+  poolManager(
+    id: "0x000000000004444c5dc75cb358380d2e3de08a90"
+    block: { number: 22451931 }
+  ) {
+    poolCount
+    totalVolumeUSD
+  }
+}
+```
+
+如需分析时间序列，请使用 `PoolDayData` 和 `TokenDayData` 实体；这些实体提供预先汇总的每日快照。
+
+## 后续步骤
+
+如需查看涵盖全局数据、资金池、兑换、代币和头寸的完整查询示例，请参阅 [v4 查询示例](/docs/ecosystem/subgraphs/guides/v4-query-examples)。

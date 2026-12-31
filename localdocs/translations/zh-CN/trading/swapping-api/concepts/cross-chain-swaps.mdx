@@ -1,0 +1,103 @@
+---
+title: 跨链兑换：桥接兑换与链式操作
+sidebarTitle: 跨链兑换
+description: 桥接兑换和链式操作是 Uniswap API 提供跨链兑换的两种方式。比较并选择适合的一种。
+---
+
+跨链兑换会在不同链之间转移资产。Uniswap API 会使用三种 `routing` 值之一响应跨链 [`/quote`](/docs/api-reference/aggregator_quote) 请求：
+
+- **`BRIDGE`**：两条链上的相同代币（或同一代币系列，例如 USDC 和 USDC.e），由桥接提供方转移。不执行兑换。参阅[桥接提供方](/docs/trading/swapping-api/start-building/integration-guide#bridge-providers)。
+- **`BRIDGE_SWAP`**：[桥接兑换](/docs/trading/swapping-api/concepts/bridge-swaps)。Relay 桥接资金，Uniswap Universal Router 在桥接的一侧执行兑换，整个流程通过一次存入发起。这是一键跨链流程：一笔交易，或一个原子 EIP-7702 批次。
+- **`CHAINED`**：[链式操作](/docs/trading/swapping-api/concepts/chained-actions)。API 会返回按顺序排列的步骤计划（授权、兑换、桥接），你需要通过 `/plan` 端点逐步执行。
+
+`BRIDGE` 无需选择启用。桥接兑换和链式操作都能处理跨链换币，而且各自都需要通过专用标头选择启用。
+
+## 对比
+
+| | 桥接兑换 | 链式操作 |
+| --- | --- | --- |
+| `routing` | `BRIDGE_SWAP` | `CHAINED` |
+| 在 `/quote` 中启用 | `x-bridge-swap-enabled: true`，且 `bridgeProviders` 中包含 `RELAY` | `x-chained-actions-enabled: true` |
+| 端点 | `/quote`，然后通过 [`GET /swaps`](/docs/api-reference/get_swaps) 跟踪。可选端点：[`/check_approval`](/docs/api-reference/check_approval)、[`/swap`](/docs/api-reference/create_swap_transaction) 和 [`/swap_7702`](/docs/api-reference/create_swap_7702_transaction) | `/quote`，然后调用 [`POST /plan`](/docs/api-reference/create_plan)、[`PATCH /plan/:planId`](/docs/api-reference/update_plan) 和 [`GET /plan/:planId`](/docs/api-reference/get_plan) |
+| 用户需要执行的操作 | 存入一次：发送一笔交易（授权额度不足时需先授权），或发送一个原子批次 | 每个步骤发送一笔交易或一个签名 |
+| 钱包 | 买入可使用任意钱包。卖出需要在来源链上具有 EIP-7702 委托且在 `walletExecutionContext` 中声明的钱包 | 任意钱包 |
+| 交易形式 | 桥接一侧的兑换：先桥接再兑换（买入），或先兑换再桥接（卖出） | 先兑换再桥接、先桥接再兑换，或兑换、桥接、兑换 |
+| 桥接提供方 | Relay | 默认使用 Across，也可以使用 `bridgeProviders` 中列出的任意提供方 |
+| 交易类型 | 仅支持 `EXACT_INPUT`。`EXACT_OUTPUT` 不会获得桥接兑换报价 | 精确输入。系统不会拒绝 `EXACT_OUTPUT` 请求，但会将其 `amount` 作为输入金额花费。请发送 `EXACT_INPUT` |
+| 输出保证 | `quote.output.minimumAmount`：接收方在目标链上最终收到的最低金额 | 没有端到端链上最低金额：每个兑换步骤都会执行自己的滑点限制。`quote.output.minimumAmount` 会累积各步骤滑点。后续步骤会根据前一步确认的输出重新报价；如果重新报价的输出低于该最低金额，计划会返回 422 并要求获取新报价 |
+| 跟踪 | 使用存入交易的哈希调用 `GET /swaps` | 通过 `GET /plan/:planId` 按步骤跟踪 |
+| 集成方费用 | 支持，费用以桥接代币支付 | 不应用费用：链式报价会忽略 `integratorFees` |
+| Gas | 兑换方支付存入交易的 gas。始终不提供 gas 代付 | 兑换方为每个交易步骤支付 gas。响应中的 `gasFee` 是总和 |
+| 某一步失败时 | 存入交易要么在目标链上完成，要么未能成交（`GET /swaps` 显示 `EXPIRED`）；未成交时，桥接提供方会将资金退还给兑换方。卖出时退款为桥接代币，因为来源链上的兑换已经执行。存入交易回滚时不会转移任何资产 | 已完成的步骤仍保持完成状态。用户可能持有中间代币（例如目标链上的 ETH），直到你刷新计划并执行剩余步骤 |
+
+## 该使用哪一种
+
+如果希望用户只需确认一次即可开始跨链兑换，并获得有保障的最低输出金额，且交易符合其形式（精确输入、Relay 在一侧桥接代币；卖出时还需要 EIP-7702 钱包），请使用**桥接兑换**。跨链兑换中需要收取集成方费用时，也应使用此方式。
+
+如果用户使用普通钱包且需要卖出到另一条链、你希望使用 Across 或选择桥接提供方，或交易需要在桥接两侧都执行兑换，请使用**链式操作**。你的应用需要驱动每个步骤并处理恢复流程。
+
+单个请求不能从一种方式回退到另一种方式。带有 `x-bridge-swap-enabled: true` 的请求绝不会返回 `CHAINED` 报价，即使没有桥接兑换能处理该交易也是如此。要尝试两种方式，请使用另一个标头再发送第二个 `/quote` 请求。
+
+## 标头组合
+
+对于需要更换代币的跨链请求（没有直接桥接支持的交易对）：
+
+| 发送的标头 | 结果 |
+| --- | --- |
+| 两个标头都不发送，或发送 `x-bridge-swap-enabled: true` 但 `bridgeProviders` 不含 `RELAY` | 不会返回 `BRIDGE_SWAP` 或 `CHAINED` 报价。`/quote` 返回 [404](/docs/trading/swapping-api/common-errors#404-no-quotes-available) |
+| `x-chained-actions-enabled: true` | 如果链对[可桥接](/docs/trading/swapping-api/supported-chains#supported-tokens-for-bridging)且存在路由，则返回 `CHAINED` 报价 |
+| `x-bridge-swap-enabled: true`，且 `bridgeProviders` 中包含 `RELAY` | 如果桥接兑换能处理该交易，则返回 `BRIDGE_SWAP` 报价；否则返回 404。绝不会返回 `CHAINED` |
+| 两个标头都发送 | 与只发送 `x-bridge-swap-enabled: true` 相同。系统会忽略链式操作标头 |
+
+如果直接桥接可处理某个交易对，无论标头为何，都会返回 `BRIDGE`。标头值不区分大小写，只有值为 `true` 时才会启用。
+
+## 分别请求两种方式
+
+这两种请求的区别只有启用标头和 `bridgeProviders`。
+
+桥接兑换示例：使用 Base 上的 10 USDC 在 Arbitrum 上买入 ARB：
+
+```bash
+curl -X POST https://trade-api.gateway.uniswap.org/v1/quote \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "x-bridge-swap-enabled: true" \
+  -d '{
+    "type": "EXACT_INPUT",
+    "amount": "10000000",
+    "tokenInChainId": 8453,
+    "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "tokenOutChainId": 42161,
+    "tokenOut": "0x912CE59144191C1204E64559FE8253a0e49E6548",
+    "swapper": "0x...",
+    "bridgeProviders": ["RELAY"]
+  }'
+```
+
+相同交易的链式操作示例：
+
+```bash
+curl -X POST https://trade-api.gateway.uniswap.org/v1/quote \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "x-chained-actions-enabled: true" \
+  -d '{
+    "type": "EXACT_INPUT",
+    "amount": "10000000",
+    "tokenInChainId": 8453,
+    "tokenIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "tokenOutChainId": 42161,
+    "tokenOut": "0x912CE59144191C1204E64559FE8253a0e49E6548",
+    "swapper": "0x..."
+  }'
+```
+
+务必根据响应的 `routing` 值分流，而不是根据你发送的标头判断：跨链请求仍可能返回其他路由类型，例如 `BRIDGE`。
+
+## 后续步骤
+
+- [桥接兑换](/docs/trading/swapping-api/concepts/bridge-swaps)：存入、EIP-7702 钱包、集成方费用、跟踪和错误。
+- [使用链式操作兑换](/docs/trading/swapping-api/concepts/chained-actions)：计划、步骤和路由模式。
+- [链式操作集成指南](/docs/trading/swapping-api/start-building/chained-actions-integration)：`/plan` 执行循环和 `cURL` 示例。
+- [兑换路由](/docs/trading/swapping-api/concepts/swap-routing)：`protocols` 和 `routingPreference` 如何影响报价。
+- [常见错误](/docs/trading/swapping-api/common-errors#404-no-quotes-available)：跨链 `/quote` 可能返回的 404 `errorCode` 值。

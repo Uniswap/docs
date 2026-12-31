@@ -1,0 +1,49 @@
+---
+title: 收取并复投手续费
+description: 触发即时启动头寸的手续费收取，并将部分手续费复投到该头寸中。
+---
+
+[即时启动](/docs/liquidity/liquidity-launchpad/concepts/instant-launch)的头寸由 [FeeSplitter](https://github.com/Uniswap/liquidity-launcher/blob/main/src/periphery/FeeSplitter.sol) 永久持有。任何人都可以执行两种操作：从资金池中**收取**手续费，并将每个接收方的份额转给对应接收方；以及**增加**由该合约托管的头寸。
+
+## 收取手续费
+
+`collectFees` 会从 PoolManager 收取每个头寸中累积的手续费，并将其分配给各接收方。份额不可更改，因此调用方无法将手续费转给其他地址。
+
+如果接收方带有回调，则会收到代币 ID 和发给该接收方的手续费份额信息，因此可以按头寸记录归属。
+
+## 复投手续费
+
+待复投的手续费份额会累积到 `CompoundingClaimRecipient`。
+
+少数 Crowd Launch 资金池必须通过另一个入口点调用 `claim`，而不是调用 FeeSplitter 所列的 `CompoundingClaimRecipient`。可以通过该入口合约发出的 `PositionGuarded` 事件找到这些头寸。该入口在 Robinhood Chain 上的地址为 `0x2EB0b14814dCa26Df8b8AD729F8F70aD3399E89e`。
+
+```solidity
+event PositionGuarded(uint256 indexed guardedTokenId, address indexed compounder);
+```
+
+任何实现了 `IClaimExecutor` 的地址都可以调用 `claim`；该函数会：
+
+1. 将归属于该头寸的全部代币和原生币金额转给 `msg.sender`
+2. 回调调用 `msg.sender` 上的 `onClaimed`
+3. 要求该头寸的流动性至少增加 `minLiquidityIncrease`，否则会回滚并返回 `NotEnoughLiquidityAdded`
+
+<Callout type="warning">
+  复投手续费之前，请先收取头寸的手续费。手续费尚未收取时，`increaseLiquidity` 会因 `UncollectedFees` 而回滚，因此单笔交易应先调用 `collectFees`，再调用 `claim`。
+</Callout>
+
+## 给调用方的提示
+
+调用 `claim` 会将归属于该头寸的所有余额转给调用方，但必须增加的流动性是固定值。
+
+`amounts(tokenId)` 会返回当前可为某个头寸领取的金额（不包括 PoolManager 内仍可收取的手续费）；`minLiquidityIncrease()` 会返回该调用必须增加的最低流动性单位数。
+
+## 获取最新消息
+
+<Callout type="info" title="Telegram 上的 Searcher 更新">
+Uniswap Foundation 会在 Telegram 上通过 [Searcher 更新频道](https://t.me/uniswapsearcherupdates)发布新的 Searcher 机会。[Searchers](/docs/ecosystem/searchers)页面列出了 Uniswap 上的其他机会。
+</Callout>
+
+## 后续步骤
+
+- [即时启动](/docs/liquidity/liquidity-launchpad/concepts/instant-launch)
+- [部署信息](/docs/liquidity/liquidity-launchpad/deployments)

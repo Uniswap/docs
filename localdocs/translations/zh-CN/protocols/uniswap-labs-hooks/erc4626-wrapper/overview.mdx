@@ -1,0 +1,31 @@
+---
+title: ERC-4626 Wrapper 概览
+sidebarTitle: 概览
+description: 了解 ERC4626 Wrapper Hook：这是一个 Uniswap v4 Hook，可按照金库自身的汇率，将 ERC-4626 金库份额与其底层资产进行包装和解包。
+---
+
+`ERC4626WrapperHook` 将 [ERC-4626](https://eips.ethereum.org/EIPS/eip-4626) 金库作为 Uniswap v4 池公开。一侧是金库的份额代币（**包装货币**），另一侧是 `vault.asset()`（**底层货币**）。沿一个方向兑换时，会将底层资产存入金库并返回新铸造的份额；沿另一个方向兑换时，会赎回份额并返回底层资产。转换始终按照金库报告的汇率进行，因此兑换的结算结果与调用 `vault.deposit` 或 `vault.redeem` 完全一致，只是通过兑换接口完成，而路由器和聚合器已经支持该接口。
+
+该池不持有流动性，也不收取费用。它是转换场所，而不是市场：没有价格发现、没有 LP 仓位，除金库自身的舍入外也没有滑点。所有兑换时的逻辑都在 `beforeSwap` 中执行；该函数会接管整个兑换，并返回描述转换结果的 `BeforeSwapDelta`。
+
+## 概念
+
+- [Wrapper 资金池](/docs/protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/wrapper-pools)：资金池规则、Hook 权限和合约层级
+- [资金池初始化](/docs/protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/pool-initialization)：如何验证代币对和费用
+- [兑换机制](/docs/protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/swap-mechanics)：包装和解包流程以及 delta 记账
+- [汇率与舍入](/docs/protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/exchange-rate-and-rounding)：金库如何为每笔兑换定价
+- [精确输入与精确输出](/docs/protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/exact-input-and-exact-output)：支持哪些兑换类型
+- [Routing Twin](/docs/protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/routing-twin)：如何提供报价
+- [扩展 Hook](/docs/protocols/uniswap-labs-hooks/erc4626-wrapper/concepts/extending-the-hook)：子类可重写的扩展点
+
+## 指南
+
+- [集成](/docs/protocols/uniswap-labs-hooks/erc4626-wrapper/guides/integration)：路由、报价并执行 wrapper 跳转
+
+## 安全
+
+有关安全模型、不变量和审计，请参阅 [ERC-4626 Wrapper 安全](/docs/protocols/uniswap-labs-hooks/erc4626-wrapper/security)。
+
+## 联系 Uniswap Labs
+
+想为你的 ERC-4626 金库启动 wrapper 资金池？[向我们介绍你的项目](/uniswap-labs-hooks)，Uniswap Labs 团队会审核你的提交。

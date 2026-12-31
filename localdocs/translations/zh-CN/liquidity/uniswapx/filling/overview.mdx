@@ -1,0 +1,88 @@
+---
+title: 填充方概览
+description: 了解 UniswapX 填充方和报价方如何在各条链上竞争并结算兑换。
+---
+
+## 选择集成方式 {#choose-your-integration-path}
+
+| 链 | 拍卖类型 | Reactor | 指南 |
+|---|---|---|---|
+| Ethereum | RFQ + 独占荷兰式拍卖 | Dutch V2 | [在主网填充订单](/docs/liquidity/uniswapx/filling/mainnet/filling-on-mainnet) |
+| Arbitrum, Arc, Avalanche, Base, BNB Smart Chain, Ink, Monad, Robinhood Chain, Tempo, Unichain | RFQ + 独占荷兰式拍卖（按区块衰减） | Dutch V3 | [填充 Dutch V3 拍卖](/docs/liquidity/uniswapx/filling/dutch-v3-chains/filling-on-dutch-v3-chains) |
+
+任何链上的报价方都应参阅[成为报价方](/docs/liquidity/uniswapx/filling/become-a-quoter)。
+
+UniswapX 填充方通过无许可拍卖竞争结算兑换。你可以在本节选择链、获取订单并填充订单。
+
+现在，所有受支持的链上的 UniswapX 都使用 RFQ 和独占荷兰式拍卖模式。优先级 gas 拍卖不再是单独的集成方式。此前集成 Priority Reactor 的填充方应迁移到 DutchV3。Base 和 Arbitrum 的迁移详情请参阅[变更日志条目](/docs/changelog/completed-notifications/uniswapx-rfq-auctions-on-base-and-arbitrum)。
+
+## 填充方角色
+
+UniswapX 有一种需许可的角色（报价方）和一种无需许可的角色（填充方）。下表为权威参考。
+
+| 角色 | 权限 | 填充时机 | 放弃风险 | 如何发现订单 |
+|---|---|---|---|---|
+| **报价方** | 需经 Uniswap Labs 审核许可 | 响应链下 RFQ；如果在最终报价轮次获胜，则获得独占窗口 | 有：如果赢得独占权却未填充订单，此次放弃会计入断路器 | 从参数化服务接收报价请求 |
+| **独占填充方** | 赢得 RFQ 的报价方 | 在独占窗口内（主网上约 24 秒，即 2 个区块） | 有 | 即 RFQ 获胜者 |
+| **非独占填充方** | 无需许可，不需审核 | 开放式荷兰式拍卖中的独占期结束后；或者在独占期间通过软独占覆盖（`exclusivityOverrideBps` 大于零）进行填充 | 无：从未拥有独占权，因此不会放弃，也不受断路器影响 | 以 4 RPS 轮询订单 API |
+
+非独占填充方不存在放弃风险，也不会受到断路器影响，因为它从未承诺可能无法履行的独占权。
+
+要以非独占填充方身份填充订单，请参阅[无许可的 UniswapX 订单填充](/docs/ecosystem/searchers/uniswapx-permissionless-filling)。
+
+[申请成为报价方](/quoter)。Uniswap Labs 会审核每份申请并遴选报价方；他们会竞争每笔订单的独占窗口。窗口结束后，任何填充方都可以填充订单。如有问题，请发送电子邮件至 [quoters@uniswap.org](mailto:quoters@uniswap.org)。
+
+订单通过以下两种方式进入开放的非独占阶段：
+
+- **独占期结束**：独占窗口结束后，订单进入对所有填充方开放的荷兰式拍卖，不会产生惩罚。
+- **未获得独占权**：如果最终轮次没有报价符合条件，订单不会分配独占权，而是直接进入价格衰减阶段。详情请参阅[填充方常见问题](/docs/liquidity/uniswapx/filling/faq#order-mechanics)。
+
+## 填充流程
+
+1. 从 Uniswap API 获取开放订单。
+2. 根据你的策略、库存检查和风险控制解码并评估每笔订单。
+3. 向目标 Reactor 提交 `execute` 交易，确保满足所需的输出金额。
+
+## 发现订单
+
+从 UniswapX 订单端点获取开放订单。[Swagger 文档](https://api.uniswap.org/v2/uniswapx/docs)列出了所有参数。传入你要填充的链 ID 和订单类型：
+
+| 链 | Chain ID | 订单类型 |
+|---|---|---|
+| Ethereum | `1` | `Dutch_V2` |
+| Arbitrum | `42161` | `Dutch_V3` |
+| Arc | `5042` | `Dutch_V3` |
+| Avalanche | `43114` | `Dutch_V3` |
+| Base | `8453` | `Dutch_V3` |
+| BNB Smart Chain | `56` | `Dutch_V3` |
+| Ink | `57073` | `Dutch_V3` |
+| Monad | `143` | `Dutch_V3` |
+| Robinhood Chain | `4663` | `Dutch_V3` |
+| Tempo | `4217` | `Dutch_V3` |
+| Unichain | `130` | `Dutch_V3` |
+
+```bash
+GET https://api.uniswap.org/v2/orders?orderStatus=open&chainId=1&orderType=Dutch_V2&limit=50
+```
+
+该端点提供缓存的响应，每次最多返回 50 笔订单，按最新时间排序。此端点不支持分页：将 `limit` 设得更大仍只返回 50 笔订单，传入 `cursor` 参数则会被拒绝。轮询频率不得超过 4 RPS；超过此频率的请求会返回 `429`。若要跟踪特定订单，请按 `swapper` 或 `filler` 筛选；`swapper` 不能与 `chainId` 一起使用。
+
+开放的荷兰式订单会持续开放数分钟，因此轮询适用于监控和非独占填充。报价方通过 RFQ 请求及赢得的独占权获取其订单。
+
+只有在兑换价值约为 300 美元或以上时，Uniswap API 才会创建 UniswapX 订单（Tempo 没有最低金额要求）；如果 RFQ 报价比 AMM 路由至少改善 0.2%，则不受此限制。较小的兑换会路由到 AMM，因此订单流中较少出现小额订单。
+
+## 原生 ETH 输入
+
+UniswapX 支持 EIP-7702 智能钱包通过 `ERC20ETH` 使用原生 ETH 作为输入。填充方可能会看到 `inputTokenAddress` 为 `ERC20ETH` 部署地址的订单；这类订单应按原生 ETH 路由，而不是按资金池支持的 ERC-20 代币处理。
+
+有关填充方必须执行的处理和合约详情，请参阅[原生 ETH 输入常见问题](/docs/liquidity/uniswapx/filling/faq#native-eth-input)。
+
+## 故障排除
+
+有关常见 RFQ 和执行问题，请参阅[填充方常见问题](/docs/liquidity/uniswapx/filling/faq)。
+
+如果你通过 Uniswap API 提交 UniswapX 订单时 `POST /order` 被拒绝，请参阅 [`POST /order` 错误](/docs/trading/swapping-api/common-errors#post-order)。
+
+订阅 [Telegram 频道](https://t.me/UniswapXdiscussion)以接收公告。
+
+如需开发者支持，请通过 <HelpCenter topic="uniswapx-fillers">帮助表单</HelpCenter> 联系我们的团队。

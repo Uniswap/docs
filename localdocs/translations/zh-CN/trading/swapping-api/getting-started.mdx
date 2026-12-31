@@ -1,0 +1,38 @@
+---
+title: 通过 Uniswap API 兑换
+sidebarTitle: 概览
+description: 通过 Uniswap API 进行兑换的高层概览
+---
+
+## 高层消息流程
+
+下图展示了代币兑换流程：灰色步骤通过 Uniswap API 完成，红色步骤由集成方写入区块链。
+
+![通过兑换 API 进行消息交互的工作流程](../images/swapping-via-api.svg)
+
+1. 集成方通过 [`/check_approval`](/docs/api-reference/check_approval) 请求，检查是否已授权 [Permit2 合约](/docs/protocols/permit2/overview)使用其打算兑换的代币。
+   1. 如果尚未授权，API 会向集成方返回一笔完整构建的交易，供其签名。
+   2. Solana 兑换会跳过此步骤。`/check_approval` 不接受 Solana 链 ID，而且 `/quote` 返回的 Solana 交易无需单独授权。
+2. 集成方通过 [`/quote`](/docs/api-reference/aggregator_quote) 请求，为目标兑换获取报价。
+   1. 无论集成方要执行代币对代币兑换、[跨链桥接或兑换](/docs/trading/swapping-api/concepts/cross-chain-swaps)，还是代币包装/解包，都需要请求报价。
+   2. 集成方通过 `protocols` 数组指定期望的执行路径（Uniswap 协议或 UniswapX）（详见下文）。
+   3. 集成方会收到当前可用的最佳报价，以及一笔完整构建、供签名以批准兑换的交易。
+   4. 如果 calldata 中无需嵌入许可签名，`/quote` 响应还会包含可直接发送的兑换交易（`swapTransaction`），因此对于这类报价，第 3 步的 `/swap` 调用是可选的。
+3. 根据期望的结果和所选 `protocols`，集成方调用 [`/order`](/docs/api-reference/post_order) 或 [`/swap`](/docs/api-reference/create_swap_transaction) API。
+   1. 如果兑换将由 UniswapX RFQ 做市商完成，则提交 `/order` 请求。在这种情况下，订单是“免 gas”的，因为做市商会将交易写入链上以完成兑换。
+   2. 如果兑换将通过 Uniswap v2、v3 或 v4 协议资金池中的“经典”路径完成，或兑换涉及跨链桥接、代币包装/解包，则提交 `/swap` 请求。这是一笔“需要 gas”的交易，因为集成方会将交易写入链上以完成兑换。
+   3. Solana 报价（`routing` 为 `SVM_SWAP`）不使用 `/order` 或 `/swap`。兑换方签署 `/quote` 返回的 `swapTransaction`，集成方再将其发送到 [`/submit`](/docs/api-reference/submit)，由该端点广播到 Solana。参阅[在 Solana 上兑换](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana)。
+
+<Callout title="UniswapX 最低报价金额" type="info">
+
+使用 UniswapX 协议时，报价请求必须达到每条链各自的最低可报价金额。低于该金额时，只有当 UniswapX 报价比 AMM 路由至少高出 0.2% 时，才会纳入 UniswapX。
+
+两项条件都不满足时，请求会返回状态码 404，并附带 `errorCode: QuoteAmountTooLowError`。详情参阅[支持的链](/docs/trading/swapping-api/supported-chains#uniswapx-chain-support)。
+
+</Callout>
+
+各端点的完整请求和响应架构请参阅 [API 参考](/docs/api-reference)。
+
+如需获取实时代币美元价格而无需轮询，[Stream](/docs/ecosystem/stream/overview) 会通过 WebSocket 推送价格，身份验证使用相同的 API 密钥。
+
+如需开发者支持，请通过 <HelpCenter topic="uniswap-api">帮助表单</HelpCenter> 联系我们的团队。

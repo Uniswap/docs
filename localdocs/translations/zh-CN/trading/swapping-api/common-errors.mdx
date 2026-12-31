@@ -1,0 +1,290 @@
+---
+title: 故障排除
+description: 排查兑换集成中常见的 Uniswap API 请求、报价、UniswapX 订单、身份验证、CORS 和速率限制错误。
+---
+
+## 如何阅读本页
+
+每个错误响应的结构都相同：
+
+```json
+{
+  "errorCode": "QuoteAmountTooLowError",
+  "detail": "Order size is below the minimum quotable size for the requested protocols on this chain.",
+  "requestId": "..."
+}
+```
+
+- **HTTP 状态码：**问题类型。从这里开始排查。
+- **`errorCode`：**以稳定值标识原因，可用于匹配。以后可能会新增值。
+- **`detail`：**面向用户的说明。有些错误共用一个 `errorCode`，只在 `detail` 上有所不同；下方表格会说明应读取哪个字段。
+- **`requestId`：**用于标识请求。联系支持时请一并提供。
+
+| 状态码 | 含义 | 是否可以原样重试？ |
+|---|---|---|
+| 400 | 请求或已签名订单需要修正 | 否 |
+| 401 | API 密钥缺失或无效，或标头格式错误 | 否 |
+| 403 | 请求中的代币或钱包未通过合规检查 | 否 |
+| 404 | `/quote` 无法为此请求返回报价，或该链无法使用 `/submit` | 仅可重试下方标注的原因 |
+| 422 | 请求有效，但无法据此构建兑换 | 否 |
+| 429 | 超出速率限制 | 暂停后可以 |
+| 5xx | Uniswap 侧的服务失败或超时 | 可以退避后重试。在 Solana 的 `/submit` 中，请重新发送相同请求，不要签署新交易 |
+
+[所有端点](#all-endpoints)介绍任何请求都可能遇到的错误。后续章节按端点分别介绍：[POST /quote](#post-quote)、[POST /quote 和 /swap（使用 swapSource）](#post-quote-and-swap-with-swapsource)、[Solana 上的 POST /quote 和 /submit](#post-quote-and-submit-on-solana) 以及 [POST /order](#post-order)。
+
+## 所有端点
+
+### 请求标头
+
+API 会严格验证请求标头。尤其要确保 `accept` 和 `content-type` 标头只包含 `application/json` 值。正确格式的请求标头示例请参阅 [Developer Dashboard](https://developers.uniswap.org/dashboard) 的身份验证章节。
+
+如果你发送了可选的 `X-Agent-Info` 归属标头，但系统没有识别它，请检查响应中是否包含 `x-agent-info-status: malformed` 标头。标头被判定为格式错误的完整规则请参阅[代理归属](/docs/trading/swapping-api/start-building/agent-attribution#what-makes-a-header-malformed)。格式错误的 `X-Agent-Info` 不会导致错误响应；请求会在不附带归属信息的情况下继续处理。
+
+### 401 未授权错误
+
+所有 API 请求都必须在请求标头中包含有效的 API 密钥以完成身份验证。如果你还没有 API 密钥，可以通过 [Uniswap Developer Platform](https://developers.uniswap.org/dashboard/welcome?utm_medium=eco&utm_source=platform&utm_campaign=20260428-swapping-api-errors&utm_content=auth-section&utm_term=self-serve) 创建。如果请求的必需标头格式错误或缺失，或者标头包含不受支持的值，也可能返回 401 错误（参阅[请求标头](#headers)）。有关身份验证要求的更多详情，请参阅 [Developer Dashboard](https://developers.uniswap.org/dashboard)。
+
+### 403 合规拒绝
+
+如果请求中的代币或钱包未通过合规检查，请求会被拒绝并返回 403。更换 API 密钥或标头无法解决此问题。`errorCode` 会指出未通过的检查：
+
+| `errorCode` | 含义 | 返回此错误的端点 |
+|---|---|---|
+| `TokenBlockedError` | 请求中的代币列在合规阻止清单中 | `/check_approval`、`/check_approval_4337`、`/quote`、`/swap`、`/swap_4337`、`/swap_5792`、`/swap_7702`、`/order`、`POST /plan` |
+| `AccountBlockedError` | 兑换方或接收方钱包未通过风险筛查 | 同一组端点，以及 `GET` 和 `PATCH /plan/{planId}` |
+| `RestrictedSecuritiesError` | 该代币属于受限制证券，你的集成不能交易它 | `/quote`、`/swap`、`/swap_4337`、`/swap_5792`、`/swap_7702`、`/order`、`POST /plan` |
+| `PermissionedTokenNotAllowlistedError` | 该代币受许可限制，兑换方未列入其允许列表 | `/swap`、`/swap_4337`、`/swap_5792`、`/swap_7702`、`/order`、`POST /plan` |
+
+```json
+{
+  "errorCode": "TokenBlockedError",
+  "detail": "Token is blocked",
+  "requestId": "..."
+}
+```
+
+不要对这些错误原样重试。请告知用户该代币或钱包无法用于交易。
+
+### 429 速率限制
+
+大多数 API 密钥的默认速率限制为每秒 6 个请求（RPS）。如果请求频率超过 API 密钥支持的速率限制，你可能会收到 HTTP 429 错误。如果收到 429 错误，我们建议暂停使用该 API 密钥发送的所有请求，然后再重试。如果你需要的速率限制高于当前 API 密钥配置的上限，请通过 <HelpCenter topic="uniswap-api" category="rate-limits">帮助表单</HelpCenter> 联系我们的团队。有关速率限制的更多信息，请参阅 [Developer Dashboard](https://developers.uniswap.org/dashboard)。
+
+### 400 请求验证错误
+
+如果请求缺少最低必需字段，或存在其他语法错误，则会返回请求验证错误。例如，必需字段未填写（[`/quote`](/docs/api-reference/aggregator_quote) 要求提供 `type`、`amount`、`tokenInChainId`、`tokenOutChainId`、`tokenIn`、`tokenOut` 和 `swapper`；在 Solana 上 `swapper` 为可选字段），或地址缺少字符（例如长度为 39 而不是 40）。这类错误通常会包含具体错误消息，指出无法解析的字段。
+
+### 浏览器中的 CORS 错误
+
+如果网页请求失败，并显示 `No 'Access-Control-Allow-Origin' header is present on the requested resource`，说明浏览器在你的代码能够读取响应前就拦截了请求，因此你看不到 `errorCode`。网关只向少数允许列表中的来源发送 CORS 标头，所以即使 API 密钥有效，从你自己的域名发出的浏览器调用也会失败。请从后端服务器、无服务器函数或全栈框架的服务端代码调用 Uniswap API，并将 API 密钥保存在服务端。代理示例和发布前的检查事项请参阅[为什么会出现 CORS 错误？](/docs/trading/swapping-api/faqs#cors-errors)。
+
+## POST /quote
+
+### 404 没有可用报价
+
+最常见的 HTTP 错误是 [`/quote`](/docs/api-reference/aggregator_quote) 端点返回 HTTP 404。读取 `errorCode` 以查找原因。若值不在下表中，请按 `ResourceNotFound` 处理。
+
+| `errorCode` | 含义 | 处理方法 |
+|---|---|---|
+| `QuoteAmountTooLowError` | `amount` 低于所请求协议的最低可报价金额，最常见的是 L2 上的 UniswapX 最低金额（参阅 [UniswapX 支持的链](/docs/trading/swapping-api/supported-chains#uniswapx-chain-support)） | 提高金额，或放宽 `protocols` 的范围 |
+| `NoRouteFoundError` | 路由搜索已完成，但找不到适用于此交易对的可行路由 | 确认代币地址与指定的链匹配；不要原样重试 |
+| `UnsupportedTokenError` | 请求的代币无法路由（代币未知或不属于该链），或者唯一可用路由经过了我们没有元数据的代币 | 确认代币地址属于指定链（例如，Mainnet 上的 USDC 与 Base 上的 USDC 不同） |
+| `UnsupportedChainError` | 此操作不支持该链 | 参阅[支持的链](/docs/trading/swapping-api/supported-chains) |
+| `UniswapXNotSupportedOnChainError` | 请求了某种 UniswapX 协议，但该协议不服务于此链 | 移除 UniswapX 协议固定设置，或更换链 |
+| `UpstreamTimeoutError` | 路由依赖项超时或失败 | **采用指数退避方式重试。**这是唯一一种原样重试可能成功的原因 |
+| `ResourceNotFound` | 无法对失败进行分类（`detail` 为 "No quotes available"） | 谨慎重试 |
+
+如果请求同时涉及桥接和兑换（链不同**且**资产不同；USDC 和 USDC.e 计为同一种资产），则只有通过[桥接兑换](/docs/trading/swapping-api/concepts/bridge-swaps)或[链式报价](/docs/trading/swapping-api/concepts/chained-actions)才能返回单个报价；这两种方式都需要通过各自的可选标头启用（参阅[标头组合](/docs/trading/swapping-api/concepts/cross-chain-swaps#header-combinations)）。否则会表现为 404，通常是 `ResourceNotFound`；如果 `bridgeProviders` 排除了交易所需的提供方，则会是 `NoRouteFoundError`。可桥接的交易对请参阅[支持的链](/docs/trading/swapping-api/supported-chains)。桥接兑换错误请参阅[桥接兑换](/docs/trading/swapping-api/concepts/bridge-swaps#errors)。
+
+### 400 集成方费用错误
+
+如果 `integratorFees` 有问题，`/quote` 会返回 400，并附带以下某个 `errorCode`：
+
+| `errorCode` | 问题 | 修复方法 |
+|---|---|---|
+| `IntegratorFeesTooManyEntriesError` | 你发送了超过 4 个费用条目 | 发送不超过 4 个条目 |
+| `IntegratorFeeEntryExceedsMaxError` | 某个条目超过 500 bips | 将该条目降至 500 或以下 |
+| `IntegratorFeesTotalExceedsMaxError` | 各条目合计超过 500 bips | 将合计值降至 500 或以下 |
+| `InvalidIntegratorFeesError` | 其他格式错误：接收方重复、`bips` 为零或精度过高，或接收方使用了哨兵地址 | 查看 `detail`，其中会指出问题 |
+
+将费用拆分到多个条目时，还需要设置 `x-universal-router-version: 2.1.1` 或更高版本。如果版本更低，或某条链尚未部署 2.1.1，则会返回 400。
+
+## POST /quote 和 /swap（使用 swapSource）
+
+### Universal Router 余额兑换错误
+
+普通的 [`/quote`](/docs/api-reference/aggregator_quote) 可以返回 200，但不带 `swapTransaction`，并将交易构建留给 [`/swap`](/docs/api-reference/create_swap_transaction)。带有 `swapSource: "UNIVERSAL_ROUTER"` 的 `/quote` 或 `/swap` 不会这样处理：如果无法构建 calldata，就会返回错误，而不是报价。400 表示请求本身需要修正。422 表示请求有效，但我们无法据此构建兑换。无论哪种情况，都请查看 `detail` 以确定原因。
+
+| 状态码 | `detail` | 处理方法 |
+|---|---|---|
+| 400 | `swapSource "UNIVERSAL_ROUTER" requires tokenInChainId to equal tokenOutChainId` | 仅在目标链上请求报价 |
+| 400 | `swapSource "UNIVERSAL_ROUTER" requires an EXACT_INPUT trade` | 使用 `EXACT_INPUT` |
+| 400 | `autoSlippage is not supported with swapSource "UNIVERSAL_ROUTER"` | 改为发送 `slippageTolerance` |
+| 400 | `x-permit2-disabled is not supported with swapSource "UNIVERSAL_ROUTER"` | 移除该标头；此流程不使用 permit |
+| 400 | `recipient cannot be a Universal Router sentinel (address(1)/address(2)) or the zero address` | 在 `swapper`（或 `recipient`）中填入终端用户地址 |
+| 400 | `wrap/unwrap pairs cannot be balance swapped; deliver the wrapped token directly` | 让你的桥接提供 WETH |
+| 422 | `permissioned tokens cannot be balance swapped` | 此模式不支持 |
+| 422 | `no balance-swap route available for this pair` | 检查交易对和链；原样重试无济于事 |
+| 422 | `the routed swap failed simulation; no balance-swap calldata is served for a known-failing route` | 模拟时兑换回滚。重新请求报价，或在不带 `swapSource` 的情况下重新请求，以查看 `txFailureReasons` |
+| 422 | `the routed path cannot be executed from the router balance; re-quote without swapSource` | 该路由在 v4 资金池中使用原生 ETH。移除 `swapSource` 后重新请求报价，或改为提供 WETH |
+
+以下两种模拟失败不会触发 422：`TRANSFER_FROM_FAILED` 和 `SLIPPAGE_TOO_LOW`。这两类报价仍会附带 calldata。[集成指南](/docs/trading/swapping-api/start-building/integration-guide#swapping-funds-already-in-the-universal-router)解释了原因。
+
+## Solana 上的 POST /quote 和 /submit
+
+Solana 兑换遵循额外的请求规则，并通过 [`/submit`](/docs/api-reference/submit) 而非 `/swap` 提交。具体流程见[在 Solana 上兑换](/docs/trading/swapping-api/start-building/integration-guide#swapping-on-solana)。
+
+### Solana 报价错误
+
+违反 Solana 请求规则的 `/quote` 会返回 400。查看 `detail` 以确定原因。下表中的三个 `integratorFees` 条目会附带费用 `errorCode`（超过一个条目时为 `IntegratorFeesTooManyEntriesError`，另外两个条目为 `InvalidIntegratorFeesError`）；其他条目都使用 `RequestValidationError`：
+
+| `detail` | 处理方法 |
+|---|---|
+| `Solana swaps require both tokens on Solana: cross-VM swaps are not supported` | 将 `tokenInChainId` 和 `tokenOutChainId` 都设为 `501000101` |
+| `EXACT_OUTPUT is not supported on Solana requests` | 使用 `EXACT_INPUT` |
+| `swapSource and enforceExactIn are not supported on Solana requests` | 移除这两个字段 |
+| `slippageTolerance must be at least 0.01 on Solana requests, or omitted for automatic slippage` | 提高 `slippageTolerance`，或不设置它 |
+| `A custom recipient is not supported on Solana: output is delivered to the swapper` | 移除 `recipient`，或将其设为 `swapper` 地址 |
+| `Solana requests support a single integratorFees entry` | 只发送一个费用条目 |
+| `integratorFees bips must be a whole number on Solana requests` | 发送整数形式的 `bips` |
+| `integratorFees entries on Solana requests must each carry a base58 recipient address` | 将费用 `recipient` 设为 base58 格式的 Solana 地址 |
+| `Native SOL is not supported on Solana: pass the wSOL mint So11111111111111111111111111111111111111112` | 使用 wSOL mint，而不是 `0x0` 地址 |
+| `Solana chains require base58 token and swapper addresses` | 检查 `tokenIn`、`tokenOut` 和 `swapper` 是否为有效的 base58 Solana 地址 |
+| `tokenIn and tokenOut must be different tokens on Solana requests` | 为两个不同 mint 请求报价 |
+| `Solana swap amount must be a positive integer no larger than 18446744073709551615 (2^64 - 1), with no leading zeros` | 以基本单位发送 `amount`，例如 `"100000000"` |
+| `Failed to build Solana swap order: swapper balance is below amount` | 为钱包充值或降低 `amount`，然后重新请求报价 |
+| `Failed to build Solana swap order: swapper needs more SOL for network fees` | 向钱包添加 SOL，然后重新请求报价 |
+| `Failed to build Solana swap order: swapper needs more SOL for network fees, or a larger amount` | 添加 SOL，或将 `amount` 提高到无需 SOL 的兑换最低金额以上，然后重新请求报价 |
+| `Failed to build Solana swap order` | 无法构建兑换，例如代币无法交易，或给定地址不是代币 mint |
+
+所有构建失败都以 `Failed to build Solana swap order` 开头；如果只需判断是否无法构建兑换，可按此消息前缀匹配。
+
+如果找不到交易对的路由，与 EVM 上一样，会返回带有 `errorCode` `NoRouteFoundError` 的 404。如果 Solana 功能被停用，Solana `/quote` 会返回带有 `errorCode` `ResourceNotFound` 和 `detail` `No quotes available` 的 404。
+
+带有 `swapper` 的 Solana `/quote` 还会筛查你的集成方费用 `recipient`。如果费用接收方被阻止，会返回与兑换方被阻止时相同的 403 `AccountBlockedError`。
+
+### Solana 提交错误
+
+| 状态码 | `errorCode` | `detail` | 处理方法 |
+|---|---|---|---|
+| 400 | `RequestValidationError` | `Invalid signed transaction` | 交易与生成它的报价不匹配、格式错误或未签名、使用了与报价不同的 API 密钥提交，或携带的 `lastValidBlockHeight` 与报价不一致。报价过期或 `svmRequestId` 并非我们签发的值时，也会返回此错误。重新请求报价并签署返回的交易，不要更改交易。不要重试相同请求 |
+| 400 | `RequestValidationError` | `"signedTransaction" must be base64` or `"signedTransaction" length must be less than or equal to 2048 characters long` | `signedTransaction` 不是 base64 格式或长度过长。以 base64 格式发送已签名交易，不要更改它 |
+| 400 | `RequestValidationError` | `Transaction block height exceeded` | 交易在上链前已过期。获取新报价并签署新交易 |
+| 404 | `ResourceNotFound` | `Submit is not available for this chain` | `chainId` 不是 Solana，或 Solana 功能已停用。不要循环重试 |
+
+`/submit` 也可能返回状态码 200，但 `status: "FAILED"`。`failureReason` 会说明发生了什么：
+
+| `failureReason` | 发生的情况 | 处理方法 |
+|---|---|---|
+| `FAILED_ONCHAIN` | 交易已上链，但执行失败，例如因滑点失败。网络费用已支付 | 获取新报价。如果因滑点失败，可考虑提高 `slippageTolerance` |
+| `EXPIRED` | 交易上链前已过期。未扣费，且响应中不包含 `signature` | 获取新报价并签署新交易 |
+| `NOT_LANDED` | 交易在发送前被拒绝，因此从未上链。未扣费，且响应中不包含 `signature` | 获取新报价并签署新交易 |
+| `UNKNOWN` | 目前无法确定结果，交易仍可能上链 | 重新发送相同请求，或查询 `signature`。仅在 `lastValidBlockHeight` 或 `expiresAt` 已过后才获取新报价，因为这两种情况都可能执行 |
+
+### Solana 速率限制和服务中断
+
+除 API 密钥的常规速率限制外，Solana 报价和 Solana 提交操作还各自有按 API 密钥计算的独立速率限制。带集成方费用的报价最多可能计入报价限制 3 次，因为系统可能会尝试使用不同的费用代币或不带费用重新请求。503 表示 Solana 上的执行暂时不可用。以下情况都可以安全地采用退避方式重试：
+
+| 状态码 | 端点 | `errorCode` | `detail` | 处理方法 |
+|---|---|---|---|---|
+| 429 | `/quote` | `TooManyRequests` | `Solana quote rate limit exceeded; retry with backoff` | 采用退避方式重试 |
+| 429 | `/submit` | `TooManyRequests` | `Solana submit rate limit exceeded; retry with backoff` | 采用退避方式重试 |
+| 503 | `/quote` | `ServiceUnavailable` | `Solana swap service temporarily unavailable` | 采用退避方式重试 |
+| 503 | `/submit` | `ServiceUnavailable` | `Solana swap service temporarily unavailable` or `Solana submit is temporarily unavailable; retry shortly` | 采用退避方式重新发送相同请求。在当前交易仍可能上链时，不要签署新交易，因为两笔交易都可能执行。等当前交易过期，或重试返回 400 后，再获取新报价 |
+
+`/submit` 返回 504、500 或请求超时时也适用相同规则：兑换仍可能上链，因此应重新发送相同请求，不要签署新交易。
+
+## POST /order
+
+### 订单验证错误
+
+[`POST /order`](/docs/api-reference/post_order) 会在接受 UniswapX 订单前检查兑换方和订单，然后在链上模拟已签名订单的成交。如果检查失败，会返回带有 `errorCode: "InputValidationError"` 的 400。下表中的所有条目都共用该 `errorCode`，因此应查看 `detail` 以确定原因：
+
+```json
+{
+  "errorCode": "InputValidationError",
+  "detail": "Onchain validation failed: InvalidSignature",
+  "requestId": "..."
+}
+```
+
+模拟错误都以 `Onchain validation failed:` 开头。对于其中大多数错误，无法按原样提交已签名订单：请重新请求报价，并签署其 `permitData`，不要重新提交同一订单。更改 `slippageTolerance` 无法修复签名、余额、授权额度或截止时间错误；这些错误源于已签名订单和兑换方账户，而不是资金池流动性。
+
+| `detail` | 原因 | 处理方法 |
+|---|---|---|
+| `Insufficient balance` | 兑换方持有的输入代币余额低于订单输入金额 | 为兑换方充值，或按较小金额请求报价 |
+| `Insufficient allowance` | 兑换方对输入代币授予 Permit2 的额度低于订单输入金额 | 对输入代币[授权 Permit2](/docs/trading/swapping-api/concepts/permit2)，然后重新提交 |
+| `No quotes available` | 提交订单时没有填单方返回有效报价 | 重新请求报价并签署新订单 |
+| `Order deadline is too close or has already expired ...` | 订单的竞价窗口结束时间晚于订单截止时间 | 重新请求报价并立即签署 |
+| `"signature" must be a 65-byte hex string (0x followed by 130 hex characters: r, s, v). 64-byte compact (EIP-2098) signatures and other lengths are not supported.` | 签名不是 65 字节的十六进制字符串，例如使用了 64 字节紧凑签名（EIP-2098） | 发送 65 字节签名。参阅[从智能账户签署 UniswapX 订单](#signing-uniswapx-orders-from-smart-accounts) |
+| `Deadline must be in the future`, `Invalid reactor address`, `Invalid cosigner: ...` | 订单未通过订单服务的字段检查，尚未进入模拟阶段 | 重新请求报价，并完全按 `/quote` 返回的内容提交 `encodedOrder` |
+| `Onchain validation failed: Expired` | 模拟前订单截止时间或 Permit2 签名截止时间已过 | 重新请求报价并立即签署 |
+| `Onchain validation failed: NonceUsed` | 订单的 Permit2 nonce 已被使用或取消 | 不要重新提交此订单。新报价会附带新 nonce |
+| `Onchain validation failed: InsufficientFunds` | 模拟转账失败（`TRANSFER_FROM_FAILED`）：模拟时的余额或 Permit2 授权额度不足以覆盖订单金额 | 检查订单所属链上的余额和 Permit2 授权额度，然后重新请求报价 |
+| `Onchain validation failed: InvalidSignature` | Permit2 未恢复出签名者，或恢复出的签名者不是订单兑换方。兑换方地址上有代码时，账户的 ERC-1271 `isValidSignature` 拒绝了该签名 | 使用你在 `/quote` 中提供的 `swapper` 对应的密钥，完全按返回内容签署 `permitData`。对于智能账户或 EIP-7702 钱包，请参阅[从智能账户签署 UniswapX 订单](#signing-uniswapx-orders-from-smart-accounts) |
+| `Onchain validation failed: InvalidOrderFields` | reactor 拒绝了订单字段（金额、衰减时间、reactor 地址、共同签名者覆盖项或费用输出） | 重新请求报价。不要编辑 `encodedOrder` |
+| `Onchain validation failed: InvalidCosignature` | 订单的共同签名无法通过验证 | 重新请求报价。不要编辑 `encodedOrder` |
+| `Onchain validation failed: ExclusivityPeriod` 或 `ValidationFailed` | 模拟成交被订单的排他规则或附加验证合约拒绝 | 重新请求报价 |
+| `Onchain validation failed: OrderNotFillableYet` | 模拟运行时尚未到订单可成交的区块。处于此状态的优先订单会被接受；其他订单类型会被拒绝 | 重新请求报价 |
+| `Onchain validation failed: UnknownError (revert 0x...)` | 模拟回滚，且 UniswapX SDK 无法识别回滚原因。如果回滚携带数据，消息末尾会附上其 4 字节选择器 | 参阅[排查 UnknownError](#troubleshooting-unknownerror) |
+
+#### 排查 UnknownError
+
+订单服务通过 UniswapX SDK 模拟成交，该 SDK 会将已知回滚选择器映射到上表中的值。其他回滚都会报告为 `UnknownError`。如果回滚携带数据，`detail` 末尾会带有其 4 字节选择器，例如 `Onchain validation failed: UnknownError (revert 0x12345678)`。
+
+在订单涉及的合约 ABI 中查找该选择器：UniswapX reactor、Permit2、输入代币，以及兑换方地址上有代码时的账户实现。常见原因包括输入代币在转账时回滚，或账户的 `isValidSignature` 回滚而不是返回值。
+
+如果没有附加选择器，则回滚没有携带数据。兑换方地址上有代码时，订单服务会直接检查账户的 `isValidSignature`；如果账户不接受签名（包括未实现 `isValidSignature` 的账户），则返回 `InvalidSignature`。没有选择器的 `UnknownError` 很少见：重试一次，然后联系支持团队。
+
+如果无法识别，请通过 <HelpCenter topic="uniswap-api">帮助表单</HelpCenter> 联系支持团队，并提供完整的 `detail`（包括选择器）、错误响应中的 `requestId`、链 ID 和兑换方地址。
+
+### 503 提交订单失败
+
+带有 `errorCode: "ServiceUnavailable"` 和 `detail: "Failed to post order"` 的 503 表示 `/order` 后端某项服务失败或超时。问题出在 Uniswap 侧，而不是订单本身，因此请采用退避方式重试。订单可能已经被接受：要求用户签署新订单前，请通过兑换方查询 [`GET /orders`](/docs/api-reference/get_order)。
+
+### 从智能账户签署 UniswapX 订单
+
+UniswapX 订单使用 Permit2 [签名转账](/docs/protocols/permit2/concepts/signature-transfer)进行签署。Permit2 会根据订单所属链上的兑换方地址是否包含代码，通过以下两种方式之一验证签名：
+
+- **无代码：**Permit2 使用 `ecrecover` 恢复签名者，并将其与兑换方进行比较。
+- **有代码：**Permit2 会在兑换方调用 `isValidSignature(hash, signature)`，并要求返回 ERC-1271 魔数 `0x1626ba7e`。具有 EIP-7702 [委托](/docs/protocols/smart-wallet/concepts/delegation)的 EOA 地址上有代码，因此由委托的实现决定签名是否有效。如果它拒绝签名，或没有实现 `isValidSignature`，`/order` 会返回 `Onchain validation failed: InvalidSignature`。
+
+对地址上有代码的兑换方调用 `POST /order` 之前：
+
+1. 确认签名长度为 65 字节。`/order` 会在模拟前拒绝其他长度的签名，包括 64 字节紧凑签名，以及 Uniswap 智能钱包中其他签名器生成的 [ERC-7739](/docs/protocols/smart-wallet/concepts/erc-7739) 等包装格式。钱包根 EOA 生成的签名不会包装。
+2. 在订单所属链上，使用 `permitData` 的 EIP-712 哈希和签名，对兑换方调用 `isValidSignature`。只有返回 `0x1626ba7e` 时才提交订单。
+3. 对你支持的每条链都执行检查。委托按链分别设置，因此同一地址在另一条链上可能指向不同实现，也可能没有代码。
+
+```typescript
+import { ethers } from 'ethers'
+
+const ERC1271_MAGIC_VALUE = '0x1626ba7e'
+
+// provider is connected to the order's chain; swapper and permitData are the ones used for /quote
+async function permit2WillAcceptSignature(provider, swapper, permitData, signature) {
+  if (ethers.utils.hexDataLength(signature) !== 65) return false
+  // No code: Permit2 uses ecrecover, so there is no ERC-1271 call to check
+  if ((await provider.getCode(swapper)) === '0x') return true
+
+  const hash = ethers.utils._TypedDataEncoder.hash(permitData.domain, permitData.types, permitData.values)
+  const account = new ethers.Contract(
+    swapper,
+    ['function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)'],
+    provider,
+  )
+  try {
+    return (await account.isValidSignature(hash, signature)) === ERC1271_MAGIC_VALUE
+  } catch {
+    return false
+  }
+}
+```
+
+如果检查失败，说明账户实现不接受对 Permit2 哈希进行普通 EIP-712 签名。请改用该实现接受且仍能生成 65 字节签名的方法签署。要确认集成的其他部分正常工作，请使用地址上没有代码的 EOA 执行相同流程。
+
+如果账户无法生成通过检查的签名（例如它只接受包装签名），则无法提交 UniswapX 订单。它仍可通过 [AMM 路由](/docs/trading/swapping-api/amm-vs-uniswapx-routing)进行兑换：请求时将 `generatePermitAsTransaction: true`，这样 Permit2 授权会作为交易返回，而不是要求签署消息；也可以使用不依赖 Permit2 的[代理授权流程](/docs/trading/swapping-api/concepts/no-permit2-workflow)。
+
+如果同一个兑换方有时通过检查、有时失败，请检查订单之间发生了什么变化：链、签名密钥、签名格式或账户委托。将 EIP-7702 账户重新委托给其他实现后，从该区块起，签名验证方式也会改变。
+
+## 联系支持团队
+
+如果此处未涵盖某个错误，请通过 <HelpCenter topic="uniswap-api">帮助表单</HelpCenter> 联系支持团队，并提供错误响应中的 `requestId`、端点和完整 `detail`。

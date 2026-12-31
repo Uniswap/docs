@@ -1,0 +1,132 @@
+---
+title: 提交投标
+description: 在 Uniswap 连续清算拍卖中提交第一笔投标，并根据链上日志验证执行结果。
+---
+
+本节将介绍如何在 CCA 拍卖中提交投标。
+
+## 前置条件
+假定你已基本了解 CCA 拍卖机制和 Solidity。本指南接续[上一节](/docs/liquidity/liquidity-launchpad/guides/example-configuration)，其中我们配置了 CCA 拍卖，并将其部署到本地 Anvil 节点。
+
+## 第 1 步：查看拍卖参数
+目前我们已经部署了一个可以交互的 CCA 合约。它的参数如下：
+| 参数 | 值 | 备注 |
+|-----------------------|--------------------------------------------|----------------------------------------------------------------------------------------------------------------|
+| currency | `address(0)` | 本示例使用原生代币 |
+| tokensRecipient | `deployer` | 接收剩余代币的地址 |
+| fundsRecipient | `deployer` | 接收拍卖所筹资金的地址 |
+| startBlock | `uint64(block.number)` | 在当前区块开始拍卖 |
+| endBlock | `uint64(block.number + 100)` | 100 个区块后结束拍卖 |
+| claimBlock | `uint64(block.number + 100)` | 在拍卖结束时允许领取 |
+| tickSpacing | `79228162514264334008320` | tick 间距设为与底价相同 |
+| validationHook | `address(0)` | 不使用验证 Hook |
+| floorPrice | `79228162514264334008320` | 底价对应 1:1,000,000 的比率 |
+| requiredCurrencyRaised | `0` | 无启动阈值 |
+
+我们还添加了代币供应量计划：前 50 个区块出售 10%，接下来的 49 个区块出售 49%，最后一个区块出售 41%。
+
+## 第 2 步：创建交互脚本
+现在创建一个与已部署拍卖合约交互的新脚本。
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.0;
+
+import {Script} from "forge-std/Script.sol";
+import {ContinuousClearingAuction} from "../src/ContinuousClearingAuction.sol";
+import {console2} from "forge-std/console2.sol";
+
+contract ExampleCCABidScript is Script {
+    function setUp() public {}
+
+    function run() public {
+        vm.startBroadcast();
+
+        ContinuousClearingAuction auction = ContinuousClearingAuction(vm.envAddress("AUCTION_ADDRESS"));
+
+        vm.stopBroadcast();
+    }
+}
+```
+
+可以使用以下命令运行脚本：
+```bash
+AUCTION_ADDRESS=<auction-contract-address> forge script scripts/ExampleCCABidScript.s.sol:ExampleCCABidScript \
+--rpc-url http://localhost:8545 --private-key <your-private-key>
+```
+
+## 第 3 步：提交投标
+要提交投标，需要调用拍卖合约上的 `submitBid()` 函数。函数签名如下：
+
+```solidity
+function submitBid(uint256 maxPrice, uint128 amount, address owner, uint256 prevTickPrice, bytes calldata hookData) external payable returns (uint256 bidId);
+```
+
+`maxPrice` 是竞拍者愿意支付的最高价格。该值**必须**严格高于当前清算价格。
+
+`amount` 是用户投入的币种数量；`owner` 是接收已购买代币或退款币种的用户地址。
+
+`prevTickPrice` 是将投标插入的 tick 之前一个 tick 的价格。也可以省略此值；合约会从底价开始遍历每个 tick，直到找到正确位置。
+
+`hookData` 是传给验证 Hook 的数据。由于我们没有使用验证 Hook，因此会省略该参数。
+
+将以下内容添加到脚本中：
+```solidity
+    function run() public {
+        vm.startBroadcast();
+
+        ContinuousClearingAuction auction = ContinuousClearingAuction(vm.envAddress("AUCTION_ADDRESS"));
+
+        uint256 maxPrice = auction.floorPrice() + auction.tickSpacing(); // Bid at the next possible price
+        uint128 amount = 1 ether;
+        address owner = vm.envAddress("DEPLOYER"); // The deployer is the owner of the bid by default
+
+        uint256 bidId = auction.submitBid{value: amount}(maxPrice, amount, owner, bytes(""));
+
+        console2.log("Bid submitted with ID:", bidId);
+
+        vm.stopBroadcast();
+    }
+```
+
+运行脚本时可以使用公开的 Anvil 私钥（`0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80`），该密钥已有 ETH 余额：
+```bash
+AUCTION_ADDRESS=<auction-contract-address> forge script scripts/ExampleCCABidScript.s.sol:ExampleCCABidScript \
+--rpc-url http://localhost:8545 --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 -vvvv
+```
+
+## 验证
+
+输出应类似如下：
+```bash
+Bid submitted with ID: 0
+```
+
+恭喜！你已在 CCA 拍卖中提交第一笔投标。
+
+### 拆解事件
+查看日志时，你会看到拍卖合约发出许多事件。
+
+```text
+    ├─ emit ClearingPriceUpdated(blockNumber: 3, clearingPrice: 79228162514264334008320 [7.922e22])
+    ├─ emit CheckpointUpdated(blockNumber: 3, clearingPrice: 79228162514264334008320 [7.922e22], cumulativeMps: 60000 [6e4])
+    ├─ emit NextActiveTickUpdated(price: 158456325028528668016640 [1.584e23])
+    ├─ emit TickInitialized(price: 158456325028528668016640 [1.584e23])
+    ├─ emit BidSubmitted(id: 0, owner: RIPEMD-160: [0x0000000000000000000000000000000000000003], price: 158456325028528668016640 [1.584e23], amount: 1999999999999999909496 [1.999e21])
+```
+
+显然，执行的操作远不止提交一笔投标。
+
+首先可以看到，拍卖为当前区块（本例中为区块 3）创建了一个新的 checkpoint。此时拍卖已经开始（还记得我们使用 `block.number` 作为起始区块吗？），并且用于跟踪拍卖已进行比例的 `cumulativeMps` 字段为 60_000，即 6%。还可以看到，拍卖将清算价格更新为底价（`79228162514264334008320`）。可以通过以下方式验证，这与 1 ETH 兑换 100 万枚代币的预期比率相同：
+
+```python
+>>> 79228162514264334008320 / 2**96
+1e-06
+```
+
+此外，拍卖还会以我们投标时的价格（`158456325028528668016640`）初始化一个新 tick。这个值如预期那样等于 `floorPrice + tickSpacing`（为简单起见，我们将 tickSpacing 设为等于底价，因此此值为 2 * floorPrice）。
+
+最后可以看到 `BidSubmitted` 事件，其中包含投标 ID、投标所有者、投标价格以及投入的币种数量。
+
+## 后续步骤
+下一节将修改脚本，演示拍卖价格如何随时间变化，并介绍如何退出投标和领取代币。

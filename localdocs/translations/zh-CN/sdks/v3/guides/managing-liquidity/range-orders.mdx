@@ -1,0 +1,429 @@
+---
+description: 使用 Uniswap v3 头寸和 SDK 头寸计算创建区间订单策略。
+title: 使用 v3 SDK 创建区间订单
+sidebarTitle: 区间订单
+---
+
+本指南将介绍如何利用单边流动性提供，在 Uniswap v3 资金池中执行**限价订单**。
+[区间订单示例](https://github.com/Uniswap/examples/tree/main/v3-sdk/range-order)展示了这一概念；该示例见 Uniswap 代码示例[仓库](https://github.com/Uniswap/example)。
+要运行此示例，请查看本指南的 [README](https://github.com/Uniswap/examples/blob/main/v3-sdk/price-oracle/README.md)，并按照其中的设置说明操作。
+
+<Callout type="note">
+本指南基于[提供流动性指南](/docs/sdks/v3/guides/managing-liquidity/getting-started)。
+我们建议在实现区间订单之前先阅读文档的这一部分。
+</Callout>
+
+在本示例中，我们将使用 [NonfungiblePositionManager](https://github.com/Uniswap/uniswap-v3-periphery/blob/main/contracts/NonfungiblePositionManager.sol) 合约创建单边流动性头寸。
+然后，我们将使用 **ethers JS** 在新区块产生时观察资金池价格，并在达到目标时提取流动性。
+
+本指南将**介绍**：
+
+1. 了解区间订单
+2. 计算 tick 范围
+3. 创建单边流动性头寸
+4. 观察资金池价格
+5. 关闭限价订单
+
+开始阅读本指南之前，可以先查看区间订单[概念页面](/docs/get-started/concepts/liquidity-providers/range-orders)，了解如何使用 Uniswap v3 执行限价订单。
+
+本指南使用以下 Uniswap 包：
+  
+- [`@uniswap/v3-sdk`](https://www.npmjs.com/package/@uniswap/v3-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+
+本指南的核心代码位于 [`range-order.ts`](https://github.com/Uniswap/examples/tree/main/v3-sdk/range-order/src/libs/range-order.ts) 中。
+
+## 了解区间订单
+
+如果你已阅读[区间订单概念页面](/docs/get-started/concepts/liquidity-providers/range-orders)，可以跳过本节。
+
+在 v3 资金池中创建的头寸始终具有一个 tick 范围；在此范围内，该头寸的流动性可供资金池中的兑换使用。
+下面查看使用头寸 `tokenId` 调用 `positions` 函数时，NonfungiblePositionManager 合约的返回值。
+
+```solidity
+function positions(
+    uint256 tokenId
+  ) external view returns (
+    uint96 nonce, 
+    address operator, 
+    address token0, 
+    address token1, 
+    uint24 fee, 
+    int24 tickLower,    // Lower Boundary of Position
+    int24 tickUpper,    // Upper Boundary of Position
+    uint128 liquidity,  // Liquidity
+    uint256 feeGrowthInside0LastX128, 
+    uint256 feeGrowthInside1LastX128, 
+    uint128 tokensOwed0, 
+    uint128 tokensOwed1
+    )
+```
+
+我们可以看到，头寸只存储一个 `liquidity` 值，以及定义该头寸流动性可用于兑换范围的 `tickLower` 和 `tickUpper` 值。
+资金池欠头寸所有者的 `token0` 和 `token1` **数量**，根据流动性头寸位于当前 tick 左侧和右侧的部分计算。
+当前 tick 左侧的流动性以 `token0` 计价，右侧的流动性以 `token1` 计价。
+
+如果创建新头寸时，该头寸的 tick 范围不包含资金池的当前 tick，则只能提供资金池中两种代币中的一种。
+
+我们将其称为**单边流动性头寸**。
+
+![区间订单](./images/range-order.png)
+
+当资金池的当前 tick 穿过头寸时，`token0` 和 `token1` 的比例会发生变化；如果当前 tick 从另一侧移出头寸，比例最终会反转。
+
+我们将利用这一特性提供 `token1` 流动性，并在其兑换为 `token0` 后提取该头寸。
+
+## 计算 tick 范围
+
+本指南的目标是创建一个[止盈订单](/docs/get-started/concepts/liquidity-providers/range-orders#take-profit-orders)：当 `token0` 价格上涨 5% 时，将 `token0` 兑换为 `token1`。
+要创建头寸，我们首先需要确定要在哪个 tick 范围内提供流动性。
+
+### 上限 tick
+
+我们[创建一个资金池](/docs/sdks/v3/guides/pool-data)，用于表示正在交互的 v3 资金池，并获取 `token0Price`。
+本示例不需要完整的 tick 数据。
+
+```typescript
+import { Pool } from '@uniswap/v3-sdk'
+
+... 
+const pool = new Pool(token0, token1, fee, sqrtPriceX96, liquidity, tickCurrent)
+
+const currentPrice = pool.token0Price
+```
+
+接下来将 `Price` 提高 5%。我们创建一个新 Price，其分子比当前 Price 高 5%：
+
+```typescript
+import { Price, Fraction } from '@uniswap/sdk-core'
+
+const targetFraction = Price.asFraction.multiply(new Fraction(100 + 5, 100))
+
+const targetPrice = new Price(
+    currentPrice.baseCurrency,
+    currentPrice.quoteCurrency,
+    targetFraction.denominator,
+    targetFraction.numerator
+)
+```
+
+请注意，`numerator` 和 `denominator` 参数在 `Fraction` 与 `Price` 构造函数中的顺序不同。
+
+我们已经计算出目标 Price，但还需要找到**最近的可用 tick**来创建头寸。
+
+<Callout type="note">
+由于头寸只能从资金池中的可初始化 tick 开始和结束，因此我们只能创建价格与某个可初始化 tick 完全匹配的区间订单。
+</Callout>
+
+我们使用 `priceToClosestTick` 函数查找最接近 targetPrice 的 tick。
+然后使用 `nearestUsableTick` 函数，根据 `Pool` 的 `tickSpacing` 查找最接近的可初始化 tick。
+
+```typescript
+import {priceToClosestTick, nearestUsableTick} from '@uniswap/v3-sdk'
+
+let targetTick = nearestUsableTick(
+    priceToClosestTick(targetPrice),
+    pool.tickSpacing
+)
+```
+
+这个最近的 tick 很可能与我们的价格目标**并不完全**一致。
+
+根据个人偏好，如果可初始化 tick 低于或高于理论上最近的 tick，我们可以加上或减去 `tickSpacing`，让目标落在预期价格的较高或较低一侧。
+
+### 下限 tick
+
+现在，从上限 tick 中减去 tickSpacing，以找到下限 tick：
+
+```typescript
+let lowerTick = targetTick - pool.tickSpacing
+```
+
+如果价格差太小，下限 tick 可能位于资金池当前 tick 的左侧。
+这种情况下，我们将无法提供单边流动性。
+我们可以抛出错误，或者将头寸向上调整一个 tick。
+
+```typescript
+if (tickLower <= pool.tickCurrent) {
+    tickLower += pool.tickSpacing
+    targetTick += pool.tickSpacing
+}
+```
+
+现在我们已经得到头寸的下限和上限 tick，接下来需要构造并铸造头寸。
+
+## 创建单边流动性头寸
+
+我们将使用 `v3-sdk` 中的 `NonfungiblePositionManager` 和 `Position` 类来构造头寸，然后使用 **etherJS** 钱包在链上铸造该头寸。
+
+如果你不熟悉流动性头寸，请查看[流动性头寸指南](/docs/sdks/v3/guides/managing-liquidity/getting-started)。
+
+### 铸造头寸
+
+我们使用 tick 和要存入的代币数量创建 `Position` 对象：
+
+```typescript
+import { Position } from '@uniswap/v3-sdk'
+
+const position = Position.fromAmount0({
+    pool: pool,
+    tickLower: tickLower,
+    tickUpper: targetTick,
+    amount0: amount,
+    useFullPrecision: true
+})
+```
+
+铸造头寸之前，我们需要授权 `NonfungiblePositionManager` 合约转移我们的代币。
+可以在 Uniswap 官方 [GitHub](https://github.com/Uniswap/v3-periphery/blob/main/deploys.md) 上找到合约地址。
+对于本地开发，合约地址与我们分叉的网络相同。
+因此，如果我们使用本地主网分叉（如[本地开发指南](/docs/sdks/v3/guides/getting-started)中所述），合约地址将与主网上的地址相同。
+
+```typescript
+import ethers from 'ethers'
+
+const provider = new ethers.providers.JsonRpcProvider(rpcUrl)
+const wallet = new ethers.Wallet(privateKey, provider)
+
+const tokenContract = new ethers.Contract(
+    pool.token0.address,
+    ERC20_ABI,
+    wallet
+)
+
+await tokenContract['approve'](
+    NONFUNGIBLE_POSITION_MANAGER_CONTRACT_ADDRESS,
+    ethers.BigNumber.from(amount)
+    )
+```
+
+获得授权后，我们使用 `NonfungiblePositionManager` 为 **Mint** 调用创建 calldata：
+
+```typescript
+import {MintOptions, NonfungiblePositionManager}
+import { Percent } from '@uniswap/sdk-core'
+
+const mintOptions: MintOptions = {
+    recipient: wallet.address,
+    deadline: Math.floor(Date.now() / 1000) + 60 * 20,
+    slippageTolerance: new Percent(50, 10_000),
+}
+
+const { calldata, value } = NonfungiblePositionManager.addCallParameters(
+    order.position,
+    mintOptions
+)
+```
+
+我们可以填充铸造交易并使用钱包发送：
+
+```typescript
+ const transaction = {
+    data: calldata,
+    to: NONFUNGIBLE_POSITION_MANAGER_CONTRACT_ADDRESS,
+    value: ethers.BigNumber.from(value),
+    from: address,
+    maxFeePerGas: MAX_FEE_PER_GAS,
+    maxPriorityFeePerGas: MAX_PRIORITY_FEE_PER_GAS,
+  }
+
+const txRes = await wallet.sendTransaction(transaction)
+```
+
+你可以在 [`range-order.ts`](https://github.com/uniswap/examples/blob/main/v3-sdk/range-order/src/libs/range-order.ts) 中找到这些代码片段的完整代码示例。
+
+### 获取 tokenId
+
+我们要读取 `Mint` 函数调用的响应，以获取**头寸 ID**。
+我们需要 positionId，才能从 NFTPositionManager 合约获取头寸信息。
+我们等待交易收据，并使用 `trace_transaction` 获取结果：
+
+```typescript
+let receipt = null
+let mintCallOutput
+
+while (receipt === null) {
+    try {
+        receipt = await provider.getTransactionReceipt(txRes.hash)
+
+        if (receipt === null) {
+            continue
+        } else {
+            const callTraces = await provider.send('trace_transaction', [
+                txRes.hash
+            ])
+            mintCallOutput = callTraces[0].result.output
+        }
+    } catch (e) {
+        break
+    }
+}
+```
+
+你的 Node provider 可能不支持此调用。这种情况下，也可以使用钱包地址调用 NonfungiblePositionManager 合约，并手动识别区间订单头寸：
+
+```typescript
+const mintCallOutput = await wallet.call(transaction)
+```
+
+此函数会返回原始字节字符串，我们需要自行解析。
+我们使用 **ethers AbiCoder** 解码结果。Solidity 函数的签名如下：
+
+```solidity
+function mint(
+    struct INonfungiblePositionManager.MintParams params
+) external returns (uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)
+```
+
+因此，我们需要第一个参数来获取 `tokenId`：
+
+```typescript
+const decodedOutput = ethers.utils.defaultAbiCoder.decode(
+    ['tuple(uint256, uint128, uint256, uint256)'],
+    mintCallOutput
+  )[0]
+
+const tokenId = decodedOutput.toString()
+```
+
+Ethers 会处理我们收到的字节字符串解码，并将其解析为内部数据类型。
+AbiCoder 返回的 decodedOutput 是 `ethers.Bignumber`，因此我们需要将其转换为字符串，才能与 SDK 一起使用。
+
+我们已经创建了区间订单头寸，现在需要对其进行监控。
+
+在[代码示例](https://github.com/uniswap/examples/blob/main/v3-sdk/range-order/src/libs/range-order.ts#L180)中，我们使用 `wallet.call` 获取头寸 ID。
+`call` 和 `trace_call` 都会在已连接的节点上模拟交易并返回预期输出，不过 `trace_call` 会提供详细得多的输出。
+根据使用场景，其中一种方式可能更合适。
+在生产环境中，最好像前面所述等待 `transactionReceipt`，以确保交易确实已被纳入区块链。
+
+## 观察价格
+
+我们需要观察资金池价格，并在 `tickCurrent` 穿过头寸后提取头寸。
+
+我们使用 **ethers JS** 监听新区块并获取最新的资金池数据：
+
+```typescript
+
+provider.on('block', refreshPool())
+
+function refreshPool() {
+
+    ... // construct Pool contract
+    
+    const slot0 = await poolContract.slot0()
+    const tickCurrent = slot0.tick
+}
+```
+
+不必根据获取的 tick 计算 Price，因为执行限价订单取决于我们定义的 tick 范围，而不是据以计算该范围的 Price。
+
+```typescript
+
+if (tickCurrent > targetTick) {
+    // Withdraw position
+}
+```
+
+我们检查 tick 是否已穿过头寸；如果是，就提取该头寸。
+
+## 关闭限价订单
+
+我们使用 `tokenId` 调用 NonfungiblePositionManager 合约，以获取头寸的全部信息，因为我们可能已从资金池中的兑换获得手续费：
+
+```typescript
+import INON_FUNGIBLE_POSITION_MANAGER from '@uniswap/v3-periphery/artifacts/contracts/NonfungiblePositionManager.sol/NonfungiblePositionManager.json'
+
+const positionManagerContract = new ethers.Contract(
+    NONFUNGIBLE_POSITION_MANAGER_CONTRACT_ADDRESS,
+    INONFUNGIBLE_POSITION_MANAGER.abi,
+    provider
+)
+
+const positionInfo = await positionManagerContract.positions(tokenId)
+```
+
+我们使用 `NonfungiblePositionManager`、`pool`、`positionInfo` 和 `tokenId`，为 `decreaseLiquidity` 调用创建调用参数。
+
+首先创建 `CollectOptions`：
+
+```typescript
+import { Percent, CurrencyAmount } from '@uniswap/sdk-core'
+import { CollectOptions, RemoveLiquidityOptions } from '@uniswap/v3-sdk'
+import JSBI from 'jsbi'
+
+const collectOptions: Omit<CollectOptions, 'tokenId'> = {
+    expectedCurrencyOwed0: CurrencyAmount.fromRawAmount(
+        pool.token0,
+        JSBI.BigInt(positionInfo.tokensOwed0.toString())
+    ),
+    expectedCurrencyOwed1: CurrencyAmount.fromRawAmount(
+        pool.token1,
+        JSBI.BigInt(positionInfo.tokensOwed1.toString())
+    ),
+    recipient: wallet.address,
+}
+```
+
+接下来创建 `RemoveLiquidityOptions`。我们要移除全部流动性，因此将 liquidityPercentage 设为 `1`：
+
+```typescript
+const removeLiquidityOptions: RemoveLiquidityOptions = {
+      deadline: Math.floor(Date.now() / 1000) + 60 * 20,
+      slippageTolerance: new Percent(50, 10_000),
+      tokenId,
+      // percentage of liquidity to remove
+      liquidityPercentage: new Percent(1),
+      collectOptions,
+    }
+```
+
+我们根据获取到的更新后 `positionInfo` 信息创建一个新的 `Position` 对象：
+
+```typescript
+
+const updatedPosition = new Position{
+    pool,
+    liquidity: JSBI.BigInt(currentPositionInfo.liquidity.toString()),
+    tickLower: currentPositionInfo.tickLower,
+    tickUpper: currentPositionInfo.tickUpper,
+}
+```
+
+现在，创建 calldata 所需的一切都已准备就绪，可以进行合约调用：
+
+```typescript
+
+const { calldata, value } = NonfungiblePositionManager.removeCallParameters(
+      updatedPosition,
+      removeLiquidityOptions
+    )
+const transaction = {
+    data: calldata,
+    to: NONFUNGIBLE_POSITION_MANAGER_CONTRACT_ADDRESS,
+    value: value,
+    from: address,
+    maxFeePerGas: MAX_FEE_PER_GAS,
+    maxPriorityFeePerGas: MAX_PRIORITY_FEE_PER_GAS,
+}
+
+const result = await wallet.sendTransaction(transaction)
+```
+
+我们的流动性头寸已移除，并会按指定的 Price 收到 `token1`。
+我们已成功执行区间订单。
+
+## 注意事项
+
+执行区间订单有一些限制；阅读本指南时可能已经发现了这些限制。
+
+- 如果我们已经决定提取流动性，而资金池价格跌破 `tickUpper`，订单可能会失败。具体取决于实现方式，我们可能收到 `token0`、`token0` 和 `token1`，也可能交易失败。
+- 区间订单只能在可初始化 tick 之间创建，且可能无法与限价订单的目标 Price 完全一致。
+- 根据资金池中代币的价格比例，当前价格与最低价格之间的差距可能会很大。
+- 收到的代币数量对应区间订单 `tickUpper` 和 `tickLower` 处 Price 的平均值。对于 `tickCurrent` 与 0 相差较大的资金池，这可能造成显著差异，例如小数位数不同的代币（WETH/ USDT、WETH/USDC）。本示例的默认配置很好地展示了这一行为。
+
+## 接下来可以做什么
+
+本指南展示了自行实现区间订单所需的全部内容，但只演示了将 `token0` 兑换为 `token1` 的止盈订单。
+可以考虑按照[区间订单概念页面](/docs/get-started/concepts/liquidity-providers/range-orders#buy-limit-orders)中的说明实现买入限价订单。
+
+这是 `v3-sdk` 系列目前的最后一篇指南。你可以加入 [Uniswap Discord](https://discord.com/invite/uniswap)，或查看官方 [GitHub](https://github.com/Uniswap)，进一步了解 Uniswap 协议。

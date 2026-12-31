@@ -1,0 +1,56 @@
+---
+title: Uniswap v3 部署
+sidebarTitle: 部署
+description: 查找 Uniswap v3 在受支持网络上的官方部署地址及各链参考信息。
+---
+
+<Callout>
+  所有 Uniswap v3 部署地址也可在统一的[部署信息](/deployments)页面及其 [deployments.json](/deployments.json) 数据源中查看。
+</Callout>
+
+## Uniswap v3 合约部署
+
+Uniswap 协议由部署在多个网络上的多个合约组成。
+
+请勿假定合约在不同链上的部署地址相同，并务必在使用合约前仔细确认地址。
+
+- [`Ethereum`](./v3-ethereum-deployments)
+- [`Unichain`](./v3-unichain-deployments)
+- [`Arbitrum`](./v3-arbitrum-deployments)
+- [`Optimism`](./v3-optimism-deployments)
+- [`Polygon`](./v3-polygon-deployments)
+- [`Base`](./v3-base-deployments)
+- [`BNB`](./v3-bnb-deployments)
+- [`Avalanche C-Chain`](./v3-avalanche-deployments)
+- [`CELO`](./v3-celo-deployments)
+- [`ZKsync`](./v3-zksync-deployments)
+- [`Zora`](./v3-zora-deployments)
+- [`WorldChain`](./v3-world-chain-deployments)
+- [`X Layer`](./v3-xlayer-deployments)
+- [`Monad`](./v3-monad-deployments)
+- [`MegaETH`](./v3-megaeth-deployments)
+- [`Tempo`](./v3-tempo-deployments)
+- [`Robinhood Chain`](./v3-robinhood-chain-deployments)
+- [`HyperEVM`](./v3-hyperevm-deployments)
+- [`Elysium`](./v3-elysium-deployments)
+
+这些地址为最终地址，部署时使用了以下 npm 软件包版本：
+
+- [`@uniswap/v3-core@1.0.0`](https://github.com/Uniswap/uniswap-v3-core/tree/v1.0.0)
+- [`@uniswap/v3-periphery@1.0.0`](https://github.com/Uniswap/uniswap-v3-periphery/tree/v1.0.0)
+- [`@uniswap/swap-router-contracts@1.1.0`](https://github.com/Uniswap/swap-router-contracts/tree/v1.1.0)
+
+
+## Universal Router
+
+`UniversalRouter` 合约是目前处理 ERC20 代币和 NFT 兑换的首选入口，取代了包括 `SwapRouter02` 在内的其他合约。按链划分的[最新部署地址列表托管在 GitHub](https://github.com/Uniswap/universal-router/tree/main/deploy-addresses) 上。
+
+## Uniswap 资金池部署
+
+每个 Uniswap 资金池都是 `UniswapV3Pool` 合约的独立实例，并部署在各自唯一的地址上。资金池的合约源代码会在 Etherscan 上自动验证。例如，这是 Ethereum 主网上的 [ETH/USDC 0.3% 资金池](https://etherscan.io/address/0x8ad599c3a0ff1de082011efddc58f1908eb6e6d8)。
+
+你可以在 [Uniswap Info](https://info.uniswap.org/#/) 查询现有资金池的地址，也可以调用 `UniswapV3Factory` 合约中的 `getPool` 函数进行查询。
+
+```solidity
+getPool("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", 3000)
+```

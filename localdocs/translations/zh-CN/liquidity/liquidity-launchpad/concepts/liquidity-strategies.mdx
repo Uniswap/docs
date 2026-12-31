@@ -1,0 +1,128 @@
+---
+title: 流动性策略
+description: 了解流动性启动平台策略合约如何部署拍卖，并将收益迁移到 Uniswap v4 流动性中。
+---
+
+流动性策略是用于实现不同价格发现和流动性机制的模块化合约。Uniswap 流动性启动平台随附的标准合约会部署新的连续清算拍卖（CCA），并将拍卖收益用于创建 Uniswap v4 LP 资金池。
+
+这只是多种可行策略中的一种。不同策略可以满足不同的启动、流动性和治理要求。
+
+## LBPStrategyBase
+LBPStrategyBase 是用于流动性引导（LBP）策略的抽象基类。它提供部署拍卖和初始化 LP 资金池的核心功能。
+
+### 概览
+
+继承此基类的合约可以：
+- 部署新的连续清算拍卖（CCA）
+- 使用拍卖收益创建 Uniswap v4 LP 资金池
+- 将 LP 头寸发送给指定的 `positionRecipient`
+- 将剩余代币或筹集资金转给配置的 `operator`
+
+LP 资金池中使用的代币和币种数量会根据拍卖最终价格以及筹集的币种金额而变化。
+
+以下函数保留为虚函数，由继承合约实现：
+- `_createPositionPlan`：为 Uniswap v4 Position Manager（POSM）创建 calldata
+- `_getTokenTransferAmount`：计算要转给 POSM 的代币数量
+- `_getCurrencyTransferAmount`：计算要转给 POSM 的币种数量
+
+例如，如果只需要全范围头寸，继承合约应创建全范围头寸计划，并将全部代币和币种转给 Position Manager。实现示例请参阅 [FullRangeLBPStrategy](#fullrangelbpstrategy)。
+
+### 构造函数参数
+LBPStrategyBase 构造函数接收以下参数：
+```solidity
+/// LBPStrategyBase.constructor
+constructor(
+    address _token,
+    uint128 _totalSupply,
+    MigratorParameters memory _migratorParams,
+    bytes memory _auctionParams,
+    IPositionManager _positionManager,
+    IPoolManager _poolManager
+)
+```
+- `_token`：要进行流动性引导的代币地址。
+- `_totalSupply`：用于拍卖和 LP 资金池的代币总量。
+- `_migratorParams`：资金池迁移参数。
+- `_auctionParams`：所创建拍卖的参数。
+- `_positionManager`：v4 Position Manager。
+- `_poolManager`：v4 Pool Manager。
+
+在构造过程中，合约会验证参数，并计算发送到拍卖的代币数量以及为 LP 资金池保留的数量。可以在 `MigratorParameters` 中自定义此拆分：
+```solidity
+// src/types/MigratorParameters.sol
+
+struct MigratorParameters {
+    uint64 migrationBlock;
+    address currency;
+    uint24 poolLPFee;
+    int24 poolTickSpacing;
+    uint24 tokenSplitToAuction;
+    address auctionFactory;
+    address positionRecipient;
+    uint64 sweepBlock;
+    address operator;
+    uint128 maxCurrencyAmountForLP;
+}
+```
+- `migrationBlock`：可调用 `migrate()` 的区块编号。
+- `currency`：代币将在 v4 资金池中与之配对的币种（即拍卖筹资使用的币种）。
+- `poolLPFee`：v4 资金池使用的 LP 手续费。
+- `poolTickSpacing`：v4 资金池使用的 tick 间距。
+- `tokenSplitToAuction`：发送到拍卖的代币总供应量比例，以 mps 表示（1e7 = 100%）。
+- `auctionFactory`：用于创建拍卖的 Auction 工厂。
+- `positionRecipient`：接收头寸的地址。
+- `sweepBlock`：operator 可以从资金池中提取币种和代币的区块编号。
+- `operator`：有权从资金池中提取币种和代币的地址。
+- `maxCurrencyAmountForLP`：LP 最多可以使用的币种数量。
+
+### migrate
+`migrate()` 函数会在 v4 中初始化流动性资金池。该函数会验证拍卖是否已结束，计算要转给 Position Manager 的代币和币种数量，然后调用 POSM 创建资金池和头寸。
+
+配置的 `migrationBlock` 之后，任何人都可以调用此函数。
+
+### sweepToken() 和 sweepCurrency()
+`sweepToken()` 和 `sweepCurrency()` 函数会将剩余代币或筹集的资金转给配置的 `operator`。很多情况下，这些金额是预留给团队的。
+
+只有在配置的 `sweepBlock` 之后才能执行提取，而且 `sweepBlock` 必须晚于 `migrationBlock`。
+
+用户应确保 `migrationBlock` 与 `sweepBlock` 之间留有足够时间，以便初始化资金池并在提取金额之前将代币转给头寸接收方。
+
+## FullRangeLBPStrategy
+FullRangeLBPStrategy 是 LBPStrategyBase 合约的一种简单实现，会在流动性资金池中创建全范围头寸。它不需要额外的构造函数参数。
+
+## AdvancedLBPStrategy
+AdvancedLBPStrategy 是 LBPStrategyBase 合约的进阶实现。除了全范围头寸外，它还允许创建单边流动性头寸。它额外接收以下构造函数参数：
+```solidity
+constructor(
+    ... // constructor parameters for LBPStrategyBase
+    bool _createOneSidedTokenPosition,
+    bool _createOneSidedCurrencyPosition
+)
+```
+- `_createOneSidedTokenPosition`：如果应创建单边代币头寸，则为 True。
+- `_createOneSidedCurrencyPosition`：如果应创建单边币种头寸，则为 True。
+
+如果其中任意一项设为 `true`，合约会在创建全范围头寸后，使用剩余代币或币种创建单边流动性头寸。
+
+迁移后，operator 不应预期还能收到任何提取的代币或币种。
+
+## GovernedLBPStrategy
+GovernedLBPStrategy 是 FullRangeLBPStrategy 的扩展；在治理（或其他受许可的参与者）批准之前，它会阻止在 LP 资金池中进行兑换。
+
+它额外接收以下构造函数参数：
+```solidity
+constructor(
+    ... // constructor parameters for FullRangeLBPStrategy
+    address _governance
+)
+```
+- `_governance`：有权批准在 LP 资金池中进行兑换的地址。
+
+## 编写自定义策略 {#writing-a-custom-strategy}
+要创建自定义策略，请继承 LBPStrategyBase 合约，以获得创建拍卖和 LP 资金池所需的核心功能。
+
+实现 `_createPositionPlan` 函数，为 Uniswap v4 Position Manager（POSM）创建用于建立头寸的 calldata。还要按需实现 `_getTokenTransferAmount` 和 `_getCurrencyTransferAmount`，确保转入正确数量的代币和币种。
+
+请注意以下事项：
+- `LBPStrategyBase` 不要求先调用 `migrate()` 才能调用 `sweepToken()` 或 `sweepCurrency()`。编写的任何策略都应确保拍卖结束与迁移之间留有充足时间，以便初始化资金池，并在金额转给 operator 之前将代币转给头寸接收方。
+- 在少数情况下，`migrate()` 可能无法创建全范围头寸。请务必验证拍卖返回的值。

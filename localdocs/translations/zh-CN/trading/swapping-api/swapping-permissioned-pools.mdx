@@ -1,0 +1,87 @@
+---
+title: 通过许可资金池兑换
+sidebarTitle: 许可资金池
+description: 在 Uniswap v4 上兑换通过许可资金池交易的代币，并使用 Uniswap API 的检查权限端点在应用中实施访问控制。
+keywords:
+  - 许可资金池
+  - 代币化资金池
+  - 允许列表
+  - 检查权限
+  - uniswap-api
+---
+
+Uniswap v4 上的部分代币通过[许可资金池](/docs/protocols/uniswap-labs-hooks/permissioned-pools/overview)进行交易，这些资金池会限制兑换和流动性提供，只允许列入允许列表的地址参与。钱包要兑换其中一种代币前，你的应用必须确认该钱包已列入允许列表。为此，Uniswap API 提供了检查权限端点。此检查是改善用户体验的客户端保护措施：无论应用是否执行检查，兑换端点都会拒绝未列入允许列表的钱包所发起的交易，因此不会因为应用跳过检查就使代币变得可交易。
+
+## 兑换前检查权限
+
+将已连接的钱包及其要交易的代币发送到检查权限端点。请求最多可包含两种代币。
+
+与 Uniswap API 的所有端点一样，`/v1/permissions` 需要在 `x-api-key` 标头中提供 API 密钥。未提供密钥时会返回 `401`。请在 [Uniswap Developer Platform](https://developers.uniswap.org/dashboard/welcome) 中创建密钥。
+
+```bash
+curl -X POST https://trade-api.gateway.uniswap.org/v1/permissions \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -d '{
+    "walletAddress": "0xC9bebBA9f481b12cE6f3EA54c4B182c9636ec421",
+    "tokens": ["0x1111111111111111111111111111111111111111"],
+    "chainId": 1
+  }'
+```
+
+![应用访问控制流程：先检查权限；若已列入允许列表，则允许获取报价和兑换；若未列入，则阻止提交并重定向至 KYC URL](./images/permissioned-token-gating.png)
+
+## 处理响应
+
+`isPermissioned` 描述代币，即该代币是否通过许可资金池交易。`isAllowlisted` 描述已连接的钱包，即该钱包是否可以交易此代币。每种代币的结果有以下三种形式之一：
+
+```json
+{
+  "requestId": "e63f1e1e-b9e9-411a-bcc8-ff18ce4e77cf",
+  "results": [
+    {
+      "token": "0x1111111111111111111111111111111111111111",
+      "isPermissioned": true,
+      "isAllowlisted": false,
+      "adapterTokenAddress": "0x2222222222222222222222222222222222222222",
+      "kycUrl": "https://your-kyc-provider.example/verify",
+      "issuer": "Your Issuer Name"
+    }
+  ]
+}
+```
+
+- **不受许可限制：**`isPermissioned` 为 `false`。请求中没有代币要求获得交易许可，因此可以照常获取报价和执行兑换。
+- **受许可限制且已列入允许列表：**`isPermissioned` 和 `isAllowlisted` 均为 `true`。照常交易。
+- **受许可限制但未列入允许列表：**`isAllowlisted` 为 `false`，且结果中包含 `kycUrl`。引导用户完成验证。结果还包含 `issuer`（KYC 提供方的显示名称），因此你可以告知用户由哪家机构执行验证。
+
+## 控制界面访问
+
+对于未列入允许列表的钱包，可以让用户获取该代币的报价，以便查看价格，但应阻止提交交易，避免交易回滚和令人困惑的体验。将用户引导至 `kycUrl` 以完成验证。
+
+<Callout type="info">
+提交前请先检查权限。兑换端点会拒绝未列入允许列表的钱包所发起的交易，因此预先检查可避免请求失败和 gas 浪费。
+</Callout>
+
+## 设置 Universal Router 版本
+
+涉及许可代币的报价和兑换必须使用 [Universal Router](/docs/trading/swapping-api/supported-chains#universal-router-version) 2.2.0 或更高版本。请求中的任意代币受许可限制时，都要发送版本标头。
+
+```bash
+x-universal-router-version: 2.2.0
+```
+
+## 路由行为
+
+路由不会让用户经过其无权交易的许可资金池。许可代币只会作为交易的输入或输出进行匹配，不会作为中间跳转，因此未获准的用户不会被路由经过受限代币。例如，已列入允许列表的用户可以使用“许可代币兑换 USDC，再兑换 ETH”的路由；而与许可代币无关、却经由该代币路由的交易则不受支持。
+
+## 提供流动性
+
+本页介绍通过 API 进行兑换的流程。流动性提供采用相同的允许列表控制：许可 Hook 会在 `beforeAddLiquidity` 上检查 `LIQUIDITY_ALLOWED`，头寸通过许可头寸管理器铸造，该管理器会强制执行允许列表并发行不可转让的头寸 NFT。有关合约详情，请参阅[许可资金池架构](/docs/protocols/uniswap-labs-hooks/permissioned-pools/architecture)和[部署许可资金池](/docs/protocols/uniswap-labs-hooks/permissioned-pools/deploy-a-permissioned-pool)。
+
+## 后续阅读
+
+- 在[许可资金池架构](/docs/protocols/uniswap-labs-hooks/permissioned-pools/architecture)中了解资金池的工作方式。
+- 在[部署许可资金池](/docs/protocols/uniswap-labs-hooks/permissioned-pools/deploy-a-permissioned-pool)中接入代币。
+- 要将受许可限制的资产引入链上？[向我们介绍你的资产](/uniswap-labs-hooks)，Uniswap Labs 团队会审核你的提交。

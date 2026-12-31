@@ -1,0 +1,94 @@
+---
+title: Uniswap v4 社区 SDK
+description: 社区构建的 Uniswap v4 TypeScript SDK，提供一流的 React 绑定和实验性的 Trading SDK。
+---
+
+[Uniswap v4 社区 SDK](https://github.com/ZahaStudio/uniswap-sdk-monorepo) 是一个用于与 Uniswap v4 交互的 TypeScript monorepo，此外还包含一个面向 Uniswap Trading API 的实验性 Trading SDK。它开箱即提供池查询、兑换执行、流动性管理和 Permit2 授权，并提供一流的 React 绑定。
+
+<Callout type="info">
+
+此 SDK 由社区构建并由 [Zaha Studio](https://github.com/ZahaStudio) 维护，[BootNode](https://bootnode.dev) 也参与贡献，并获得 Uniswap Foundation 的支持。它不是 Uniswap Labs 官方产品。
+
+</Callout>
+
+## 软件包
+
+| 软件包 | 描述 |
+| :--- | :--- |
+| `@zahastudio/uniswap-sdk` | 核心 SDK，与框架无关。可与任何 viem 客户端配合使用。 |
+| `@zahastudio/uniswap-sdk-react` | 基于 `wagmi` 和 TanStack Query 构建的 React hooks 和 provider。 |
+| `@zahastudio/trading-sdk` | 实验性 Trading SDK，通过 Uniswap Trading API 支持报价、授权和兑换流程。 |
+| `@zahastudio/trading-sdk-react` | 面向 Trading SDK 的实验性 React provider 和 hooks。 |
+
+## 功能
+
+- **池查询。** 通过 multicall 获取实时池状态（slot0、流动性）。
+- **兑换执行。** 获取报价、构建 calldata，并通过 Universal Router 执行兑换。
+- **流动性管理。** 铸造头寸、增加或减少头寸流动性，以及收取费用。
+- **Permit2。** 批量授权代币，并生成类型化签名。
+- **内置缓存。** 提供带可插拔适配器接口的 LRU 缓存。
+- **React hooks。** 提供分步 hooks，支持兑换、头寸、授权和交易。
+
+## 快速入门
+
+### 安装
+
+```bash
+pnpm install @zahastudio/uniswap-sdk viem
+```
+
+### 使用核心 SDK
+
+```typescript
+import { createPublicClient, http } from "viem";
+import { mainnet } from "viem/chains";
+import { UniswapSDK } from "@zahastudio/uniswap-sdk";
+
+const client = createPublicClient({ chain: mainnet, transport: http() });
+const sdk = UniswapSDK.create(client, mainnet.id);
+```
+
+### React hooks
+
+```bash
+pnpm install @zahastudio/uniswap-sdk-react @zahastudio/uniswap-sdk viem wagmi @tanstack/react-query
+```
+
+```tsx
+import { UniswapSDKProvider, useSwap } from "@zahastudio/uniswap-sdk-react";
+
+function App() {
+  return (
+    <WagmiProvider config={config}>
+      <QueryClientProvider client={queryClient}>
+        <UniswapSDKProvider>
+          <SwapPage />
+        </UniswapSDKProvider>
+      </QueryClientProvider>
+    </WagmiProvider>
+  );
+}
+```
+
+| Hook | 用途 |
+| :--- | :--- |
+| `useUniswapSDK()` | 按链访问缓存的 SDK 实例 |
+| `useSwap()` | 完整兑换流程（报价、授权、Permit2、执行） |
+| `useCreatePosition()` | 完整的头寸创建流程 |
+| `usePosition()` | 按 token ID 获取头寸数据 |
+| `usePoolState()` | 按池 key 获取当前池状态 |
+| `usePositionIncreaseLiquidity()` | 增加现有头寸的流动性 |
+| `usePositionRemoveLiquidity()` | 移除头寸中的流动性 |
+| `usePositionCollectFees()` | 收取累计费用 |
+| `useToken()` | 获取代币元数据和余额 |
+| `usePermit2()` | Permit2 签名流程（包括授权） |
+| `useTokenApproval()` | ERC-20 授权流程 |
+| `useTransaction()` | 管理交易生命周期 |
+
+## 资源
+
+- [GitHub 仓库](https://github.com/ZahaStudio/uniswap-sdk-monorepo)
+- [示例应用](https://github.com/ZahaStudio/uniswap-sdk-monorepo/tree/main/apps/example)（用于 v4 和 Trading 流程的 Next.js 演示）
+- [AI agent 文档](https://github.com/ZahaStudio/uniswap-sdk-monorepo/tree/main/docs)（专为 Claude、Cursor 和 Copilot 设计）
+- [Zaha Studio](https://github.com/ZahaStudio)（主要维护者）
+- [BootNode](https://bootnode.dev)（贡献者）

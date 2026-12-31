@@ -1,0 +1,192 @@
+---
+title: 在 Hook 中访问 msg.sender
+description: 使用受信任路由器模式，在 Uniswap v4 Hook 中获取兑换的原始发起者。
+---
+
+在 Uniswap v4 中，触发 Hook 时，`msg.sender` 始终是 PoolManager 合约，而不是发起兑换的 EOA 或智能账户。这是因为 PoolManager 充当中间方，代表用户执行兑换逻辑。
+
+## 在 Hook 中安全获取原始 `msg.sender` 地址
+由于兑换由智能合约执行，传递给 `beforeSwap()` 的 `sender` 参数表示 `PoolManager.swap()` 的调用方。
+
+这通常是一个路由器合约，例如自定义兑换路由器或 Universal Router。难点在于区分不同的路由器，并安全地获取原始 msg.sender。 
+
+本指南介绍如何在 Hook 中安全地获取 EOA 或智能账户。
+
+### Hook 概览
+要识别兑换的真实发送方：
+
+* 在 Hook 中维护受信任兑换路由器列表。
+* 发起兑换时，检查发送方是否为受信任路由器。
+* 如果该路由器受信任，则调用其 `msgSender()` 只读函数以获取原始 EOA。
+
+### 实现受信任路由器机制
+
+## 实现 Hook
+我们先从一个需要在 `beforeSwap()` 中访问 `msg.sender` 的简单 Hook 开始。
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+// Import statements for a hook
+
+contract AccessSenderHook is BaseHook {
+    // constructor, state, interface, etc
+    // ...
+
+    function _beforeSwap(address sender, PoolKey calldata, SwapParams calldata, bytes calldata)
+        internal
+        override
+        returns (bytes4, BeforeSwapDelta, uint24)
+    {
+        // read msg.sender
+        // ...
+
+        return (BaseHook.beforeSwap.selector, BeforeSwapDelta.wrap(0), 0);
+    }
+
+    ...
+}
+```
+
+> [请参阅构建你的第一个 Hook](/docs/protocols/v4/guides/hooks/getting-started)
+
+## 为受信任路由器定义接口
+每个受信任路由器都应实现一个标准函数，用于公开原始的 ```msg.sender```。
+
+```solidity
+interface IMsgSender {
+    function msgSender() external view returns (address);
+}
+```
+此函数允许 Hook 向路由器查询实际发送方。
+
+## 存储受信任路由器列表
+Hook 应记录哪些路由器合约可信，能够返回有效的 ```msgSender()```。
+
+可以通过在 Hook 中实现添加和移除函数来完成此操作。
+
+```
+mapping(address swapRouter => bool approved) public verifiedRouters;
+```
+
+<Callout type="note">
+添加这些函数前，请确保在 Hook 中为路由器声明地址映射。
+</Callout>
+
+```solidity
+function addRouter(address _router) external {
+    verifiedRouters[_router] = true;
+    console.log("Router added:", _router);
+}
+```
+
+此函数用于将路由器添加到 Hook 的受信任路由器列表中。
+
+```solidity
+function removeRouter(address _router) external {
+    verifiedRouters[_router] = false;
+    console.log("Router removed:", _router);
+}
+```
+
+如果不再需要某个路由器，此函数可将其从 Hook 的受信任路由器列表中移除。
+
+## 实现 `beforeSwap`
+
+现在我们已经实现了基本 Hook 并添加了必要的函数，接下来实现 beforeSwap 函数：
+
+```solidity
+function _beforeSwap(address sender, PoolKey calldata, SwapParams calldata, bytes calldata)
+    internal
+    override
+    returns (bytes4, BeforeSwapDelta, uint24)
+{
+    try IMsgSender(sender).msgSender() returns (address swapper) {
+        console.log("Swap initiated by account:", swapper);
+    } catch {
+        revert("Router does not implement msgSender()");
+    }
+
+    return (BaseHook.beforeSwap.selector, BeforeSwapDelta.wrap(0), 0);
+}
+```
+
+<Callout type="note">
+开发时，请先验证合约有效，再将其添加到受信任路由器列表中。
+</Callout>
+
+
+> **以下是一些受信任路由器示例：**
+ * https://github.com/Uniswap/universal-router/tree/main
+ * https://github.com/z0r0z/v4-router
+
+**以下是完整可运行的代码示例：**
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {BaseHook} from "v4-periphery/src/utils/BaseHook.sol";
+
+import {Hooks} from "v4-core/src/libraries/Hooks.sol";
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
+import {SwapParams} from "v4-core/src/types/PoolOperation.sol";
+import {PoolKey} from "v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "v4-core/src/types/PoolId.sol";
+import {BalanceDelta} from "v4-core/src/types/BalanceDelta.sol";
+import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "v4-core/src/types/BeforeSwapDelta.sol";
+import "forge-std/console.sol";
+
+interface IMsgSender {
+    function msgSender() external view returns (address);
+}
+
+contract AccessSenderHook is BaseHook {
+
+    constructor(IPoolManager _poolManager) BaseHook(_poolManager) {
+    }
+
+    function _beforeSwap(
+        address sender,
+        PoolKey calldata,
+        SwapParams calldata,
+        bytes calldata
+    ) internal override returns (bytes4, BeforeSwapDelta, uint24) {
+
+        try IMsgSender(sender).msgSender() returns (address swapper) {
+            console.log("Swap initiated by account:", swapper);
+        } catch {
+            revert("Router does not implement msgSender()");
+        }
+
+        return (BaseHook.beforeSwap.selector, BeforeSwapDelta.wrap(0), 0);
+    }
+
+    function getHookPermissions()
+        public
+        pure
+        override
+        returns (Hooks.Permissions memory)
+    {
+        return
+            Hooks.Permissions({
+                beforeInitialize: false,
+                afterInitialize: false,
+                beforeAddLiquidity: false,
+                afterAddLiquidity: false,
+                beforeRemoveLiquidity: false,
+                afterRemoveLiquidity: false,
+                beforeSwap: true,
+                afterSwap: false,
+                beforeDonate: false,
+                afterDonate: false,
+                beforeSwapReturnDelta: false,
+                afterSwapReturnDelta: false,
+                afterAddLiquidityReturnDelta: false,
+                afterRemoveLiquidityReturnDelta: false
+            });
+    }
+    
+}
+```

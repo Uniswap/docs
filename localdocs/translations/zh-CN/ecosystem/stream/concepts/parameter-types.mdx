@@ -1,0 +1,30 @@
+---
+title: 参数类型
+description: Stream 主题参数可采用的值类型，以及各类型唯一的值书写方式。
+---
+
+主题模式（例如 `price.token.{chainId}.{tokenAddress}`）包含用花括号表示的参数。每个参数都有一种类型，每种类型的值只有一种书写方式，因此相同的值始终对应相同的主题。若值采用其他格式，例如使用校验和地址或带前导零的链 ID，则会被拒绝，并返回 `bad_topic`。
+
+## 按主题列出的参数
+
+| 主题 | 参数 |
+| --- | --- |
+| `heartbeat` | 无 |
+| `price.token.{chainId}.{tokenAddress}` | `chainId`：[链 ID](#chain-id)。`tokenAddress`：[EVM 地址](#evm-address)，如果是该链的原生货币，则使用零地址。 |
+
+## 链 ID
+
+Uniswap 提供服务的 EVM 链 ID，使用十进制表示：不能带 `+` 号，也不能有前导零。链 ID 被接受只表示订阅请求成功，并不表示该链一定会发布消息；有价格数据的链请参阅[代币价格](/docs/ecosystem/stream/all-topics/token-price#chains)。
+
+```
+1
+8453
+```
+
+## EVM 地址
+
+使用小写地址：`0x` 加 40 位十六进制数字。校验和地址会被拒绝，因此请先将其转换为小写。
+
+```
+0x4200000000000000000000000000000000000006
+```

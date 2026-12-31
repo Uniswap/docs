@@ -1,0 +1,932 @@
+---
+title: 兑换 API 集成指南
+sidebarTitle: 兑换集成指南
+description: 使用本实用分步指南，通过 Uniswap API 构建兑换集成。
+---
+
+<Callout title="跨链交易" type="info">
+
+本指南介绍单笔交易兑换。需要换币的跨链交易必须使用启用标头，并会返回 `BRIDGE_SWAP`（一次存入）或 `CHAINED`（通过 `/plan` 端点驱动的步骤计划）。如何选择请参阅[跨链兑换](/docs/trading/swapping-api/concepts/cross-chain-swaps)。
+
+</Callout>
+
+## 开始使用
+
+### 第 1 步：获取 API 密钥
+
+在 [developers.uniswap.org/dashboard](https://developers.uniswap.org/dashboard) 创建 API 密钥。本指南中的每个请求都会在 `x-api-key` 标头中发送该密钥，因此请妥善保密，切勿将其放入客户端代码。
+
+### 第 2 步：验证请求 [#authentication]
+
+所有请求都需要 API 密钥：
+
+```bash
+curl -X POST https://trade-api.gateway.uniswap.org/v1/quote \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -d '{"tokenIn":"0x...","tokenOut":"0x...","amount":"1000000",...}'
+```
+
+### 第 3 步：请求报价
+
+```typescript
+const response = await fetch('https://trade-api.gateway.uniswap.org/v1/quote', {
+  method: 'POST',
+  headers: {
+    'x-api-key': 'YOUR_API_KEY',
+    'Content-Type': 'application/json',
+    'Accept': 'application/json'
+  },
+  body: JSON.stringify({
+    tokenIn: '0x0000000000000000000000000000000000000000', // ETH
+    tokenOut: '0xdAC17F958D2ee523a2206206994597C13D831ec7', // USDT
+    tokenInChainId: 1,
+    tokenOutChainId: 1,
+    type: 'EXACT_INPUT',
+    amount: '1000000000000000000', // 1 ETH in wei
+    swapper: '0x...', // User's wallet address
+    slippageTolerance: 0.5 // 0.5%
+  })
+});
+
+const quote = await response.json();
+```
+
+AI 构建工具可以使用完整的 Open API Specification (OAS)：[https://trade-api.gateway.uniswap.org/v1/api.json](https://trade-api.gateway.uniswap.org/v1/api.json)。
+
+如果你的集成由 AI 代理构建或运行，也可以考虑在请求中发送可选的 [`X-Agent-Info` 归属标头](/docs/trading/swapping-api/start-building/agent-attribution)。
+
+完成基本兑换工作流的完整代码示例见 [API 兑换代码示例](/docs/trading/swapping-api/start-building/swapping-code-examples)。
+
+本指南其余部分介绍生产环境集成所需的架构、路由类型、架构定义和完整 Permit2 流程。
+
+## 架构
+
+### 客户端职责
+
+Uniswap API 兑换端点提供报价和交易构建服务，并附带实用的验证检查。API 负责：
+
+- **路由查找：**使用 Uniswap AMM 和 UniswapX 流动性识别最高效的路由
+- **交易创建：**生成经过验证、可供用户钱包签名的交易 calldata
+- **余额检查：**请求报价前验证代币余额（在模拟期间检查）
+- **授权管理：**检查并请求代币授权（通过 [Permit2](/docs/trading/swapping-api/concepts/permit2)）
+- **Gas 估算：**提供建议的 gas 用量
+- **交易监控：**跟踪交易确认（参阅[兑换状态](/docs/api-reference/get_swaps)和 [UniswapX 订单状态](/docs/api-reference/get_order)）
+
+你的应用负责：
+
+- **Nonce 管理：**跟踪用户钱包的交易 nonce
+- **交易广播：**通过自己的 RPC 提供商签署并提交交易。Solana 是唯一的例外：由你签名，再由 [`/submit`](#swapping-on-solana) 为你广播已签名交易
+- **Gas 支付：**支付实际 gas 用量
+- **交易错误处理：**处理回滚
+
+### 所需基础设施
+
+你的集成必须包含：
+
+- **RPC 提供商：**连接区块链节点（例如 Infura、Alchemy 或自托管节点）
+- **Web3 库：**使用 ethers.js、viem 或 web3.js 签署交易
+- **钱包集成：**使用 Uniswap Wallet、MetaMask 或类似钱包供用户签名
+- **API 密钥处理：**在服务端存储 Uniswap API 密钥，并通过 HTTPS 将它附加到请求中。不要将密钥放入前端代码；通过自己的后端代理调用，以免向用户暴露密钥
+
+### 数据流
+
+```
+User Request
+    |
+Your Application
+    |-- (Optionally) Check balances (via your RPC)
+    |-- Checks wallet approval for Permit2 (Uniswap API)
+    |-- Get user signature for Permit2 approval (Wallet)
+    |-- Request quote (Uniswap API)
+    |-- Approve Permit2 spending (Wallet)
+    |-- Build transaction (Uniswap API)
+    |-- Get user signature for swap (Wallet)
+    |-- Manage nonce (your tracking)
+    +-- Broadcast transaction (via your RPC)
+         |
+    Blockchain
+```
+
+## 可用端点
+
+### 核心端点
+
+| 端点 | 说明 |
+|----------|-------------|
+| [POST /check_approval](/docs/api-reference/check_approval) | 检查是否需要代币授权 |
+| [POST /quote](/docs/api-reference/aggregator_quote) | 为代币兑换生成报价 |
+| [POST /swap](/docs/api-reference/create_swap_transaction) | 将 AMM 报价转换为未签名交易 |
+| [POST /order](/docs/api-reference/post_order) | 创建 UniswapX 订单（免 gas） |
+| [POST /submit](/docs/api-reference/submit) | 广播已签名的 Solana 兑换交易 |
+| [GET /swaps](/docs/api-reference/get_swaps) | 检查 AMM 交易状态 |
+| [GET /orders](/docs/api-reference/get_order) | 检查 UniswapX 订单状态 |
+
+### 特殊端点
+
+| 端点 | 说明 |
+|----------|-------------|
+| [POST /swap_5792](/docs/api-reference/create_swap_5792_transaction) | 为 EIP-5792 生成批量交易 |
+| [POST /swap_7702](/docs/api-reference/create_swap_7702_transaction) | 生成使用 EIP-7702 委托的交易 |
+
+## 路由类型
+
+API 会根据最佳路由策略返回不同类型的报价。报价类型位于 `/quote` 端点响应顶层的 `routing` 字段中：
+
+| 类型 | 说明 |
+|------|-------------|
+| CLASSIC | 通过 Uniswap 资金池执行标准 AMM 兑换 |
+| DUTCH_V2 | UniswapX V2 荷兰式拍卖 |
+| DUTCH_V3 | UniswapX V3 荷兰式拍卖 |
+| PRIORITY | 受 UniswapX MEV 保护的优先订单 |
+| WRAP | 将 ETH 包装为 WETH |
+| UNWRAP | 将 WETH 解包为 ETH |
+| BRIDGE | 跨链桥 |
+| BRIDGE_SWAP | 通过一次存入完成跨链桥接和兑换，需选择启用（参阅[桥接兑换](/docs/trading/swapping-api/concepts/bridge-swaps)） |
+| CHAINED | 跨链步骤计划，需选择启用（参阅[链式操作](/docs/trading/swapping-api/concepts/chained-actions)） |
+| SVM_SWAP | Solana 兑换 |
+
+收到 `/quote` 响应后，检查 `routing` 字段：
+- 如果 routing 为 "DUTCH_V2"、"DUTCH_V3" 或 "PRIORITY" → 调用 POST /order
+- 如果 routing 为 "CLASSIC"、"WRAP"、"UNWRAP" 或 "BRIDGE" → 调用 POST /swap
+- 如果 routing 为 "BRIDGE_SWAP" → 执行报价的 `deposit`（参阅[桥接兑换](/docs/trading/swapping-api/concepts/bridge-swaps)）
+- 如果 routing 为 "CHAINED" → 调用 POST /plan（参阅[链式操作集成指南](/docs/trading/swapping-api/start-building/chained-actions-integration)）
+- 如果 routing 为 "SVM_SWAP" → 让兑换方签署 `swapTransaction`，然后调用 POST /submit（参阅[在 Solana 上兑换](#swapping-on-solana)）
+
+### UniswapX 的原生 ETH 输入
+
+默认情况下，如果 `tokenIn` 是原生货币地址（`0x0000000000000000000000000000000000000000`），UniswapX 报价无法使用原生 ETH 余额。要在 UniswapX 中使用原生 ETH，请在 `/quote` 请求中将 `x-erc20eth-enabled` 设为 `true`。
+
+如果报价响应返回 UniswapX 路由类型（`DUTCH_V2`、`DUTCH_V3` 或 `PRIORITY`），向 `/order` 提交已签名订单时，也要包含 `x-erc20eth-enabled: true` 标头。
+
+```typescript
+const nativeEthQuoteResponse = await fetch('https://trade-api.gateway.uniswap.org/v1/quote', {
+  method: 'POST',
+  headers: {
+    'x-api-key': 'YOUR_API_KEY',
+    'Content-Type': 'application/json',
+    'Accept': 'application/json',
+    'x-erc20eth-enabled': 'true',
+  },
+  body: JSON.stringify({
+    tokenIn: '0x0000000000000000000000000000000000000000',
+    tokenOut: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    tokenInChainId: 1,
+    tokenOutChainId: 1,
+    type: 'EXACT_INPUT',
+    amount: '1000000000000000000',
+    swapper: '0x...',
+  }),
+});
+```
+
+### 桥接提供方
+
+`BRIDGE` 报价由第三方桥接提供方完成：默认使用 Across。要让 Relay 也参与竞争，请在 `/quote` 请求的 `bridgeProviders` 中列出你接受的提供方。API 会返回其中的最佳报价，并在 `quote.provider` 中标明胜出的提供方。省略 `bridgeProviders` 即只使用 Across。相同列表也适用于[链式报价](/docs/trading/swapping-api/concepts/chained-actions)中的桥接步骤。
+
+每个提供方都会通过自己的合约提取输入代币，因此如果列出的提供方不是 Across，请在获取报价后再进行授权：
+
+1. 在请求报价时发送 `bridgeProviders`。
+2. 在 `/check_approval` 的 `quote` 字段中传入该报价。返回的授权会指定该报价的存入交易要从哪个合约提取代币，该合约地址也会显示在 `quote.approvalSpender` 中。
+3. 将报价原样发送到 `/swap`，并广播返回的交易。更改过或已过期的提供方报价会返回 400，因此请获取新报价。
+
+如果在请求报价前授权，授权会发给 Across 的合约，而 Relay 存入交易会回滚。桥接不使用 Permit2：授权是对提供方合约的普通 ERC-20 授权，桥接原生代币则无需授权。
+
+请求的 `amount` 不应超过兑换方持有的数量。列出 `RELAY` 后，如果兑换方已经授权 Relay，但持有的输入代币少于 `amount`，则可能无法获得 Relay 报价；如果其他提供方也没有响应，则会返回带有 `errorCode` `NoRouteFoundError` 的 404。请为钱包充值，或请求较小金额的报价。
+
+```typescript
+const headers = {
+  'x-api-key': 'YOUR_API_KEY',
+  'Content-Type': 'application/json',
+  'Accept': 'application/json',
+};
+
+const quoteResponse = await fetch('https://trade-api.gateway.uniswap.org/v1/quote', {
+  method: 'POST',
+  headers,
+  body: JSON.stringify({
+    tokenIn: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', // USDC on Arbitrum
+    tokenOut: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', // USDC on Base
+    tokenInChainId: 42161,
+    tokenOutChainId: 8453,
+    type: 'EXACT_INPUT',
+    amount: '100000000',
+    swapper: '0x...',
+    bridgeProviders: ['ACROSS', 'RELAY'],
+  }),
+});
+const { quote } = await quoteResponse.json();
+
+const approvalResponse = await fetch('https://trade-api.gateway.uniswap.org/v1/check_approval', {
+  method: 'POST',
+  headers,
+  body: JSON.stringify({
+    walletAddress: quote.swapper,
+    token: quote.input.token,
+    amount: quote.input.amount,
+    chainId: 42161,
+    tokenOut: quote.output.token,
+    tokenOutChainId: 8453,
+    quote,
+  }),
+});
+const { approval } = await approvalResponse.json();
+```
+
+## 架构参考
+
+### TransactionRequest
+
+`/check_approval` 和 `/swap` 返回的 `TransactionRequest` 对象包含广播交易所需的全部字段：
+
+```typescript
+interface TransactionRequest {
+  to: string;           // Contract address to call
+  from: string;         // User's wallet address
+  data: string;         // Encoded function call (hex string)
+  value: string;        // Native token amount (wei)
+  chainId: number;
+  gasLimit?: string;
+  maxFeePerGas?: string;
+  maxPriorityFeePerGas?: string;
+  gasPrice?: string;    // Legacy gas price
+}
+```
+
+#### 关键字段：`data`
+
+`data` 字段包含编码后的合约调用，在兑换交易中**必须始终存在**。
+
+<Callout title="验证要求" type="warn">
+
+- **不得为空：**`data` 字段必须是非空十六进制字符串（不能是 `""` 或 `"0x"`）。
+- **不要修改：**API 端点会返回经过预验证且正确的数据。修改其值可能导致资金损失或链上交易回滚。
+- **务必验证：**广播前检查 `data` 是否存在。
+
+</Callout>
+
+### PermitSingleData
+
+适用于基于 Permit2 的授权：
+
+```typescript
+interface PermitSingleData {
+  domain: TypedDataDomain;
+  values: PermitSingle;
+  types: Record<string, TypedDataField[]>;
+}
+
+interface PermitSingle {
+  details: {
+    token: string;
+    amount: string;
+    expiration: string;
+    nonce: string;
+  };
+  spender: string;
+  sigDeadline: string;
+}
+```
+
+## Permit2 流程
+
+Permit2 是一种代币授权系统，通过链下（免 gas）的 EIP-712 签名消息，允许链上合约在预设限制内使用钱包中的代币。执行兑换必须签署许可时，API 会在 `/quote` 响应中返回 `permitData`。不需要签署许可时，API 会在 `/quote` 响应中返回 `"permitData": null`。
+
+### 实现步骤
+
+#### 获取包含许可数据的报价
+
+```typescript
+const quoteResponse = await fetch('/quote', {
+  method: 'POST',
+  headers: {
+    'x-api-key': API_KEY,
+    'Content-Type': 'application/json',
+    'Accept': 'application/json'
+  },
+  body: JSON.stringify({
+    tokenIn: '0x...',
+    tokenOut: '0x...',
+    amount: '1000000',
+    type: 'EXACT_INPUT',
+    swapper: '0x...',
+    tokenInChainId: 1,
+    tokenOutChainId: 1,
+    permitAmount: 'FULL',  // or 'EXACT'
+    slippageTolerance: 0.5
+  })
+});
+
+const {quote, permitData, routing} = await quoteResponse.json();
+```
+
+#### 签署许可
+
+```typescript
+let signature: string | undefined;
+
+if (permitData) {
+  signature = await wallet._signTypedData(
+    permitData.domain,
+    permitData.types,
+    permitData.values
+  );
+}
+```
+
+#### 提交到 /swap
+```typescript
+// CORRECT - Both fields provided
+const swapRequest = {
+  quote: quote,
+  signature: signature,
+  permitData: permitData
+};
+
+// CORRECT - No permit (both fields omitted), ONLY when no permitData is returned in the /quote response
+const swapRequest = {
+  quote: quote
+  // signature and permitData omitted entirely
+};
+
+// WRONG - Missing permitData
+const swapRequest = {
+  quote: quote,
+  signature: signature      // Will fail validation
+};
+
+// WRONG - Missing signature
+const swapRequest = {
+  quote: quote,
+  permitData: permitData    // Will fail validation
+};
+```
+
+#### 广播交易
+
+```typescript
+const {swap} = await swapResponse.json();
+
+validateTransaction(swap);
+
+const signedTx = await wallet.signTransaction(swap);
+const txReceipt = await provider.sendTransaction(signedTx);
+```
+
+## 错误处理
+
+### HTTP 状态码
+
+| 代码 | 含义 |
+|------|---------|
+| 200 | 请求成功 |
+| 400 | 请求无效（验证错误） |
+| 401 | API 密钥无效 |
+| 429 | 超出速率限制 |
+| 500 | API 错误（采用退避方式重试） |
+| 503 | 暂时不可用（重试） |
+
+### 错误响应格式
+
+```typescript
+interface ErrorResponse {
+  error: string;
+  message: string;
+  details?: Record<string, any>;
+}
+```
+
+### 常见错误
+
+#### 没有可用报价
+
+**原因：**通过 404 响应正文中的 `errorCode` 字段识别（参阅[完整参考](/docs/trading/swapping-api/common-errors#404-no-quotes-available)）
+
+**解决方案：**
+- 根据 `errorCode` 处理 404：只有 `UpstreamTimeoutError` 可以通过原样重试成功；其他所有取值都表示必须修改请求
+- 确认代币地址正确且属于指定链（`UnsupportedTokenError`、`NoRouteFoundError`）
+- 确认所选协议支持这些链（`UniswapXNotSupportedOnChainError`；另请参阅 [UniswapX 对链的支持范围](/docs/trading/swapping-api/supported-chains)）
+- 如果未达到 UniswapX 最低金额，提高交易金额（`QuoteAmountTooLowError`）
+
+#### 验证错误
+
+**原因：**请求参数无效
+
+**解决方案：**
+- 检查所有必需字段是否齐全
+- 确认地址是有效的 checksum 地址
+- 确认金额使用正确单位（wei，而不是 ether）
+- 验证链 ID 是否受支持
+
+#### 身份验证错误
+
+**原因：**身份验证标头无效或缺失
+
+**解决方案：**
+- 添加包含有效 API 密钥的身份验证标头
+- 检查 API 密钥复制是否正确（大小写必须完全一致）
+- 在 [Developer Dashboard](https://developers.uniswap.org/dashboard) 创建或检查密钥
+
+### 交易回滚情况
+
+如果交易在链上回滚，请检查链上回滚错误。此外，还要检查：
+
+1. **检查 `data` 字段：**确认字段不为空
+2. **验证代币余额：**确认广播时用户持有足够代币
+3. **检查授权额度：**确认代币授权额度足够
+4. **检查滑点：**确认价格是否超出滑点容差
+5. **检查截止时间：**确认报价是否在广播前过期
+6. **Nonce 冲突：**确认其他交易是否使用了相同 nonce
+
+**建议的客户端检查：**
+
+```typescript
+async function validateBeforeBroadcast(
+  tx: TransactionRequest,
+  provider: Provider,
+  token: string,
+  amount: string
+): Promise<void> {
+  // 1. Validate transaction structure
+  if (!tx.data || tx.data === '' || tx.data === '0x') {
+    throw new Error('Invalid transaction: empty data field');
+  }
+
+  // 2. Check native balance
+  const balance = await provider.getBalance(tx.from);
+  if (balance.lt(tx.value)) {
+    throw new Error('Insufficient native token balance');
+  }
+
+  // 3. Check ERC-20 balance (if applicable)
+  if (token !== NATIVE_TOKEN_ADDRESS) {
+    const tokenContract = new Contract(token, ERC20_ABI, provider);
+    const tokenBalance = await tokenContract.balanceOf(tx.from);
+    if (tokenBalance.lt(amount)) {
+      throw new Error('Insufficient token balance');
+    }
+  }
+
+  // 4. Simulate transaction (optional but recommended)
+  try {
+    await provider.call(tx);
+  } catch (error) {
+    throw new Error(`Transaction simulation failed: ${error.message}`);
+  }
+}
+```
+
+## 最佳实践
+
+### 报价时效性
+
+价格波动会影响报价时效：
+
+- 广播前刷新超过 30 秒的报价
+- 使用 `deadline` 参数避免执行过期报价
+- 监控价格影响，并在变化较大时警告用户
+
+```typescript
+const QUOTE_EXPIRY_MS = 30000; // 30 seconds
+
+const quoteTimestamp = Date.now();
+// ... user reviews and signs ...
+if (Date.now() - quoteTimestamp > QUOTE_EXPIRY_MS) {
+  quote = await fetchQuote(params);  // Fetch fresh quote
+}
+```
+
+### 交易验证
+
+广播前务必验证交易负载：
+
+```typescript
+function validateSwapTransaction(tx: TransactionRequest): void {
+  if (!tx.data || tx.data === '' || tx.data === '0x') {
+    throw new Error('Transaction data is empty');
+  }
+
+  if (!tx.to || !isAddress(tx.to)) {
+    throw new Error('Invalid recipient address');
+  }
+
+  if (!tx.from || !isAddress(tx.from)) {
+    throw new Error('Invalid sender address');
+  }
+
+  if (tx.maxFeePerGas && tx.gasPrice) {
+    throw new Error('Cannot set both maxFeePerGas and gasPrice');
+  }
+
+  if (tx.value && BigNumber.from(tx.value).lt(0)) {
+    throw new Error('Invalid transaction value');
+  }
+}
+```
+
+### Gas 管理
+
+API 会提供 gas 估算，但客户端仍应：
+
+- **更新 gas 价格：**使用 `refreshGasPrice: true` 获取最新估算，或检查自己的 RPC
+- **处理 gas 激增：**gas 异常偏高时警告用户
+- **EIP-1559 与 Legacy：**在受支持的链上使用 EIP-1559
+
+### 滑点配置
+
+余额保护与执行成功之间的权衡：
+
+| 设置 | 滑点 | 适用场景 |
+|---------|----------|----------|
+| 保守 | 0.05-0.5% | 稳定币交易对、低波动性 |
+| 适中 | 0.5-1% | 大多数兑换 |
+| 宽松 | 1-5% | 大额交易、波动较大的市场、低流动性 |
+
+### 错误恢复
+
+报价失败并返回 404 时，使用 `errorCode` 字段处理具体原因（参阅 [`errorCode` 参考](/docs/trading/swapping-api/common-errors#404-no-quotes-available)）。仅当 `errorCode` 为 `UpstreamTimeoutError`（或谨慎地处理 `ResourceNotFound`）时重试；其他原因都是确定性的，原样重试仍会失败。采用指数退避方式重试：
+
+```typescript
+async function fetchQuoteWithRetry(
+  params: QuoteRequest,
+  maxRetries = 3
+): Promise<QuoteResponse> {
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      const response = await fetch('/quote', {
+        method: 'POST',
+        headers: {
+          'x-api-key': API_KEY,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify(params)
+      });
+
+      if (!response.ok) {
+        if (response.status === 429) {
+          await sleep(Math.pow(2, attempt) * 1000);
+          continue;
+        }
+        throw new Error(`API error: ${response.status}`);
+      }
+
+      return await response.json();
+    } catch (error) {
+      if (attempt === maxRetries - 1) throw error;
+      await sleep(Math.pow(2, attempt) * 1000);
+    }
+  }
+  throw new Error('Max retries exceeded');
+}
+```
+
+### 监控和日志记录
+
+我们强烈建议跟踪关键指标，以确保生产环境可靠性：
+
+```typescript
+// Example metrics to track
+interface SwapMetrics {
+  quoteLatency: number;
+  swapLatency: number;
+  revertRate: number;
+}
+
+function logSwapAttempt(
+  params: QuoteRequest,
+  quoteResponse: QuoteResponse,
+  txHash?: string,
+  error?: Error
+): void {
+  const metrics = {
+    timestamp: Date.now(),
+    chainId: params.tokenInChainId,
+    tokenIn: params.tokenIn,
+    tokenOut: params.tokenOut,
+    amount: params.amount,
+    routing: quoteResponse.routing,
+    txHash,
+    success: !!txHash && !error,
+    error: error?.message
+  };
+
+  analytics.track('swap_attempt', metrics);
+}
+```
+
+## 故障排除
+
+### 报价问题
+
+**问题：**未返回报价
+
+- 确认代币地址对于指定链有效
+- 确认交易对存在流动性
+- 确认金额处于合理范围
+- 验证链 ID 是否[受支持](/docs/trading/swapping-api/supported-chains)
+- 检查指定协议（如有）是否在目标链上可用
+
+**问题：**报价价格似乎不正确
+
+- 确认金额使用正确单位（wei，而不是 ether）
+- 确认代币小数位数与链上合约匹配
+- 检查滑点容差设置是否合适
+- 根据交易规模评估价格影响
+
+### 交易问题
+
+**问题：**交易在链上回滚
+
+- 确认 `data` 字段不为空（参阅[交易验证](#transaction-validation)）
+- 确认广播时代币余额充足
+- 确认代币已授权（未使用 Permit2 时）
+- 确认报价尚未过期
+- 检查滑点容差，按需收紧或放宽
+- 确认 gas limit 足够
+- 确认 nonce 未与待处理交易冲突
+
+**问题：**交易确认时间过长
+
+- 使用 `refreshGasPrice: true` 获取有竞争力的 gas 价格，或检查自己的 RPC
+- 检查目标链网络拥堵情况
+- 确认交易 nonce 未被待处理交易阻塞
+
+### API 问题
+
+**问题：**429 速率限制超出
+
+**解决方案：**实施指数退避和请求缓存：
+
+```typescript
+const cache = new Map<string, {data: any, timestamp: number}>();
+
+async function fetchWithCache(
+  url: string,
+  params: any,
+  cacheDuration = 30000
+): Promise<any> {
+  const cacheKey = `${url}:${JSON.stringify(params)}`;
+  const cached = cache.get(cacheKey);
+
+  if (cached && Date.now() - cached.timestamp < cacheDuration) {
+    return cached.data;
+  }
+
+  const data = await fetchWithRetry(url, params);
+  cache.set(cacheKey, {data, timestamp: Date.now()});
+  return data;
+}
+```
+
+**问题：**响应不一致
+
+- 检查滑点容差，按需收紧或放宽
+- 确认交易对存在流动性
+
+### 集成问题
+
+**问题：**Permit2 验证错误
+
+**解决方案：**检查许可签名的构建是否正确。
+
+```typescript
+let signature
+if (permitData) {
+  signature = await signer._signTypedData(permitData.domain, permitData.types, permitData.values)
+}
+```
+
+<Callout title="EIP-712" type="warn">
+
+API 不会返回某些库生成 EIP-712 签名时所需的全部字段。你可能需要在调用所用签名库的函数时添加 EIP712Domain 或其他字段。
+
+</Callout>
+
+## 限制
+
+<Callout title="UniswapX 限制" type="warn">
+
+- **`UNISWAPX_V2`：**仅 Mainnet (1)
+- **`UNISWAPX_V3`：**Arbitrum、Arc、Avalanche、Base、BNB Smart Chain、Ink、Monad、Robinhood Chain、Tempo、Unichain
+- **UniswapX 最低金额：**每条链各自的最低可报价金额（参阅[支持的链](/docs/trading/swapping-api/supported-chains#uniswapx-chain-support)）
+- **原生代币兑换：**只有在 `/quote` 和 `/order` 中都设置 `x-erc20eth-enabled` 标头为 `true` 时，UniswapX 才支持原生代币输入
+
+</Callout>
+
+低于最低金额门槛的请求会返回带有 `errorCode: QuoteAmountTooLowError` 的 404。详情请参阅[支持的链](/docs/trading/swapping-api/supported-chains#uniswapx-chain-support)。
+
+## API 参考
+
+完整请求和响应架构请参阅 [API 参考](/docs/api-reference)。
+
+## 兑换 Universal Router 中已有的资金
+
+通常，Trading API 会构建一笔从钱包中提取代币的兑换交易。如果你正在构建桥接并兑换的流程，往往没有可供提取代币的钱包：代币会到达目标链上的 Universal Router，而你希望在交付代币的同一笔交易中完成兑换。
+
+这就是 `swapSource: "UNIVERSAL_ROUTER"` 的用途。将它添加到 `/quote` 或 `/swap` 请求后，我们会返回 calldata，在执行时兑换路由器持有的输入代币余额。终端用户无需在目标链上签署任何内容，也无需在该链上授权。省略 `swapSource`（或将它设为 `"WALLET"`）即可使用普通的钱包出资流程。
+
+两个端点遵循相同规则，因此可以按集成需要选择：只调用一次 `/quote`，或者先调用 `/quote` 再调用 `/swap` 以自定义交易。
+
+### 成交方式
+
+1. **在目标链上请求兑换报价。**发送普通精确输入报价所需的其他字段，并添加 `swapSource: "UNIVERSAL_ROUTER"`。`tokenInChainId` 和 `tokenOutChainId` 都应设为桥接交付代币的链，而不是用户发起交易的链。
+2. **告知我们大致到账金额。**将 `amount` 设为你预计桥接存入路由器的金额。我们会用它确定路由和最低输出金额；实际 calldata 会兑换最终到账的全部金额。
+3. **在 `swapper` 中填入终端用户。**我们会将兑换输出发送给 `swapper`。不要将路由器地址填入 `swapper` 或 `recipient`，也不要使用零地址或路由器哨兵地址（`0x…0001`、`0x…0002`）。我们会以 400 拒绝此类请求，因为路由器会将代币发送到非预期地址。
+4. **可选择锁定金额。**如果你的桥接方案保证到账金额，请添加 `enforceExactIn: true`（此模式的新字段）。calldata 会先检查路由器余额，如果余额低于 `amount` 就回滚。如果你只是估算金额，请不要设置此字段，否则桥接到账金额略低于估算时，原本可成交的交易也会回滚。
+5. **在一笔交易中提供资金并执行。**让桥接方案将输入代币存入 Universal Router，并在同一笔交易中使用返回的 calldata 调用路由器。我们返回的交易中，`to` 是该链上的 Universal Router。你可以在规范的 [Universal Router 部署列表](https://docs.uniswap.org/contracts/v4/deployments)中核对地址。
+
+成功时，兑换方至少会收到报价的最低输出金额；如果桥接到账金额超出预期，超出部分也会参与兑换。发生任何错误时，整笔交易都会回滚，不会转移资金。
+
+<Callout title="到账金额超出预期时，最低输出金额不会增加" type="warn">
+
+最低输出金额在报价时根据 `amount` 和 `slippageTolerance` 固定。如果到账金额超过 `amount`，超出部分也会参与兑换，但最低输出金额保持不变。该固定下限是超出部分唯一的保护措施，因此在公开内存池的链上，任何人都可以对成交进行三明治攻击，并截留超出部分大部分可增加的输出。兑换方仍至少会收到报价的最低金额。
+
+要减少这类风险：
+
+- 如果桥接方案保证最低到账金额，请将 `amount` 设为该最低金额，并添加 `enforceExactIn: true`。这样只有高于最低金额的超额部分会暴露于该风险。
+- 如果该链支持，请通过私有 RPC 或区块构建者提交成交，而不要通过公开内存池提交。
+
+</Callout>
+
+<Callout title="原子性由你负责" type="warn">
+
+必须在同一笔交易中向路由器提供资金并执行 calldata，且调用失败时绝不能继续执行。如果资金提供和执行分成多笔交易，或错误被忽略，存入资金就会留在任何人都能取走的无许可合约中。用户的保护取决于你的整笔成交是否作为一个整体回滚。
+
+</Callout>
+
+### 响应内容
+
+我们返回的交易不含 `from`，因为执行成交的人才是发送方；`value` 始终为 `"0"`，因为由你的桥接方案提供资金。如果你使用两次调用的流程，`/quote` 响应中不会包含交易；你会从 `/swap` 获取交易。
+
+原生 ETH 的兑换方式略有不同。不要直接向路由器转入 ETH，否则调用会回滚。请让桥接方案在其调用路由器 `execute()` 时，将到账 ETH 作为 `value` 传入。这是桥接交易的 `value`，不是我们返回的交易中的 `value`；后者仍为 `"0"`。
+
+### 模拟
+
+我们以和其他报价相同的方式模拟这些报价，因此根据通常的[报价中包含 calldata](/docs/trading/swapping-api/getting-started#high-level-message-flow) 规则，`/quote` 响应会包含 `swapTransaction`。以下两种模拟失败不会计入此处，因为桥接向路由器提供资金时它们不适用：`TRANSFER_FROM_FAILED`（兑换方无法支付，但这里不是由兑换方支付）和 `SLIPPAGE_TOO_LOW`（只需使用更宽松的容差重新请求报价）。这两种情况下仍会返回 calldata。
+
+如果模拟因其他原因失败，例如兑换直接回滚或模拟无法运行，我们会返回 422，而不是返回不带 calldata 的报价。我们不会在已知路由有问题时提供 calldata。
+
+### 限制
+
+- 仅支持精确输入、同链兑换。必须发送 `slippageTolerance`；此处不支持 `autoSlippage`。
+- 不得发送 `x-permit2-disabled` 标头，也不支持许可代币。
+- 不能用于包装或解包 ETH。请改为让桥接交付 WETH。
+- 只有先将原生 ETH 输入包装为 WETH 时，才支持原生 ETH 输入。如果路由试图在 v4 资金池中使用未包装的 ETH，就无法从路由器余额执行，并会返回 422。无法固定路由，因此相同交易对有时可用、有时不可用。发生这种情况时，请在不带 `swapSource` 的情况下重新请求报价，或让桥接交付 WETH。
+- 此流程支持集成方费用。像钱包出资报价一样发送 `integratorFees`。
+
+无效请求会返回 400；无法完成的报价（无路由、模拟失败或交易对不受支持）会返回 422，两者都会通过 `detail` 说明原因。完整列表见[常见错误](/docs/trading/swapping-api/common-errors#universal-router-balance-swap-errors)。
+
+## 在 Solana 上兑换
+
+所有 API 密钥都支持通过 Trading API 在 Solana（链 ID `501000101`）上兑换。Solana 兑换由 Jupiter 提供支持。Jupiter 查找路由并构建交易，`/submit` 会将你的已签名交易交给 Jupiter，由其将交易提交到链上。
+
+Solana 流程比 EVM 链更精简。它没有授权步骤，也不需要调用 `/swap` 或 `/order`；`/check_approval` 和 `/swap` 都不支持 Solana。
+
+1. **请求报价。**发送包含 Solana mint 和兑换方地址的 [`/quote`](/docs/api-reference/aggregator_quote) 请求。响应包含 `"routing": "SVM_SWAP"`，以及 `"chainType": "solana"` 的 `swapTransaction`。
+2. **签名。**让兑换方签署 `swapTransaction.transaction`。
+3. **提交。**将已签名交易发送到 [`POST /submit`](/docs/api-reference/submit)。我们会将它广播到 Solana 并返回结果。
+
+### 请求规则
+
+Solana 使用普通 `/quote` 请求，但需遵循几条额外规则。违反任一规则都会返回 400：
+
+- 将 `tokenInChainId` 和 `tokenOutChainId` 都设为 `501000101`。不支持 Solana 与 EVM 链之间的兑换。
+- 使用 base58 格式的 Solana 地址发送 `tokenIn`、`tokenOut` 和 `swapper`。要兑换 SOL，请使用 wSOL mint `So11111111111111111111111111111111111111112`。原生地址 `0x0000000000000000000000000000000000000000` 会被拒绝。
+- 使用 `type: "EXACT_INPUT"`。不支持精确输出报价。
+- 将 `amount` 设为输入代币基本单位的正整数，不得超过 18446744073709551615（u64 最大值），且不能有前导零。
+- `tokenIn` 和 `tokenOut` 必须使用两个不同的 mint。
+- `slippageTolerance` 以整数基点应用，因此如果设置该值，至少必须为 `0.01`。省略此字段即可使用自动滑点。
+- 不要发送 `swapSource` 或 `enforceExactIn`。
+- 不要发送自定义 `recipient`。输出始终发送给兑换方，因此只有在 `recipient` 等于 `swapper` 时才会接受该字段。
+- 最多发送一个 `integratorFees` 条目（参阅 [Solana 集成方费用](#solana-integrator-fees)）。
+- `swapper` 为可选字段。省略它即可获取仅含价格、不含 `swapTransaction` 的报价。
+
+只适用于 EVM 路由的字段（例如 `protocols`、`routingPreference`、`autoSlippage`、`urgency` 和 Permit2 选项）都会被忽略。
+
+```typescript
+const quoteResponse = await fetch('https://trade-api.gateway.uniswap.org/v1/quote', {
+  method: 'POST',
+  headers: {
+    'x-api-key': 'YOUR_API_KEY',
+    'Content-Type': 'application/json',
+    'Accept': 'application/json',
+  },
+  body: JSON.stringify({
+    tokenIn: 'So11111111111111111111111111111111111111112', // wSOL mint, for SOL
+    tokenOut: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', // USDC
+    tokenInChainId: 501000101,
+    tokenOutChainId: 501000101,
+    type: 'EXACT_INPUT',
+    amount: '100000000', // 0.1 SOL in lamports
+    swapper: 'YOUR_SWAPPER_BASE58_ADDRESS',
+  }),
+});
+```
+
+### 响应内容
+
+```json
+{
+  "requestId": "...",
+  "routing": "SVM_SWAP",
+  "quote": {
+    "chainId": 501000101,
+    "swapper": "YOUR_SWAPPER_BASE58_ADDRESS",
+    "inputMint": "So11111111111111111111111111111111111111112",
+    "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "inAmount": "100000000",
+    "outAmount": "...",
+    "otherAmountThreshold": "..."
+  },
+  "permitData": null,
+  "swapTransaction": {
+    "chainType": "solana",
+    "transaction": "<base64 unsigned transaction>",
+    "svmRequestId": "a2c8e7a6-6a44-4bd6-8a12-1e3f0f8a2b7d",
+    "lastValidBlockHeight": "353152681"
+  }
+}
+```
+
+- 金额是原始基本单位字符串。`outAmount` 已扣除 Jupiter 费用和你的集成方费用。`otherAmountThreshold` 是计入滑点并扣除集成方费用后的最差输出金额。报价还可能包含 `priceImpact`、`slippageBps` 和 `appliedFee`。
+- `priceImpact` 与 EVM 上的含义相同：数值单位为百分比，正数表示交易价格对兑换方不利（`1.1` 表示差 1.1%）。优于市场价格的报价也可能略微为负。
+- `swapTransaction` 包含 `lastValidBlockHeight` 和 `expiresAt` 中的一个，且只包含其中一个。做市商（RFQ）完成的报价会包含 `expiresAt`（以秒为单位的 Unix 时间戳），通常在报价后不到一分钟过期。其他报价会包含 `lastValidBlockHeight`。无论哪种情况，交易都无法在该时间点之后上链。
+- Solana 报价不包含 `swapGasFee`。
+- 即使报价带有 `swapper`，当无法为该请求提供交易时，响应仍可能不包含 `swapTransaction`。此时会返回状态码 200，且只包含价格；如需交易，请重新请求报价。
+
+### 签名
+
+使用兑换方的密钥签署交易，并按原样发送。
+
+- 做市商（RFQ）完成的报价（即响应中包含 `expiresAt` 的报价）有两个签名者：做市商和兑换方。你负责为兑换方签名；调用 `/submit` 后，系统会添加做市商的签名。因此，你签名后仍然缺少一个签名，这是正常情况。
+- 兑换方的签名槽位不一定是第一个。请使用会根据签名者公钥查找槽位的签名方法，例如 `@solana/web3.js` 中的 `VersionedTransaction.sign([swapperKeypair])`，或钱包的 `signTransaction`。不要自行将签名写入第一个槽位。
+
+<Callout title="不要更改交易" type="warn">
+
+`/submit` 会将已签名交易与报价返回的交易进行核对；如果消息已被更改，则会返回 400 并拒绝交易。
+
+</Callout>
+
+### 提交
+
+```bash
+curl -X POST https://trade-api.gateway.uniswap.org/v1/submit \
+  -H "x-api-key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -d '{
+    "chainId": 501000101,
+    "chainType": "solana",
+    "signedTransaction": "<base64 signed transaction>",
+    "svmRequestId": "a2c8e7a6-6a44-4bd6-8a12-1e3f0f8a2b7d",
+    "lastValidBlockHeight": "353152681"
+  }'
+```
+
+- 使用请求报价时的同一个 API 密钥调用 `/submit`。如果使用其他密钥，会像交易不匹配一样返回 400。
+- 按原样传回 `svmRequestId`。报价返回 `lastValidBlockHeight` 时发送该字段；报价返回 `expiresAt` 时省略该字段。
+- `signedTransaction` 是 base64 编码的已签名交易，长度最多为 2048 个字符。
+- 在交易过期前提交。一旦 `expiresAt` 或 `lastValidBlockHeight` 已过，交易就无法上链：请获取新报价并签署新交易。
+
+响应如下：
+
+```json
+{
+  "requestId": "...",
+  "status": "SUCCESS",
+  "chainType": "solana",
+  "svmRequestId": "a2c8e7a6-6a44-4bd6-8a12-1e3f0f8a2b7d",
+  "signature": "...",
+  "slot": "353152681"
+}
+```
+
+`status` 为 `SUCCESS` 或 `FAILED`。即使状态为 `FAILED`，响应仍是 200，并包含 `failureReason`。除 `UNKNOWN` 外，所有 `failureReason` 都是最终结果：
+
+- `FAILED_ONCHAIN`：交易已上链但执行失败，例如因滑点失败。网络费用已支付，`signature` 和 `slot` 会指向该交易。
+- `EXPIRED`：交易在上链前已过期。未扣费。
+- `NOT_LANDED`：交易在发送前被拒绝，因此从未上链。未扣费。
+- `UNKNOWN`：目前无法确定结果，交易仍可能上链。重新发送相同请求或查询 `signature`。在 `lastValidBlockHeight` 或 `expiresAt` 过期之前，不要获取新报价并签署新交易，因为两笔交易都可能执行。
+
+对于 `EXPIRED` 和 `NOT_LANDED`，响应中不包含 `signature`，因为交易从未上链。其他情况下，如果有数据，则会包含 `signature` 和 `slot`。
+
+例如，如果你丢失了响应，可以在首次提交后的 2 分钟内重新发送相同的 `/submit` 请求来查询交易。端点会返回结果；如果仍无法确定结果，则再次返回 `UNKNOWN`，且不会重复执行兑换。
+
+如果 `/submit` 返回 5xx（503、504 或 500），或请求超时，兑换仍可能上链。采用退避方式重新发送相同请求。在第一笔交易仍可能上链时，不要获取新报价并签署新交易，因为两笔交易都可能执行。交易过期或重试返回 400 后，再获取新报价。
+
+### Solana 集成方费用
+
+- 最多发送一个 `integratorFees` 条目；`bips` 必须为整数（与 EVM 上一样，最多 500），`recipient` 必须是 base58 地址。
+- 兑换方有足够余额时，费用会以 SOL 收取。SOL 费用不要求费用钱包拥有代币账户，但费用钱包本身必须已在链上创建（持有一些 SOL），否则无法应用 SOL 费用。若不满足此条件，则改用输出代币收取费用；此时费用钱包必须已拥有该代币的账户。如果两种方式都不可行，报价会忽略你的费用。
+- `quote.appliedFee` 会显示已应用的费用：`feeBps`、`feeMint`（SOL 费用使用 wSOL mint，否则使用输出 mint）、`feeReceiver` 和仅供显示的 `feeUsdValue`。如果你请求了费用但没有 `appliedFee`，说明该报价没有应用费用。
+- 在 Solana 上，`bips` 按兑换输入价值计算，而不是像 EVM 上那样按输出计算。`outAmount` 已扣除你的费用。
+- SOL 费用会在输入金额之外收取，因此兑换方收到的金额会略高于 `outAmount`，但总成本相同。
+- Jupiter 会在你的集成方费用之外收取自己的平台费。
+
+### Solana 速率限制和错误
+
+Solana 报价和提交操作有各自的速率限制。关于这些限制以及其他所有 Solana 错误和相应处理方式，请参阅[常见错误](/docs/trading/swapping-api/common-errors#post-quote-and-submit-on-solana)。
+
+如需开发者支持，请通过 <HelpCenter topic="uniswap-api">帮助表单</HelpCenter> 联系我们的团队。

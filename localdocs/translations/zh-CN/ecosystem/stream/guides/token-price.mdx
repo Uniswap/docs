@@ -1,0 +1,178 @@
+---
+title: 流式传输代币价格
+sidebarTitle: 代币价格
+description: 一个精简的 Stream 客户端，实时打印 Ethereum 上 USDT 的美元价格；从最新价格开始、跳过过期价格，并在旧连接到期前切换到新连接。
+type: how-to
+---
+
+本指南将编写一个小型 Stream 客户端：每次 USDT 在 Ethereum 上重新定价时，打印其美元价格。除了使用 API 密钥进行身份验证，它还实现了长期运行客户端所需的四项功能：
+
+- **自动重连。** 连接关闭时重新连接。
+- **在到期前切换连接。** 连接有效期约一小时（54 至 66 分钟）；Stream 会提前 30 秒通过 `reconnect` 帧通知连接即将结束，部署期间则提前 5 秒通知。客户端会打开新连接，并继续读取旧连接，直到新连接的订阅得到确认，因此始终能收到价格。
+- **从最新价格开始。** 每个连接都使用 `"from": "last"` 进行订阅，因此该主题保留一天的最新价格会立即到达，无需等待下一次发布。
+- **保留最新价格。** 即使没有兑换改变价格，该主题也会大约每 30 秒重复发送一次价格；而且 `priceTime` 可能在相邻消息之间倒退。客户端只会在 `priceTime` 晚于上次打印的值时打印价格。
+
+客户端不会执行其他操作，例如验证负载。
+
+## 设置
+
+客户端使用 [`ws`](https://github.com/websockets/ws) 软件包在 Node 中运行；该软件包可以发送浏览器 `WebSocket` 无法发送的 API 密钥标头：
+
+```bash
+npm install ws
+```
+
+将 Uniswap API 密钥放入 `UNISWAP_API_KEY` 环境变量。
+
+## 客户端
+
+客户端订阅 [`price.token.1.0xdac17f958d2ee523a2206206994597c13d831ec7`](/docs/ecosystem/stream/all-topics/token-price)：Ethereum 上的 USDT（链 `1`）。
+
+```typescript
+import WebSocket from 'ws'
+
+const STREAM_URL = 'wss://rpc.uniswap.org/stream'
+const TOPIC = 'price.token.1.0xdac17f958d2ee523a2206206994597c13d831ec7'
+
+type Ack = { ok: string[]; err: { t: string; code: string; msg: string }[] }
+type Price = { price: string; priceTime: string }
+
+// The connection whose subscription Stream last confirmed.
+let current: WebSocket | undefined
+// The priceTime of the last price printed, in Unix milliseconds.
+let lastPriceTime = 0
+
+function printIfNewer({ price, priceTime }: Price): void {
+  // Skip a repeat of the price already printed, and a price older than it.
+  const time = Date.parse(priceTime)
+  if (time <= lastPriceTime) {
+    return
+  }
+  lastPriceTime = time
+  console.log(priceTime, `USDT = $${price}`)
+}
+
+function connect(): void {
+  const socket = new WebSocket(STREAM_URL, { headers: { 'x-api-key': process.env.UNISWAP_API_KEY ?? '' } })
+
+  function subscribe(): void {
+    // "last" replays the latest price first, then sends each new one.
+    socket.send(JSON.stringify({ op: 'subscribe', id: 1, topics: [{ t: TOPIC, from: 'last' }] }))
+  }
+
+  function resubscribeSoon(): void {
+    setTimeout(subscribe, 1000)
+  }
+
+  function onAck({ ok, err }: Ack): void {
+    // A refused topic, such as auth_required without a key, is listed in err.
+    for (const refused of err) {
+      console.error(refused.t, refused.code, refused.msg)
+    }
+    if (err.some((refused) => refused.code === 'auth_unavailable')) {
+      // The key couldn't be checked, so this connection opened as anonymous: close it,
+      // and the close handler opens a new one unless another is delivering prices.
+      socket.close()
+      return
+    }
+    if (!ok.includes(TOPIC)) {
+      // Keep the connection that still works, and ask again in a second.
+      resubscribeSoon()
+      return
+    }
+    // Subscribed here: this connection takes over, and the one it replaces can go.
+    const previous = current
+    current = socket
+    // A re-subscribe after revoked is acked on this same connection: keep it open.
+    if (previous !== socket) {
+      previous?.close()
+    }
+  }
+
+  socket.on('open', subscribe)
+
+  socket.on('message', (data) => {
+    const frame = JSON.parse(data.toString())
+    // Until its subscription is confirmed, or once replaced, a connection only reads acks.
+    if (socket !== current && frame.op !== 'ack') {
+      return
+    }
+
+    // A topic message has no op, only the topic t it was published on.
+    if (frame.t) {
+      switch (frame.t) {
+        case TOPIC:
+          return printIfNewer(frame.d)
+      }
+      return
+    }
+
+    switch (frame.op) {
+      case 'ack':
+        return onAck(frame)
+      case 'reconnect':
+        // This connection closes in frame.in seconds: move to a new one first.
+        return connect()
+      case 'revoked':
+        // The credential no longer allows the topic; the connection stays open.
+        console.error(TOPIC, frame.code, frame.msg)
+        return resubscribeSoon()
+    }
+  })
+
+  // A refused handshake or a network failure emits 'error', then 'close'.
+  // Without this listener, Node would exit on the error instead of reconnecting.
+  socket.on('error', (err) => console.error(err.message))
+
+  socket.on('close', () => {
+    if (socket === current) {
+      current = undefined
+    }
+    // Reconnect unless another connection is still delivering prices.
+    if (current === undefined) {
+      setTimeout(connect, 1000)
+    }
+  })
+}
+
+connect()
+```
+
+## 运行
+
+将代码保存为 `price.ts`，并使用 `tsx` 等 TypeScript 运行器执行：
+
+```bash
+UNISWAP_API_KEY=YOUR_API_KEY npx tsx price.ts
+```
+
+最新价格会立即打印，随后每当 USDT 重新定价时打印一行：
+
+```
+2026-12-15T21:41:47.000Z USDT = $0.9989114323200919
+2026-12-15T21:42:23.000Z USDT = $0.9989124762670344
+2026-12-15T21:42:35.000Z USDT = $0.9989244896254831
+2026-12-15T21:43:23.000Z USDT = $0.9989189267881914
+```
+
+Stream 至少大约每 30 秒发送一次价格，但客户端只打印 `priceTime` 较新的价格，因此如果一段时间内没有兑换，界面不会打印内容。
+
+## 各部分如何协作
+
+| 情况 | 客户端操作 |
+| --- | --- |
+| 连接断开 | 当前连接触发 `close`；一秒后重新连接，并再次从 `last` 开始。断开期间发布的价格会被跳过；重放的最新价格会取代它们，除非该价格已打印过，否则就会打印。 |
+| `ack` 拒绝主题，例如未发送密钥时返回 `auth_required`，或暂时返回 `history_unavailable` | 记录原因，并在一秒后通过同一连接重新订阅。已经在传送价格的其他连接会继续工作。每个代码的说明见[连接生命周期](/docs/ecosystem/stream/concepts/connection-lifecycle)。 |
+| `ack` 以 `auth_unavailable` 拒绝主题 | Stream 无法检查密钥，因此连接以匿名身份打开；在此连接上重新订阅无济于事。客户端会关闭该连接，一秒后由 `close` 处理程序重新连接；如果另一个连接仍在传送价格，则不会重连。 |
+| 握手被拒绝（`401`、`503`）或网络故障 | `error` 会记录原因，然后 `close` 会在一秒后重新连接；如果另一个连接仍在传送价格，则不会重连。 |
+| `revoked` 帧列出了该主题 | 记录原因，并在一秒后通过同一连接重新订阅；只要密钥仍不允许订阅，该操作就会继续失败并记录原因。 |
+| 收到 `reconnect` 帧 | 打开新连接并从 `last` 开始订阅，同时由旧连接继续打印价格。新连接的 `ack` 接受主题后，它会成为当前连接，并关闭旧连接；此时 `close` 不会触发重连，因为仍有连接在传送价格。 |
+| 消息重复了某个价格、携带更早的 `priceTime`，或是已打印过的重放最新价格 | 跳过该消息，因为它的 `priceTime` 不晚于最后打印价格的时间。 |
+
+请参阅[历史记录与重放](/docs/ecosystem/stream/concepts/history-and-replay)，了解订阅的所有起始方式；并参阅[连接生命周期](/docs/ecosystem/stream/concepts/connection-lifecycle)，了解其他控制帧。
+
+## 后续步骤
+
+- 对于保留每条消息的主题（例如 [`heartbeat`](/docs/ecosystem/stream/all-topics/heartbeat)），请在上次版本 `after` 之后订阅，而不是从 `last` 开始，这样断开期间发布的消息就会重放（[重连后恢复](/docs/ecosystem/stream/concepts/history-and-replay#resume-after-a-reconnect)）。
+- 在一个连接上跟踪多个代币：在一条 `subscribe` 消息中加入它们的所有主题，并为每个主题分别保存最后的 `priceTime`。
+- 如果长时间没有消息（例如 60 秒内没有任何帧），请将其视为连接已失效并重新连接。

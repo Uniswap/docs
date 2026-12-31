@@ -1,0 +1,142 @@
+---
+title: 周边合约
+description: 了解 Emissary 和 Tribunal 这两种周边模式如何集成到 Uniswap The Compact 的领取验证流程中。
+---
+
+## Emissary
+Emissary 为赞助方授权领取提供备用验证机制。以下情况尤其适用：
+
+| 使用场景 | Emissary 的作用 |
+|---|---|
+| 使用可升级 EIP-1271 逻辑的智能合约账户 | 在签名验证升级期间保持领取验证行为稳定。 |
+| 使用 EIP-7702 委托和 EIP-1271 的账户 | 在委托或账户行为发生变化时提供备用验证者。 |
+| 将领取验证委托给第三方的赞助方 | 支持明确委托领取授权信任。 |
+
+赞助方使用 [`assignEmissary`](https://github.com/Uniswap/the-compact/blob/main/src/interfaces/ITheCompact.sol#L556) 为特定 `lockTag` 指定 Emissary。Emissary 必须实现 [`IEmissary`](https://github.com/Uniswap/the-compact/blob/main/src/interfaces/IEmissary.sol) 接口，特别是 `verifyClaim` 函数。
+
+指定 Emissary 后若要更换，赞助方必须先调用 [`scheduleEmissaryAssignment`](https://github.com/Uniswap/the-compact/blob/main/src/interfaces/ITheCompact.sol#L566)，等待与该 `lockTag` 关联的 `resetPeriod` 经过，然后再次调用 `assignEmissary` 并传入新 Emissary 地址（或者传入 `address(0)` 以移除）。
+
+### IEmissary 接口
+
+要集成到 The Compact，Emissary 必须实现 `IEmissary` 接口：
+
+#### 函数签名
+
+```solidity
+interface IEmissary {
+    function verifyClaim(
+        address sponsor,
+        bytes32 digest,
+        bytes32 claimHash,
+        bytes calldata signature,
+        bytes12 lockTag
+    ) external view returns (bytes4)
+}
+```
+
+验证成功时，函数必须返回 `IEmissary.verifyClaim.selector`。
+
+### 指定与管理
+
+赞助方为特定锁标签指定 Emissary：
+
+```solidity
+function assignEmissary(
+    bytes12 lockTag,
+    address emissary
+) external
+```
+
+| 参数 | 说明 |
+|---|---|
+| `lockTag` | 此 Emissary 获授权处理的特定资源锁标签。 |
+| `emissary` | Emissary 合约地址；传入 `address(0)` 表示移除。 |
+
+Emissary 的指定范围限于某个特定 `lockTag`，因此赞助方可以为不同资源锁指定不同的 Emissary。
+
+#### 更换 Emissary
+
+Emissary 机制包含安全时间锁，以防授权突然发生变化：
+
+| 步骤 | 操作 |
+|---|---|
+| 1 | 使用新的 Emissary 地址调用 `scheduleEmissaryAssignment`。 |
+| 2 | 等待与该 `lockTag` 关联的 `resetPeriod` 经过。 |
+| 3 | 使用新地址再次调用 `assignEmissary`。 |
+
+```solidity
+function scheduleEmissaryAssignment(
+    bytes12 lockTag,
+    address newEmissary
+) external
+```
+
+#### 移除 Emissary
+
+要移除 Emissary，请指定 `address(0)`：
+
+```solidity
+assignEmissary(lockTag, address(0))
+```
+
+#### 安全依据
+
+此时间锁机制可确保更换 Emissary 不会在缺少充分通知的情况下突然改变未完成 compact 的授权逻辑。这样可以保护可能已经依据现有 Emissary 开始满足 compact 条件的领取方。
+
+### 在领取验证中的作用
+
+针对未注册的 compact 提交领取时，The Compact 按以下顺序验证赞助方授权：
+
+| 顺序 | 验证路径 |
+|---|---|
+| 1 | **调用方是赞助方**：如果 `msg.sender == sponsor`，则授予授权。 |
+| 2 | **ECDSA 签名**：尝试标准 ECDSA 签名验证。 |
+| 3 | **EIP-1271 `isValidSignature`**：如果 ECDSA 验证失败，则在赞助方地址上（如果是合约）以剩余 gas 的一半调用 `isValidSignature`。 |
+| 4 | **Emissary `verifyClaim`**：如果 EIP-1271 验证失败或不适用，并且已为赞助方和 `lockTag` 指定 Emissary，则调用该 Emissary 的 `verifyClaim`。 |
+
+### 事件
+
+```solidity
+event EmissaryAssigned(
+    address indexed sponsor,
+    bytes12 indexed lockTag,
+    address emissary
+)
+```
+
+赞助方通过 `assignEmissary` 指定或更换 Emissary 时会发出此事件。
+
+### 信任假设
+
+**赞助方**必须信任 Emissary 不会恶意授权领取，因为在领取验证方面，Emissary 实际上拥有与赞助方相同的授权权力。
+
+**领取方**必须信任已指定的 Emissary 会忠实地授权有效领取。对于 EIP-7702 赞助方和具有可升级 EIP-1271 逻辑的智能合约，领取方应要求使用已知的规范 Emissary；这些 Emissary 应在允许密钥轮换前强制执行延迟。
+
+
+## Tribunal
+
+Tribunal 是一个框架，用于针对 PGA（优先 gas 拍卖）区块链处理跨链兑换结算。它确保代币按照发起方赞助方指定的授权约定进行转账，并确保发生争议时由单个参与方执行结算。
+
+<Callout title="关于 Tribunal" type="note">
+Tribunal 是一种参考实现，不属于 The Compact 核心协议。The Compact 本身是一个不带特定意见的基础组件，不依赖也不了解任何特定结算引擎。本文档将 Tribunal 作为示例纳入其中，展示开发者如何在 The Compact 之上构建跨链结算系统。
+
+其他团队可以（也应该）构建具有不同信任假设、拍卖机制或跨链消息传递方式的结算引擎。Tribunal 仅展示了一种经过验证的模式，说明如何使用 The Compact 的资源锁协调跨链成交与结算。
+
+Tribunal 仍在积极开发中。如需了解最新更新和实现详情，请参阅 [Tribunal 代码库](https://github.com/Uniswap/Tribunal)。
+</Callout>
+
+### Tribunal 的工作原理
+
+填充方调用 `fill`，并提供支付跨链消息所需的任何原生价值。Tribunal 会验证过期时间、链 ID 和有效性条件，计算哈希值与数量，然后执行结算：
+
+| 结算路径 | 行为 |
+|---|---|
+| 转账 | 将已成交代币发送给预期接收方。 |
+| 同链成交 | 通过 The Compact 领取代币，并回调仲裁者或接收方。 |
+| 跨链成交 | 发出或处理指令，通知远程仲裁者拉取领取操作。 |
+
+通过强制采用单一路径结算，Tribunal 可减少结算歧义，并确保即使存在多个填充方也能得到确定性结果。
+
+### 扩展 Tribunal
+
+外部桥接协议可以通过覆盖内部函数来扩展 Tribunal，实现相关指令处理逻辑，将消息传递给领取链上的仲裁者（或者确保状态已更新，以便仲裁者自行“拉取”消息）。

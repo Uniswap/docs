@@ -1,0 +1,76 @@
+---
+title: 批量修改
+description: 在一次 PositionManager 执行流程中批量执行多个 Uniswap v4 流动性操作。
+---
+
+## 背景
+
+如前面的指南所述，`PositionManager` 是基于命令的合约。这种设计适合将复杂的流动性操作批量执行。例如，开发者可以编码高效逻辑，在两个完全不同的池之间转移流动性。
+
+## 设置
+
+请参阅[设置指南](/docs/protocols/v4/guides/managing-liquidity/getting-started)
+
+## 指南
+
+以下是批量操作多个流动性头寸的一般参考指南，使用 *solidity* 编写。
+本指南_不_针对某个特定的批量操作顺序，而是介绍 `PositionManager` 基于命令的接口的一般用法。
+
+### 1. 编码操作
+
+操作分为两类：_流动性操作_和_差额处理操作_。
+
+* _流动性操作_——会引起*余额变化*，即池中流动性的变化
+* _差额处理操作_——用于完成代币转移，例如_结算_和_提取_
+
+`actions` 的_顺序_决定操作的执行顺序。操作数量最少约为两个；最多数量受区块 gas 限制。
+此外，_流动性操作_不必在_差额处理操作_之前执行。开发者可以混合或交替执行这两类操作。
+
+> **不过**，在执行_差额处理操作_之前先执行_流动性操作_是良好的做法。减少代币转移并利用[闪电记账](/docs/protocols/v4/concepts/flash-accounting)可以提高 gas 效率。
+
+示例：`Action.Y` 在 `Action.X` 之后、`Action.Z` 之前执行
+```solidity
+import {Actions} from "v4-periphery/src/libraries/Actions.sol";
+
+bytes memory actions = abi.encodePacked(uint8(Actions.X), uint8(Actions.Y), uint8(Actions.Z), ...);
+```
+
+**关于特殊操作的说明：**
+
+除标准的 `SETTLE` 和 `TAKE` 操作外，`PositionManager` 还支持一些_差额处理操作_。
+
+* `CLOSE_CURRENCY` - 自动判断应结算（支付）还是提取某种 currency。适用于调用方可能不知道最终差额的情况
+* `CLEAR_OR_TAKE`- 如果金额低于指定阈值则放弃代币，否则提取代币。适用于调用方可能产生零碎代币的情况
+* `SWEEP` - 将任何多余的代币余额返还给收款方。适用于调用方可能会多支付代币的情况
+
+### 2. 编码参数
+
+每个操作都有需要编码的参数。一般来说：
+
+* _流动性操作_ - 编码 tokenId、流动性数量和滑点
+
+* _差额处理操作_ - 编码 currency、金额和收款方
+
+由于操作有执行顺序，参数会与对应操作按顺序“配对”。第二个参数对应第二个操作。
+每个操作都有各自编码后的参数。
+
+```solidity
+bytes[] memory params = new bytes[](3);
+
+params[0] = abi.encode(...); // parameters for the first action
+params[1] = abi.encode(...); // parameters for the second action
+params[2] = abi.encode(...); // parameters for the third action
+```
+
+### 3. 提交调用
+
+所有流动性操作的入口点都是 `modifyLiquidities()`。
+
+```solidity
+uint256 deadline = block.timestamp + 60;
+
+posm.modifyLiquidities(
+    abi.encode(actions, params),
+    deadline
+);
+```

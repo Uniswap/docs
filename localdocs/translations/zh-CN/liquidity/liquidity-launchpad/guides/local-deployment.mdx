@@ -1,0 +1,140 @@
+---
+title: 创建本地部署
+description: 使用基于工厂的部署流程，通过 Foundry 在本地部署 Uniswap 连续清算拍卖。
+---
+
+本指南将介绍如何在本地部署连续清算拍卖（CCA）实例。
+
+## 前置条件
+- [Foundry](https://getfoundry.sh/introduction/installation)
+- [Anvil](https://getfoundry.sh/anvil/overview)
+
+另请参阅[设置指南](/docs/liquidity/liquidity-launchpad/guides/setup)了解安装说明。
+
+## 第 1 步：选择部署方式
+部署新的 CCA 拍卖主要有两种方式：
+1. 通过 `ContinuousClearingAuctionFactory` 合约（推荐）
+2. 直接部署新的 `ContinuousClearingAuction` 合约
+
+### 通过工厂部署（推荐）
+`ContinuousClearingAuctionFactory` 合约是用于部署该合约新实例的工厂合约。它继承了 [Liquidity Launcher](https://github.com/Uniswap/liquidity-launcher) 合约中的 `IDistributionStrategy` 接口。
+
+```solidity
+interface IDistributionStrategy {
+    /// @notice Initialize a distribution of tokens under this strategy.
+    /// @dev Contracts can choose to deploy an instance with a factory-model or handle all distributions within the
+    /// implementing contract. For some strategies this function will handle the entire distribution, for others it
+    /// could merely set up initial state and provide additional entrypoints to handle the distribution logic.
+    /// @param token The token that is being distributed.
+    /// @param totalSupply The supply of the token that is being distributed.
+    /// @param configData Arbitrary, strategy-specific parameters.
+    /// @param salt The optional salt for deterministic deployment.
+    /// @return distributionContract The contract that will handle or manage the distribution.
+    ///         (Could be `address(this)` if the strategy is handled in-place, or a newly deployed instance).
+    function initializeDistribution(address token, uint256 totalSupply, bytes calldata configData, bytes32 salt)
+        external
+        returns (IDistributionContract distributionContract);
+}
+```
+
+该工厂合约在以下网络上部署于相同地址：
+| 网络 | 地址 | Commit Hash | 版本 |
+| -------- | ------------------------------------------ | ---------------------------------------- | ---------------- |
+| Mainnet | 0x0000ccaDF55C911a2FbC0BB9d2942Aa77c6FAa1D | 154fd189022858707837112943c09346869c964f | v1.0.0-candidate |
+| Unichain | 0x0000ccaDF55C911a2FbC0BB9d2942Aa77c6FAa1D | 154fd189022858707837112943c09346869c964f | v1.0.0-candidate |
+| Base | 0x0000ccaDF55C911a2FbC0BB9d2942Aa77c6FAa1D | 154fd189022858707837112943c09346869c964f | v1.0.0-candidate |
+| Sepolia | 0x0000ccaDF55C911a2FbC0BB9d2942Aa77c6FAa1D | 154fd189022858707837112943c09346869c964f | v1.0.0-candidate |
+
+### 直接部署新的 `ContinuousClearingAuction` 合约
+可以通过调用构造函数直接部署 CCA 拍卖：
+
+```solidity
+constructor(address _token, uint128 _totalSupply, AuctionParameters memory _parameters)
+
+/// from: https://github.com/Uniswap/continuous-clearing-auction/blob/main/src/interfaces/IContinuousClearingAuction.sol
+struct AuctionParameters {
+    address currency; // token to raise funds in. Use address(0) for ETH
+    address tokensRecipient; // address to receive leftover tokens
+    address fundsRecipient; // address to receive all raised funds
+    uint64 startBlock; // Block which the first step starts
+    uint64 endBlock; // When the auction finishes
+    uint64 claimBlock; // Block when the auction can claimed
+    uint256 tickSpacing; // Fixed granularity for prices
+    address validationHook; // Optional hook called before a bid
+    uint256 floorPrice; // Starting floor price for the auction
+    uint128 requiredCurrencyRaised; // Amount of currency required to be raised for the auction to graduate
+    bytes auctionStepsData; // Packed bytes describing token issuance schedule
+}
+```
+
+本指南余下部分将使用工厂部署方式。
+
+## 第 2 步：了解工厂的入口函数
+工厂合约有两个函数：`initializeDistribution()` 和 `getAuctionAddress()`。它没有构造函数参数，因此可以轻松部署到所有网络上的相同地址。
+
+### initializeDistribution()
+这是主要入口函数，由 `LiquidityLauncher` 系统中的集成合约调用。
+
+该函数会执行基本验证：
+- 要求代币数量小于 `uint128.max`
+- CREATE2 会阻止重复初始化相同的拍卖配置
+
+为避免循环部署问题，如果 `tokenRecipient` 和 `fundsRecipient` 参数设为哨兵地址“MSG_SENDER”（address(1)），工厂合约会将其替换。
+
+```solidity
+        // If the tokensRecipient is address(1), set it to the msg.sender
+        if (parameters.tokensRecipient == ActionConstants.MSG_SENDER) parameters.tokensRecipient = msg.sender;
+        // If the fundsRecipient is address(1), set it to the msg.sender
+        if (parameters.fundsRecipient == ActionConstants.MSG_SENDER) parameters.fundsRecipient = msg.sender;
+```
+
+最后，工厂会将调用方可选提供的 `salt` 与拍卖参数进行哈希处理，以支持确定性部署和 vanity 地址。
+
+该函数会发出 `AuctionCreated` 事件，其中包含新拍卖合约的地址，以及正在分发的 `amount` 和 `token`。
+
+### getAuctionAddress()
+这是一个简单的 view 函数，执行的逻辑与 `initializeDistribution()` 相同，但不会部署新合约，而是计算并返回新拍卖合约的地址。
+
+链上集成方可以使用此函数，在合约部署前计算其地址。
+
+## 第 3 步：创建并运行部署脚本
+首先，在 `scripts` 文件夹中创建一个新的脚本文件。
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.0;
+
+import {Script} from "forge-std/Script.sol";
+import {ContinuousClearingAuctionFactory} from "../src/ContinuousClearingAuctionFactory.sol";
+import {IDistributionContract} from "../src/interfaces/external/IDistributionContract.sol";
+import {console2} from "forge-std/console2.sol";
+
+contract ExampleCCADeploymentScript is Script {
+    function setUp() public {}
+
+    function run() public {
+        vm.startBroadcast();
+        ContinuousClearingAuctionFactory factory = new ContinuousClearingAuctionFactory();
+        console2.log("Factory deployed to:", address(factory));
+
+        // TODO: configure the auction and deploy it via `initializeDistribution()`
+
+        vm.stopBroadcast();
+    }
+}
+```
+
+然后运行脚本：
+```bash
+forge script scripts/ExampleCCADeploymentScript.s.sol:ExampleCCADeploymentScript \
+--rpc-url http://localhost:8545 --private-key <your-private-key> --broadcast
+```
+
+## 验证
+
+此命令应会部署工厂合约，并返回交易哈希。
+
+## 后续步骤
+下一节将介绍 CCA 拍卖的各个参数，并创建一个示例配置。
+
+如需开发者支持，请通过 <HelpCenter topic="cca">帮助表单</HelpCenter> 联系我们的团队。

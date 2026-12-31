@@ -1,0 +1,505 @@
+---
+title: 构建你的第一个 Hook
+description: 使用 Foundry 在 Uniswap v4 中构建并测试基础积分 Hook。
+---
+
+## 简介
+
+Uniswap 在其协议 v4 中引入了多个新概念，例如 Hook、闪电记账和单例架构等。其中对开发者最有意思的是 Hook，今天我们就来了解它。
+
+在本指南中，我们将构思、理解并构建一个基础积分 Hook，帮助你了解如何构建自己的 Hook。
+
+## 我们要构建什么？
+
+先来构思一下今天要构建什么以及为什么要构建。假设你有一个名为 `TOKEN` 的代币，希望鼓励用户购买。一个办法是在用户购买代币时奖励积分。v4 之前，你必须在链下或通过兑换逻辑之外的自有辅助合约完成此操作；而在 v4 中，你可以借助 Hook 实现通用访问。
+
+先定义用户在什么情况下会获得积分：
+
+1. 用户将 `ETH` 兑换为 `TOKEN` 时，会获得与兑换所用 `ETH` 数量相等的积分。
+2. 用户添加流动性时，会获得与其添加的 `ETH` 数量相等的积分。
+
+为了记录这些积分，我们会向用户铸造 `POINTS` 代币。这样用户还可以在自己的钱包中查看积分。
+
+## Hook 设计
+
+接下来看看这个 Hook 如何运作。
+
+根据 Uniswap v4 文档，开发者可以集成多种 Hook。在我们的场景中，需要能够读取兑换信息，并确定兑换金额和兑换用户。
+
+我们的 Hook 将使用 `afterSwap` 和 `afterAddLiquidity`。为什么选择它们而不是 `before...` Hook？本指南后面会详细解释。
+
+_注意：要实际发起兑换，就要用到 [`UniversalRouter`](/docs/protocols/universal-router/overview)，我们会将 [`V4_SWAP`](https://github.com/Uniswap/universal-router/blob/main/contracts/libraries/Commands.sol#L35) 命令传给 `UniversalRouter.execute`。_
+
+## 开始创建 Hook！
+
+我们将此 Hook 命名为 `PointsHook`，并将其设计为可供任何与 `TOKEN` 配对的池使用。
+
+### 环境设置
+
+Uniswap [v4-template 仓库](https://github.com/uniswapfoundation/v4-template)提供了基础 Foundry 环境，并预先加载了所需导入项。点击 [`Use this template`](https://github.com/new?template_name=v4-template&template_owner=uniswapfoundation)，使用该模板创建新仓库。
+
+也可以直接克隆仓库并安装依赖：
+
+```bash
+git clone https://github.com/uniswapfoundation/v4-template.git
+cd v4-template
+# requires foundry
+forge install
+forge test
+```
+
+接下来，在 `src` 文件夹中创建新的合约文件 `PointsHook.sol`，并写入以下代码：
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {BaseHook} from "v4-periphery/src/utils/BaseHook.sol";
+
+import {Hooks} from "v4-core/src/libraries/Hooks.sol";
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
+import {PoolKey} from "v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "v4-core/src/types/PoolId.sol";
+import {BalanceDelta} from "v4-core/src/types/BalanceDelta.sol";
+import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "v4-core/src/types/BeforeSwapDelta.sol";
+
+contract PointsHook is BaseHook {
+    constructor(IPoolManager _poolManager) BaseHook(_poolManager) {}
+
+    function getHookPermissions()
+        public
+        pure
+        override
+        returns (Hooks.Permissions memory)
+    {
+        return
+            Hooks.Permissions({
+                beforeInitialize: false,
+                afterInitialize: false,
+                beforeAddLiquidity: false,
+                afterAddLiquidity: true,
+                beforeRemoveLiquidity: false,
+                afterRemoveLiquidity: false,
+                beforeSwap: false,
+                afterSwap: true,
+                beforeDonate: false,
+                afterDonate: false,
+                beforeSwapReturnDelta: false,
+                afterSwapReturnDelta: false,
+                afterAddLiquidityReturnDelta: false,
+                afterRemoveLiquidityReturnDelta: false
+            });
+    }
+}
+```
+
+以上代码完成了以下操作：
+
+- 导入相关依赖项
+- 传入 PoolManager 实例以初始化构造函数
+- 重写 `BaseHook.sol` 中的 `getHookPermissions`，使其返回权限结构体，以标明要实现哪些 Hook 函数。
+  部署时也会使用该结构体验证地址是否正确表示预期权限。
+
+很好！现在一切就绪，可以开始构建 Hook 了！
+
+### 基本结构
+
+目前，我们创建的 `PointsHook.sol` 文件只包含 Hook 合约的框架。请将以下导入项与其他 `v4-core` 导入项放在一起（下面的 Hook 回调函数签名需要它）：
+
+```solidity
+import {SwapParams, ModifyLiquidityParams} from "v4-core/src/types/PoolOperation.sol";
+```
+
+接下来将 `afterSwap` 和 `afterAddLiquidity` Hook 添加到合约中。
+
+```solidity
+contract PointsHook is BaseHook {
+    constructor(IPoolManager _poolManager) BaseHook(_poolManager) {}
+
+    function getHookPermissions()
+        public
+        pure
+        override
+        returns (Hooks.Permissions memory)
+    {
+        return
+            Hooks.Permissions({
+                beforeInitialize: false,
+                afterInitialize: false,
+                beforeAddLiquidity: false,
+                afterAddLiquidity: true,
+                beforeRemoveLiquidity: false,
+                afterRemoveLiquidity: false,
+                beforeSwap: false,
+                afterSwap: true,
+                beforeDonate: false,
+                afterDonate: false,
+                beforeSwapReturnDelta: false,
+                afterSwapReturnDelta: false,
+                afterAddLiquidityReturnDelta: false,
+                afterRemoveLiquidityReturnDelta: false
+            });
+    }
+
+    function _afterSwap(
+        address,
+        PoolKey calldata key,
+        SwapParams calldata,
+        BalanceDelta delta,
+        bytes calldata
+    ) internal override returns (bytes4, int128) {
+        return (BaseHook.afterSwap.selector, 0);
+    }
+
+    function _afterAddLiquidity(
+        address sender,
+        PoolKey calldata key,
+        ModifyLiquidityParams calldata params,
+        BalanceDelta delta,
+        BalanceDelta feesAccrued,
+        bytes calldata hookData
+    ) internal override returns (bytes4, BalanceDelta) {
+        return (BaseHook.afterAddLiquidity.selector, delta);
+    }
+}
+```
+
+你会看到，两个 Hook 函数都会返回各自的选择器。这是协议用于表示“成功”调用的一种模式。开始添加功能时，我们再讨论其余返回参数。
+
+到目前为止，大部分代码都应该很容易理解。它暂时还没有执行任何操作，但很适合作为添加所需功能的起点。
+
+### 积分逻辑
+
+首先创建另一个合约 `PointsToken.sol`，并导入 `ERC20`、`Owned` 等相关依赖项，以设置用于奖励用户的 `POINTS` 代币。
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {ERC20} from "solmate/src/tokens/ERC20.sol";
+import {Owned} from "solmate/src/auth/Owned.sol";
+
+contract PointsToken is ERC20, Owned {
+    constructor() ERC20("Points Token", "POINTS", 18) Owned(msg.sender) {}
+
+    function mint(address to, uint256 amount) external onlyOwner {
+        _mint(to, amount);
+    }
+}
+```
+
+接下来让 Hook 能够铸造该代币！
+
+```solidity
+contract PointsHook is BaseHook {
+    PointsToken public pointsToken;
+
+    constructor(IPoolManager _poolManager) BaseHook(_poolManager) {
+        pointsToken = new PointsToken();
+    }
+
+    [...]
+}
+```
+
+接下来，需要根据兑换或流动性操作中的 `ETH` 数量计算奖励积分。我们按 `ETH` 与 `POINTS` 1:1 的比例发放，因此用户兑换 1 个 `ETH` 就会获得 1 个 `POINTS`。同时创建一个向用户发放积分的函数。
+
+```solidity
+    function getPointsForAmount(
+        uint256 amount
+    ) internal pure returns (uint256) {
+        return amount; // 1:1 with ETH
+    }
+
+    function awardPoints(address to, uint256 amount) internal {
+        pointsToken.mint(to, getPointsForAmount(amount));
+    }
+```
+
+### Hook 逻辑
+
+现在需要获取用户兑换或添加流动性时使用的金额。我们将通过这两个 Hook 实现此功能。
+
+#### 获取用户地址
+
+在讲解 Hook 逻辑前，先解决一个额外问题：如何获取用户地址？`PositionManager` 不会将用户地址直接传给 Hook，主要是因为获取该数据本身比较复杂。
+
+你可能已经注意到，两个 Hook 的末尾都有 `hookData` 字段。该字段允许在调用时向 Hook 传入任意数据，我们将用它对用户地址进行编码。
+
+创建一些辅助函数来编码和解码这些数据：
+
+```solidity
+    function getHookData(address user) public pure returns (bytes memory) {
+        return abi.encode(user);
+    }
+
+    function parseHookData(
+        bytes calldata data
+    ) public pure returns (address user) {
+        return abi.decode(data, (address));
+    }
+```
+
+#### Hook 逻辑：`afterSwap`
+
+要向用户发放积分，我们需要获取一些信息并设置一些条件。
+
+先从最基本的条件开始。用户必须在 `ETH/TOKEN` 池中兑换并买入 `TOKEN`，才能获得 `POINTS`。接下来需要确定用户身份和其花费的 ETH 数量，最后据此发放积分。
+
+```solidity
+    function _afterSwap(
+        address,
+        PoolKey calldata key,
+        SwapParams calldata swapParams,
+        BalanceDelta delta,
+        bytes calldata hookData
+    ) internal override onlyPoolManager returns (bytes4, int128) {
+        // We only award points in the ETH/TOKEN pools.
+        if (!key.currency0.isAddressZero()) {
+            return (BaseHook.afterSwap.selector, 0);
+        }
+
+        // We only award points if the user is buying the TOKEN
+        if (!swapParams.zeroForOne) {
+            return (BaseHook.afterSwap.selector, 0);
+        }
+
+        // Let's figure out who's the user
+        address user = parseHookData(hookData);
+
+        // How much ETH are they spending?
+        uint256 ethSpendAmount = uint256(int256(-delta.amount0()));
+
+        // And award the points!
+        awardPoints(user, ethSpendAmount);
+
+        return (BaseHook.afterSwap.selector, 0);
+    }
+```
+
+中间那段用于计算用户花费多少 `ETH` 的代码看起来有点奇怪，这是怎么回事？我们来拆解一下。
+
+当 `amountSpecified` 小于 0 时，表示这是一次 `exact input for output` 兑换，也就是说用户输入的 ETH 数量是确定的。另一种情况是 `exact output for input` 兑换，用户要求获得特定数量的输出。在此示例中，我们从 Uniswap v4 在 `afterSwap` Hook 中提供的预计算 `delta` 获取该金额。
+
+#### Hook 逻辑：`afterAddLiquidity`
+
+与 `afterSwap` Hook 的做法类似，现在需要为添加流动性的用户发放积分。这里执行相同的操作，只是根据添加的流动性数量来发放积分。
+
+```solidity
+    function _afterAddLiquidity(
+        address sender,
+        PoolKey calldata key,
+        ModifyLiquidityParams calldata params,
+        BalanceDelta delta,
+        BalanceDelta feesAccrued,
+        bytes calldata hookData
+    ) internal override onlyPoolManager returns (bytes4, BalanceDelta) {
+        // We only award points in the ETH/TOKEN pools.
+        if (!key.currency0.isAddressZero()) {
+            return (BaseHook.afterAddLiquidity.selector, delta);
+        }
+
+        // Let's figure out who's the user
+        address user = parseHookData(hookData);
+
+        // How much ETH are they spending?
+        uint256 ethSpendAmount = uint256(int256(-delta.amount0()));
+
+        // And award the points!
+        awardPoints(user, ethSpendAmount);
+
+        return (BaseHook.afterAddLiquidity.selector, delta);
+    }
+```
+
+:::note
+请注意，应将 delta 传给 awardPoints 函数，以避免部分成交时出现金额错误。
+:::
+
+## 测试
+
+我们使用 Foundry 构建 Hook，也将继续使用它编写测试。Foundry 的一大优点是可以直接用 Solidity 编写测试，无需切换到其他语言。
+
+### 测试套件
+
+你克隆的 v4-template 仓库包含 Foundry 测试框架（`BaseTest`、部署辅助工具和 v4 兑换路由器）。创建 `test/PointsHook.t.sol` 并继承该基础测试合约，例如：
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {Test} from "forge-std/Test.sol";
+
+import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
+import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {CurrencyLibrary, Currency} from "@uniswap/v4-core/src/types/Currency.sol";
+import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {LiquidityAmounts} from "@uniswap/v4-core/test/utils/LiquidityAmounts.sol";
+import {IPositionManager} from "@uniswap/v4-periphery/src/interfaces/IPositionManager.sol";
+import {Constants} from "@uniswap/v4-core/test/utils/Constants.sol";
+
+import {EasyPosm} from "./utils/libraries/EasyPosm.sol";
+
+import {PointsHook} from "../src/PointsHook.sol";
+import {PointsToken} from "../src/PointsToken.sol";
+
+import {BaseTest} from "./utils/BaseTest.sol";
+
+contract PointsHookTest is BaseTest {
+    using EasyPosm for IPositionManager;
+    using PoolIdLibrary for PoolKey;
+    using CurrencyLibrary for Currency;
+    using StateLibrary for IPoolManager;
+
+    PointsHook hook;
+    PointsToken pointsToken;
+    PoolId poolId;
+    PoolKey key;
+
+    Currency currency1;
+
+    uint256 tokenId;
+    int24 tickLower;
+    int24 tickUpper;
+
+    function setUp() public {
+        deployArtifactsAndLabel();
+
+        (, currency1) = deployCurrencyPair();
+
+        // Deploy the hook to an address with the correct flags
+        address flags = address(
+            uint160(Hooks.AFTER_SWAP_FLAG | Hooks.AFTER_ADD_LIQUIDITY_FLAG) ^
+                (0x4444 << 144) // Namespace the hook to avoid collisions
+        );
+        bytes memory constructorArgs = abi.encode(poolManager);
+        deployCodeTo("PointsHook.sol:PointsHook", constructorArgs, flags);
+        hook = PointsHook(flags);
+        pointsToken = hook.pointsToken();
+
+        // Create the pool
+        key = PoolKey(
+            Currency.wrap(address(0)),
+            currency1,
+            3000,
+            60,
+            IHooks(hook)
+        );
+        poolId = key.toId();
+        poolManager.initialize(key, Constants.SQRT_PRICE_1_1);
+
+        // Provide full-range liquidity to the pool
+        tickLower = TickMath.minUsableTick(key.tickSpacing);
+        tickUpper = TickMath.maxUsableTick(key.tickSpacing);
+
+        deal(address(this), 200 ether);
+
+        (uint256 amount0, uint256 amount1) = LiquidityAmounts
+            .getAmountsForLiquidity(
+                Constants.SQRT_PRICE_1_1,
+                TickMath.getSqrtPriceAtTick(tickLower),
+                TickMath.getSqrtPriceAtTick(tickUpper),
+                uint128(100e18)
+            );
+
+        (tokenId, ) = positionManager.mint(
+            key,
+            tickLower,
+            tickUpper,
+            100e18,
+            amount0 + 1,
+            amount1 + 1,
+            address(this),
+            block.timestamp + 1,
+            hook.getHookData(address(this))
+        );
+    }
+
+    function test_PointsHook_Swap() public {
+        // [code here]
+    }
+}
+```
+
+目前这个测试设置比较简单：我们在测试中创建一些代币，并部署 v4 及 PositionManager。然后创建一个使用该 Hook 的池，并通过 PositionManager 添加一些流动性。
+
+现在编写测试。先测试兑换时发放的积分。
+
+```solidity
+    function test_PointsHook_Swap() public {
+        // We already have some points because we added some liquidity during setup.
+        // So, we'll subtract those from the total points to get the points awarded for this swap.
+        uint256 startingPoints = pointsToken.balanceOf(address(this));
+
+        // Let's swap some ETH for the token (single-pool swap on the v4 router; send ETH with the call).
+        bool zeroForOne = true;
+        int256 amountSpecified = -1e18; // negative number indicates exact input swap!
+        swapRouter.swap{value: uint256(-amountSpecified)}({
+            amountSpecified: amountSpecified,
+            amountLimit: 0,
+            zeroForOne: zeroForOne,
+            poolKey: key,
+            hookData: hook.getHookData(address(this)),
+            receiver: address(this),
+            deadline: block.timestamp + 1
+        });
+
+        uint256 endingPoints = pointsToken.balanceOf(address(this));
+
+        // Let's make sure we got the right amount of points!
+        assertEq(
+            endingPoints - startingPoints,
+            uint256(-amountSpecified),
+            "Points awarded for swap should be 1:1 with ETH"
+        );
+    }
+```
+
+这个测试用例很直接：将 1 ETH 兑换为目标代币，并检查获得的积分数量是否正确。
+
+接下来测试添加流动性的情况。
+
+```solidity
+function test_PointsHook_Liquidity() public {
+        // We already have some points because we added some liquidity during setup.
+        // So, we'll subtract those from the total points to get the points awarded for this swap.
+        uint256 startingPoints = pointsToken.balanceOf(address(this));
+
+        uint128 liqToAdd = 100e18;
+
+        (uint256 amount0, uint256 amount1) = LiquidityAmounts
+            .getAmountsForLiquidity(
+                SQRT_PRICE_1_1,
+                TickMath.getSqrtPriceAtTick(tickLower),
+                TickMath.getSqrtPriceAtTick(tickUpper),
+                liqToAdd
+            );
+
+        positionManager.mint(
+            key,
+            tickLower,
+            tickUpper,
+            liqToAdd,
+            amount0 + 1,
+            amount1 + 1,
+            address(this),
+            block.timestamp + 1,
+            hook.getHookData(address(this))
+        );
+
+        uint256 endingPoints = pointsToken.balanceOf(address(this));
+
+        // Let's make sure we got the right amount of points!
+        assertApproxEqAbs(endingPoints - startingPoints, uint256(liqToAdd), 10);
+    }
+```
+
+此测试用例与 `afterSwap` 测试非常相似，只是根据添加的流动性进行测试。请注意，最后检查的是误差在 10 积分以内的近似相等。这是为了考虑 tick 和价格造成的实际流动性数量差异。
+
+## 后续步骤
+
+恭喜你构建了自己的第一个 Hook！你可以继续阅读[部署 Hook](/docs/protocols/v4/guides/hooks/hook-deployment)，了解 Hook 标志位的工作方式并查看实际部署流程。Hook 部署后，请查看[路由标准](https://support.uniswap.org/hc/en-us/articles/48291859140621-Routing-for-hooked-pools)。如果需要 Uniswap Labs 审核，请[提交 Hook](/hook-allowlist)。

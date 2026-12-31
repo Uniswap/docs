@@ -1,0 +1,42 @@
+---
+title: Permissioned Pools 概览
+sidebarTitle: 概览
+description: 了解 Uniswap v4 Permissioned Pools：它们会限制只有许可列表中的权限资产持有者才能兑换或提供流动性。
+---
+
+Permissioned Pools Hook 让 Uniswap v4 资金池能够支持只能由获批地址持有或交易的代币，例如需要限制持有人范围的代币化资产或原生加密资产。它结合链上许可列表和代币的虚拟版本，使权限代币能够兼容标准 `PoolManager`。协议仍然无需许可：任何人都可以创建资金池，但只有许可列表中的持有者才能兑换或提供流动性。
+
+## 使用场景
+
+Permissioned Pools Hook 的潜在使用场景包括：
+
+- **代币化资产**：交易前要求持有人通过身份验证。
+- **受监管资产**：发行方必须能够限制哪些人可以获得该资产的敞口。
+- **受合规要求约束的流动性**：兑换者和流动性提供者都必须在许可列表中。
+
+## 工作原理
+
+在 permissioned pools 中，经过验证的合约 **Permissions Adapter** 会持有底层权限代币并发行其虚拟版本，资金池交易的是该虚拟代币。资产进入资金池时会创建代币的虚拟版本；资产离开时会将虚拟代币转换回原始代币，因此持有者最终始终获得底层权限代币。**Permissioned Hook** 会在每笔兑换和每次添加流动性时检查发行方的许可列表；Permissioned Position Manager 和 Universal Router 会自动处理这些转换，因此集成方只需进行少量更改。
+
+Permissions Adapter 通过工厂验证：资金池使用它之前，发行方必须通过向其注入少量余额来证明 Adapter 有权持有底层代币；只有当 Adapter 位于代币的许可列表中时，这一步才可能成功。详情请参阅[架构](/docs/protocols/uniswap-labs-hooks/permissioned-pools/architecture)。
+
+![Permissioned pool 架构：Universal Router 和 Permissioned Position Manager 通过 Permissions Adapter 为 PoolManager 创建代币虚拟版本，Permissioned Hooks 则在其中执行许可列表检查](./images/permissioned-pools-architecture.png)
+
+## 核心不变量
+
+- 只有许可列表中的地址才能兑换或提供流动性。
+- 未获许可的地址无法获得权限代币敞口，包括通过多跳路由获取敞口。
+- 发行方可以暂停兑换，并可以强制解除流动性头寸。
+- 流动性头寸 NFT 不可转让，因此无法绕过许可列表检查。
+- 系统采用非托管设计：资金只能通过兑换、头寸提取和 claim 赎回离开资金池，不能直接通过虚拟代币离开。
+
+<Callout type="info">
+如果你正在考虑将资产引入链上，[向我们介绍你的资产](/uniswap-labs-hooks)，Uniswap Labs 团队会审核你的提交。
+如果你已有已部署的权限代币，请改为[申请加入路由许可列表](/permissioned-pools-allowlist)。
+</Callout>
+
+## 后续阅读
+
+- 在[架构](/docs/protocols/uniswap-labs-hooks/permissioned-pools/architecture)中了解合约如何协同工作。
+- 在[部署 Permissioned Pool](/docs/protocols/uniswap-labs-hooks/permissioned-pools/deploy-a-permissioned-pool)中接入代币。
+- 通过[使用 Permissioned Pools 进行兑换](/docs/trading/swapping-api/swapping-permissioned-pools)在应用中集成权限代币。

@@ -1,0 +1,197 @@
+---
+title: StateView
+description: 使用 StateView 在链下读取 Uniswap v4 池状态，并与链上 StateLibrary 用法进行比较。
+---
+
+## StateView 概览
+
+构建 **Uniswap v4** 应用时，经常需要为链上和链下场景读取池状态。链上合约可以直接调用 [**StateLibrary**](https://github.com/Uniswap/v4-core/blob/main/src/libraries/StateLibrary.sol) 在交易期间执行这些读取操作；而前端或分析服务等链下系统，则需要一个带有 view 函数的已部署合约。这正是 [**StateView**](https://github.com/Uniswap/v4-periphery/blob/main/src/lens/StateView.sol) 的用途。
+
+> *简而言之：在链上合约中使用 StateLibrary；对于前端和分析服务，通过 RPC 使用 StateView。*
+> 
+
+通过提供专用于链下读取的接口，**StateView** 可以：
+
+- 无需支付 gas 即可获取池状态
+- 简化前端、仪表板和分析工具的集成
+- 清晰地区分链上逻辑和链下查询
+
+## 比较链上与链下访问方式
+
+如果你熟悉[读取池状态](/docs/protocols/v4/guides/read-pool-state)，就会知道 Uniswap v4 使用 **extsload** 高效访问数据。在链上场景中，我们在合约内使用 **StateLibrary**。但链下客户端无法依赖链上库来读取状态。
+
+因此，**StateView** 提供了相同的调用，并将它们放在一个专为链下使用设计的合约中。
+
+> *由于 StateLibrary 通过链上函数调用运行，链下客户端无法直接访问它。因此，StateView 为前端和分析服务提供了简单且无需 gas 的接口。*
+> 
+
+例如，链上合约可以通过以下方式使用 `StateLibrary`：
+
+```solidity
+// Onchain contract using StateLibrary
+contract MyProtocol {
+    using StateLibrary for IPoolManager;
+
+    function checkPoolPrice(PoolId poolId) external returns (uint160) {
+        (uint160 sqrtPriceX96, , , ) = poolManager.getSlot0(poolId);
+        // ... use the price in contract logic ...
+        return sqrtPriceX96;
+    }
+}
+```
+
+相比之下，链下前端或分析服务应与 `StateView` 交互：
+
+```tsx
+// Frontend or analytics client using StateView
+const stateView = getContract({
+  address: STATE_VIEW_ADDRESS,
+  abi: stateViewABI
+});
+
+const { sqrtPriceX96 } = await stateView.read.getSlot0([poolId]);
+// ... use the price in your application ...
+```
+
+这种区分能确保每种场景（链上或链下）都采用最高效的状态读取模式。
+
+## 与前端客户端配合使用
+
+前端应用经常需要显示池、头寸和其他市场数据的实时信息，同时避免产生交易成本。**StateView** 通过提供适用于链下集成的只读函数来满足这些需求。
+
+### 使用 Viem 进行设置
+
+我们将使用 TypeScript 库 [**viem**](https://viem.sh/) 演示如何连接 **StateView**。
+
+```tsx
+import { createPublicClient, http } from 'viem';
+import { mainnet } from 'viem/chains';
+
+// Initialize the client
+const client = createPublicClient({
+  chain: mainnet,
+  transport: http()
+});
+
+// Set up StateView contract instance
+const stateView = getContract({
+  address: STATE_VIEW_ADDRESS,
+  abi: stateViewABI,
+  client
+})
+```
+
+> **注意：**_stateView 对象来自上文的 getContract 调用。在尝试读取合约之前，请确保已正确导入 stateViewABI。_
+> 
+
+完成设置后，就可以：
+
+- **连接到 Ethereum 网络**
+- **调用 StateView 的读取函数**
+- **无需 gas 成本即可在链下获取池信息**
+
+### 处理错误和无效池 ID
+
+调用 `stateView.read.<function>([poolId])` 时，请注意：
+
+- 如果传入无效的 `poolId`（在 Uniswap v4 中通常是 [`bytes32`](https://github.com/Uniswap/v4-core/blob/main/src/types/PoolId.sol#L6)），调用可能会回滚或返回意外数据。
+- 如果池不存在或链上调用失败，请考虑添加 try-catch（或框架中对应的错误处理），以便妥善处理故障。
+
+## 读取池数据
+
+下面列出一些使用 **StateView** 获取池数据的常见示例。
+
+### 获取池状态
+
+前端通常需要池的核心状态，例如当前价格或费用。使用 `getSlot0`：
+
+```tsx
+// Example: Reading pool price and fees
+const getPoolState = async (poolId: string) => {
+  // getSlot0 returns:
+  // - Current price (sqrtPriceX96) in Q64.96 fixed-point format
+  // - Active tick
+  // - Protocol and LP fee settings
+  const [
+    sqrtPriceX96,
+    tick,
+    protocolFee,
+    lpFee
+   ] = await stateView.read.getSlot0([poolId]);
+
+  return {
+    price: calculatePrice(sqrtPriceX96), // implement your math logic for Q64.96
+    tick,
+    protocolFee,
+    lpFee
+  };
+};
+```
+
+**返回值：**
+
+- **`sqrtPriceX96`**：Q64.96 定点格式的当前池价格。
+- **`tick`**：池当前所在的 tick。
+- **`protocolFee`** 和 **`lpFee`**：协议费用和 LP 费用档位的参数。
+
+### 获取池流动性
+
+若要了解池中有多少流动性：
+
+```tsx
+// Example: Reading the total active liquidity of a pool
+const getPoolLiquidity = async (poolId: string) => {
+  // getLiquidity returns the total liquidity currently active in the pool
+  const liquidity = await stateView.read.getLiquidity([poolId]);
+  return liquidity;
+};
+```
+
+**作用：**
+
+- 帮助评估池的深度
+- 影响交易中的价格影响计算
+- 让你了解池吸收交易的能力
+
+## 核心函数和返回类型
+
+虽然 **StateView** 提供了许多函数，但以下是大多数链下应用都会用到的一些基本调用。每个函数通常都接受 `poolId`（类型为 `bytes32`）作为关键输入，用于标识要查询的池。
+
+1. **`getSlot0(poolId)`**
+    - 返回 `(uint160 sqrtPriceX96, int24 tick, uint8 protocolFee, uint8 lpFee)`。
+    - 用于显示实时价格数据和费用。
+2. **`getLiquidity(poolId)`**
+    - 返回 `uint128 liquidity`（池当前的总活跃流动性）。
+    - 用于评估交易深度和波动性。
+3. **`getPositionInfo(poolId, positionId)`**
+    - 返回 `(uint128 liquidity, uint256 feeGrowthInside0Last, uint256 feeGrowthInside1Last)`。
+    - 用于跟踪用户头寸，尤其适合计算一段时间内赚取的费用。
+4. **`getFeeGrowthGlobals(poolId)`**
+    - 返回 `(uint256 feeGrowthGlobal0, uint256 feeGrowthGlobal1)`。
+    - 可用于分析池中的总费用累积情况。
+
+### 关于 `poolId` 和 `positionId` 的说明
+
+- 在 **Uniswap v4** 中，`poolId` 通常是一个 `bytes32`，通过调用 `keccak256(abi.encode(poolKey))` 得到，其中 poolKey 包含：
+  - currency0：池中地址较小的 currency
+  - currency1：池中地址较大的 currency
+  - fee：池的 LP 费用（uint24）
+  - tickSpacing：tick 间距值（int24）
+  - hooks：hooks 合约地址
+- `positionId` 也可以是 `bytes32` 或其他唯一标识符，用于引用特定头寸。
+
+## 安全和 Gas 注意事项
+
+- **链下读取**：对 `StateView` 的调用完全只读，因此不消耗 gas。这适合频繁刷新 UI 或分析数据。
+- **链上与链下**：如果需要在正在执行的交易中集成池数据，请记得在智能合约中使用 `StateLibrary`。
+- **边界情况**：在应用中使用返回数据前，务必验证数据。网络或合约错误可能导致意外值。
+
+### 总结
+
+**StateView** 是一种强大且高效的链下读取 Uniswap v4 池数据的方式。通过区分链上逻辑（使用 `StateLibrary`）和链下读取（使用 `StateView`），Uniswap 能为这两种场景提供更好的开发体验。
+
+回顾一下：
+
+1. **设置**：使用 `viem` 等库连接到 Ethereum 网络。
+2. **读取**：调用 `getSlot0`、`getLiquidity`、`getPositionInfo` 等方法获取关键状态数据。
+3. **处理错误**：为无效 `poolId` 或连接故障实现基本检查。

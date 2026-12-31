@@ -1,0 +1,17 @@
+{
+  "source": {
+    "repository": "https://github.com/localdocs-org/uniswap.git",
+    "commit": "87ffacf3b01ae5e6031afff049d4678b5785c451",
+    "path": "content/get-started/quickstart.mdx",
+    "sha256": "b2ab27d5d809f538fde3a6dbfd66b7a99a4930195b8eb23d7be6a1a2daee5b4c",
+    "captured_at_utc": "2026-12-31T05:42:22Z"
+  },
+  "translation": {
+    "locale": "zh-CN",
+    "path": "translations/zh-CN/get-started/quickstart.mdx",
+    "status": "needs_review",
+    "requested_worker_model": "haiku",
+    "worker_actual_model": "group/openai-easy",
+    "small_model_requirement": "unverified"
+  }
+}

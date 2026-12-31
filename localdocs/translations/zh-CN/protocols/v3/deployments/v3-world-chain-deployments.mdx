@@ -1,0 +1,56 @@
+---
+title: World Chain 部署
+description: 查看 Uniswap v3 面向 World Chain 集成的部署地址和合约参考信息。
+---
+
+<Callout>
+  所有 Uniswap v3 部署地址也可在统一的[部署信息](/deployments)页面及其 [deployments.json](/deployments.json) 数据源中查看。
+</Callout>
+
+`@uniswap/v3-core`、`@uniswap/v3-periphery` 和 `@uniswap/swap-router-contracts` 的最新版本已部署到下方列出的地址。集成方**不应再假定这些合约在不同链上的部署地址相同**，并应格外谨慎地确认下方的地址对应关系。
+
+| 合约                                                                                                                                                     | WorldChain                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
+| [UniswapV3Factory](https://github.com/Uniswap/uniswap-v3-core/blob/v1.0.0/contracts/UniswapV3Factory.sol)                                                    | `0x7a5028BDa40e7B173C278C5342087826455ea25a`         |
+| [Multicall2](https://worldchain-mainnet.explorer.alchemy.com/address/0x0a22c04215c97E3F532F4eF30e0aD9458792dAB9)                                             | `0x0a22c04215c97E3F532F4eF30e0aD9458792dAB9`         |
+| [ProxyAdmin](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/v3.4.1-solc-0.7-2/contracts/proxy/ProxyAdmin.sol)                                   | `0x8B52DaCB7B5d9A959CDcD5419061c0eDD1296c29`         |
+| [TickLens](https://github.com/Uniswap/uniswap-v3-periphery/blob/v1.0.0/contracts/lens/TickLens.sol)                                                          | `0xE61df0CaC9d85876aCE5E3037005D80943570623`         |
+| [NFTDescriptor](https://github.com/Uniswap/uniswap-v3-periphery/blob/v1.0.0/contracts/libraries/NFTDescriptor.sol)                                           | `0x38c68A1D60C47973EcE5bc1725B65D8Bec438192`         |
+| [NonfungibleTokenPositionDescriptor](https://github.com/Uniswap/uniswap-v3-periphery/blob/v1.0.0/contracts/NonfungibleTokenPositionDescriptor.sol)           | `0x70410a302c4a5c52C659b780941c947Abd437FeB`         |
+| [TransparentUpgradeableProxy](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/v3.4.1-solc-0.7-2/contracts/proxy/TransparentUpgradeableProxy.sol) | `0xe6FcB4952b2d3Fab6DA4BC165831f5575e093feC`         |
+| [NonfungiblePositionManager](https://github.com/Uniswap/uniswap-v3-periphery/blob/v1.0.0/contracts/NonfungiblePositionManager.sol)                           | `0xec12a9F9a09f50550686363766Cc153D03c27b5e`         |
+| [V3Migrator](https://github.com/Uniswap/uniswap-v3-periphery/blob/v1.0.0/contracts/V3Migrator.sol)                                                           | `0x9EBDdCBa71C9027E1eB45135672a30bcFEec9de3`         |
+| [QuoterV2](https://github.com/Uniswap/v3-periphery/blob/main/contracts/lens/QuoterV2.sol)                                                                    | `0x10158D43e6cc414deE1Bd1eB0EfC6a5cBCfF244c`         |
+| [SwapRouter02](https://github.com/Uniswap/swap-router-contracts/blob/main/contracts/SwapRouter02.sol)                                                        | `0x091AD9e2e6e5eD44c1c66dB50e49A601F9f36cF6`         |
+| [Permit2](https://github.com/Uniswap/permit2)                                                                                                                | `0x000000000022D473030F116dDEE9F6B43aC78BA3`         |
+| [UniversalRouter](https://github.com/Uniswap/universal-router)                                                                                               | `0x8ac7bee993bb44dab564ea4bc9ea67bf9eb5e743`         |
+
+
+这些地址为最终地址，部署时使用了以下 npm 软件包版本：
+
+- [`@uniswap/v3-core@1.0.0`](https://github.com/Uniswap/uniswap-v3-core/tree/v1.0.0)
+- [`@uniswap/v3-periphery@1.0.0`](https://github.com/Uniswap/uniswap-v3-periphery/tree/v1.0.0)
+- [`@uniswap/swap-router-contracts@1.1.0`](https://github.com/Uniswap/swap-router-contracts/tree/v1.1.0)
+
+
+## Universal Router
+
+`UniversalRouter` 合约是目前处理 ERC20 代币和 NFT 兑换的首选入口，取代了包括 `SwapRouter02` 在内的其他合约。按链划分的[最新部署地址列表托管在 GitHub](https://github.com/Uniswap/sdks/blob/main/sdks/universal-router-sdk/src/utils/constants.ts) 上。
+
+## Uniswap 资金池部署
+
+每个 Uniswap 资金池都是 `UniswapV3Pool` 合约的独立实例，并部署在各自唯一的地址上。资金池的合约源代码会在 Etherscan 上自动验证。例如，这是 Ethereum 主网上的 [ETH/USDC 0.3% 资金池](https://etherscan.io/address/0x8ad599c3a0ff1de082011efddc58f1908eb6e6d8)。
+
+你可以在 [Uniswap Info](https://info.uniswap.org/#/) 查询现有资金池的地址，也可以调用 `UniswapV3Factory` 合约中的 `getPool` 函数进行查询。
+
+```solidity
+getPool("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", 3000)
+```
+
+## 包装原生代币地址
+
+Uniswap 协议支持 ERC20 代币交易。要兑换 ETH（或 Polygon 上的 MATIC）等原生资产，Uniswap 协议会将这些资产包装在 ERC20 包装原生代币合约中。协议在 Ethereum 上使用以下 WETH9 地址，在 Polygon 上使用以下 WMATIC 地址。
+
+| 网络             | ChainId  | 包装原生代币 | 地址                                      |
+| ------------------- | -------- | -------------------- | -------------------------------------------- |
+| WorldChain          | `480`    | WETH                 | `0x4200000000000000000000000000000000000006` |

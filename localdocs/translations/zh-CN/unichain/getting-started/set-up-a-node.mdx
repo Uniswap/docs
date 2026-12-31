@@ -1,0 +1,58 @@
+---
+title: 搭建节点
+description: 使用 OP Stack 工具，通过 op-node 和 op-reth 运行 Unichain 主网或 Sepolia 节点。
+---
+
+Unichain（包括 Unichain Sepolia 测试网）基于 OP Stack 运行，是 Superchain 的一部分。Unichain 节点由共识客户端（op-node）和执行客户端（op-reth）组成。Optimism 团队提供了运行 OP Stack 节点的详细文档，请在继续之前先阅读：
+- [节点运营者概览](https://docs.optimism.io/node-operators/overview)
+- [使用 Docker 运行节点](https://docs.optimism.io/node-operators/tutorials/node-from-docker)
+- [从源代码构建并运行节点](https://docs.optimism.io/node-operators/tutorials/run-node-from-source)
+
+<Callout type="warning">
+  op-geth 已于 2026 年 5 月 31 日结束支持，并且在 Karst 硬分叉后无法跟上规范链。请将 op-reth 用作执行客户端。迁移步骤请参阅 [op-geth 弃用公告](https://docs.optimism.io/notices/archive/op-geth-deprecation)。
+</Callout>
+
+<Callout type="warning">
+  OP Stack 互操作性计划于 2026 年 12 月 10 日在 Unichain Sepolia 激活，并于 2027 年 1 月 11 日在 Unichain Mainnet 激活，具体取决于治理批准。Unichain 和 OP Mainnet 属于同一个互操作性依赖集合，因此节点运营者需要运行能够在激活前派生这两条链的 op-supernode。所需拓扑和版本请遵循[互操作性准备公告](https://docs.optimism.io/notices/interop-prep)。
+</Callout>
+
+## 运行 Unichain 节点
+
+按照 Optimism 的[使用 Docker 运行节点](https://docs.optimism.io/node-operators/tutorials/node-from-docker)教程，使用官方 op-node 和 op-reth 镜像设置 Docker Compose。Unichain 已加入 Superchain 注册表，因此 op-node 和 op-reth 可以通过名称识别它。请使用下表中的网络名称和排序器端点，替换 OP Mainnet 或 OP Sepolia 对应的值。
+
+| 网络 | op-node `--network` | op-reth `--chain` | op-reth `--rollup.sequencer` |
+| :-- | :-- | :-- | :-- |
+| Unichain Mainnet | `unichain-mainnet` | `unichain` | `https://mainnet-sequencer.unichain.org` |
+| Unichain Sepolia | `unichain-sepolia` | `unichain-sepolia` | `https://sepolia-sequencer.unichain.org` |
+
+## 手动运行 Unichain Mainnet 节点
+
+如果你想手动运行 op-node 和 op-reth：
+
+- 对 op-node，设置 `--network=unichain-mainnet`。
+- 对 op-reth，设置 `--chain=unichain`。
+- 在 op-reth 上将交易入口设置为 `--rollup.sequencer=https://mainnet-sequencer.unichain.org`。
+
+如需通过节点提供 Flashblocks 预确认数据，请参阅[集成 Flashblocks（节点运营者）](/docs/unichain/technical-information/flashblocks#integrating-flashblocks-node-operators)。
+
+有关运行自有节点的更多文档，请参阅 [Optimism 文档](https://docs.optimism.io/node-operators/overview)。
+
+## 手动运行 Unichain Sepolia 节点
+
+如果你想手动运行 op-node 和 op-reth：
+
+- 对 op-node，设置 `--network=unichain-sepolia`。
+- 对 op-reth，设置 `--chain=unichain-sepolia`。
+- 在 op-reth 上将交易入口设置为 `--rollup.sequencer=https://sepolia-sequencer.unichain.org`。
+
+有关运行自有节点的更多文档，请参阅 [Optimism 文档](https://docs.optimism.io/node-operators/overview)。
+
+## 从快照启动
+
+要跳过大部分初始同步，请在启动节点前恢复 op-reth 快照。请参阅 [Unichain 节点快照](/docs/unichain/technical-information/node-snapshots)。
+
+## 后续步骤
+
+- [设置测试用钱包](/docs/unichain/getting-started/setting-up-a-wallet)
+- [为主网或 Sepolia 上的钱包充值](/docs/unichain/getting-started/get-funds-on-unichain)
+- [查看网络配置值](/docs/unichain/technical-information/network-information)

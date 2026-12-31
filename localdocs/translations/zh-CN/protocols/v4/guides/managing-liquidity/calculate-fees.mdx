@@ -1,0 +1,187 @@
+---
+title: 计算 LP 手续费
+description: 计算 Uniswap v4 头寸中未收取的 LP 手续费和生命周期累计手续费。
+---
+
+## 简介
+
+随着 v4 引入 hooks，[动态费用](/docs/protocols/v4/concepts/dynamic-fees)成为可能，v4 池可以采用比 v3 静态档位（0.05%、0.3%、1%）更灵活的费用结构。
+
+在 v3 中，我们可以从每次流动性操作的 `Collect` 事件中获取已领取的手续费数量；而在采用动态费用的 v4 中，兑换手续费会直接累积到流动性头寸中，并可由 hooks 在 *`afterModifyLiquidity`* 进一步处理。因此，我们不应在 `ModifiyLiquidity` 事件中发出 `feesAccrued`。这样做不仅可以节省发出事件的 gas，更重要的是可以避免造成混淆，因为 `feesAccrued` 的数量可能会因 hook 执行而改变。
+
+```solidity
+// Modify liquidity in v4
+function modifyLiquidity(PoolKey memory key, IPoolManager.ModifyLiquidityParams memory params, bytes calldata hookData) 
+    // ... 
+    returns (BalanceDelta callerDelta, BalanceDelta feesAccrued) 
+{
+    PoolId id = key.toId();
+    {
+        // ... (other code)
+        BalanceDelta principalDelta;
+        (principalDelta, feesAccrued) = pool.modifyLiquidity(
+            // ... (the ModifyLiquidityParams)
+        );
+        callerDelta = principalDelta + feesAccrued;
+    }
+
+    // event is emitted before the afterModifyLiquidity call to ensure events are always emitted in order
+    emit ModifyLiquidity(id, msg.sender, params.tickLower, params.tickUpper, params.liquidityDelta, params.salt);
+
+    BalanceDelta hookDelta;
+    (callerDelta, hookDelta) = key.hooks.afterModifyLiquidity(key, params, callerDelta, feesAccrued, hookData);
+    // ... (other code)
+}
+```
+
+本指南将介绍如何计算 v4 中 LP 头寸赚取的手续费，具体包括**未收取的手续费**和**生命周期累计手续费**。
+
+## 合约设置
+
+导入所需依赖，并准备 `getUncollectedFees` 和 `getLifetimeFees` 的函数签名。
+
+```solidity
+pragma solidity ^0.8.24;
+
+import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
+import {FixedPoint128} from "@uniswap/v4-core/src/libraries/FixedPoint128.sol";
+import {Position} from "@uniswap/v4-core/src/libraries/Position.sol";
+import {SafeCast} from "@uniswap/v4-core/src/libraries/SafeCast.sol";
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {BalanceDelta, toBalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
+import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+
+import {IPositionManager} from "src/interfaces/IPositionManager.sol";
+import {PositionConfig} from "src/types/PositionConfig.sol";
+
+contract CalculateFeeExample {
+    using SafeCast for uint256;
+    using StateLibrary for IPoolManager;
+
+    IPositionManager posm = IPositionManager(<POSM_ADDRESS>);
+    IPoolManager manager = IPoolManager(<POOL_MANAGER_ADDRESS>);
+
+    function getUncollectedFees(PositionConfig memory config, uint256 tokenId)
+        external
+        view
+        returns (BalanceDelta uncollectedFees) {}
+
+    function getLifetimeFees(PositionConfig memory config, uint256 tokenId)
+        external
+        view
+        returns (BalanceDelta lifetimeFees) {}
+}
+```
+
+### 计算 LP 头寸中未收取的手续费
+
+在 `getUncollectedFees(PositionConfig config, uint256 tokenId)` 中：
+
+1. 获取从 `tickLower` 到 `tickUpper` 范围内，每单位流动性的 `currency0` 和 `currency1` 最近一次记录的手续费增长量
+```solidity
+PoolId poolId = config.poolKey.toId();
+
+// getPositionInfo(poolId, owner, tL, tU, salt)
+// owner is the position manager, salt is the tokenId
+(uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128) =
+    manager.getPositionInfo(poolId, address(posm), config.tickLower, config.tickUpper, bytes32(tokenId));
+```
+
+2. 获取从 `tickLower` 到 `tickUpper` 范围内，每单位流动性的 `currency0` 和 `currency1` 全部历史手续费增长量
+```solidity
+(uint256 feeGrowthInside0X128, uint256 feeGrowthInside1X128) = 
+    manager.getFeeGrowthInside(poolId, config.tickLower, config.tickUpper);
+```
+
+3. 将第 2 步的 _全部历史 feeGrowthInside_ 与第 1 步的 _最近一次记录的 feeGrowthInside_ 进行比较，并将差值转换为代币数量
+```solidity
+uint128 tokenAmount =
+    (FullMath.mulDiv(feeGrowthInsideX128 - feeGrowthInsideLastX128, liquidity, FixedPoint128.Q128)).toUint128();
+```
+
+### 计算 LP 范围内赚取的生命周期手续费
+
+创建一个新函数 `getLifetimeFee(PositionConfig config, uint256 tokenId)`：
+
+1. 获取从 `tickLower` 到 `tickUpper` 范围内，每单位流动性的 `currency0` 和 `currency1` 全部历史手续费增长量
+
+```solidity
+(uint256 feeGrowthInside0X128, uint256 feeGrowthInside1X128) = 
+    manager.getFeeGrowthInside(poolId, config.tickLower, config.tickUpper);
+```
+
+2. 将其转换为代币数量
+
+```solidity
+uint128 tokenAmount =
+    (FullMath.mulDiv(feeGrowthInsideX128, liquidity, FixedPoint128.Q128)).toUint128();
+```
+
+## 完整合约
+
+```solidity
+pragma solidity ^0.8.24;
+
+import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
+import {FixedPoint128} from "@uniswap/v4-core/src/libraries/FixedPoint128.sol";
+import {Position} from "@uniswap/v4-core/src/libraries/Position.sol";
+import {SafeCast} from "@uniswap/v4-core/src/libraries/SafeCast.sol";
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {BalanceDelta, toBalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
+import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+
+import {IPositionManager} from "src/interfaces/IPositionManager.sol";
+import {PositionConfig} from "src/types/PositionConfig.sol";
+
+contract CalculateFeeExample {
+    using SafeCast for uint256;
+    using StateLibrary for IPoolManager;
+
+    IPositionManager posm = IPositionManager(<POSM_ADDRESS>);
+    IPoolManager manager = IPoolManager(<POOL_MANAGER_ADDRESS>);
+
+    function getUncollectedFees(PositionConfig memory config, uint256 tokenId)
+        external
+        view
+        returns (BalanceDelta uncollectedFees) {
+
+        PoolId poolId = config.poolKey.toId();
+
+        (uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128) =
+            manager.getPositionInfo(poolId, address(posm), config.tickLower, config.tickUpper, bytes32(tokenId));
+        (uint256 feeGrowthInside0X128, uint256 feeGrowthInside1X128) =
+            manager.getFeeGrowthInside(poolId, config.tickLower, config.tickUpper);
+
+        uncollectedFees = _convertFeesToBalanceDelta(
+            feeGrowthInside0X128 - feeGrowthInside0LastX128, feeGrowthInside1X128 - feeGrowthInside1LastX128, liquidity);
+    }
+
+    function getLifetimeFees(PositionConfig memory config, uint256 tokenId)
+        external
+        view
+        returns (BalanceDelta lifetimeFees) {
+
+        PoolId poolId = config.poolKey.toId();
+
+        (uint128 liquidity,,) = manager.getPositionInfo(poolId, address(posm), config.tickLower, config.tickUpper, bytes32(tokenId));
+        (uint256 feeGrowthInside0X128, uint256 feeGrowthInside1X128) =
+            manager.getFeeGrowthInside(poolId, config.tickLower, config.tickUpper);
+
+        lifetimeFees = _convertFeesToBalanceDelta(feeGrowthInside0X128, feeGrowthInside1X128, liquidity);
+    }
+
+    function _convertFeesToBalanceDelta(uint256 feeGrowthInside0X128, uint256 feeGrowthInside1X128, uint256 liquidity) 
+        internal
+        view 
+        returns (BalanceDelta feesInBalanceDelta) {
+            
+        uint128 token0Amount = (FullMath.mulDiv(feeGrowthInside0X128, liquidity, FixedPoint128.Q128)).toUint128();
+        uint128 token1Amount = (FullMath.mulDiv(feeGrowthInside1X128, liquidity, FixedPoint128.Q128)).toUint128();
+        feesInBalanceDelta = toBalanceDelta(uint256(token0Amount).toInt128(), uint256(token1Amount).toInt128());
+    }
+}
+```

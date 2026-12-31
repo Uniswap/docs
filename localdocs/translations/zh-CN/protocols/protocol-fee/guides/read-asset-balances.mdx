@@ -1,0 +1,87 @@
+---
+title: 读取资产余额
+description: 读取 TokenJar、Uniswap v2 LP 代币和 Uniswap v3 池中可释放的资产余额。
+---
+
+本指南也涵盖 Uniswap v4 池。
+
+TokenJar 中可用资产的余额可从以下位置查看：
+
+* TokenJar 合约本身的地址
+* UniswapV3Pool 合约地址
+* UniswapV2Pair 流动性代币
+* Uniswap v4 池对应的 PoolManager 合约
+
+例如，可释放的 USDC 余额为 `USDC.balanceOf(address(tokenJar))` + 每个与 USDC 配对的池的 `UniswapV3Pool.protocolFees()` 总和 + `UniswapV2Pair.burn()` 总和。
+
+对于 v4 池，需加上 `PoolManager.protocolFeesAccrued(USDC)`；该值已涵盖所有 v4 池。
+
+## Uniswap v3 池协议手续费
+
+读取可用的 Uniswap v3 池协议手续费，需要对每个 UniswapV3Pool 合约调用 `.protocolFees()`。
+
+```solidity
+import {IERC20} from "forge-std/interfaces/IERC20.sol";
+import {IUniswapV3Pool} from "@uniswap/v3-core/contracts/interfaces/pool/IUniswapV3Pool.sol";
+import {ITokenJar} from "@uniswap/phoenix-fees/src/interfaces/ITokenJar.sol";
+
+contract Example {
+    ITokenJar tokenJar = ITokenJar(address(0));
+
+    function releaseableBalance(address token, address[] calldata pools)
+        external
+        view
+        returns (uint256)
+    {
+        return IERC20(token).balanceOf(address(tokenJar))
+            + _getV3ProtocolFeesUnclaimed(token, pools);
+    }
+
+    function _getV3ProtocolFeesUnclaimed(address token, address[] calldata pools)
+        internal
+        view
+        returns (uint256 feesUnclaimed)
+    {
+        uint128 token0Unclaimed;
+        uint128 token1Unclaimed;
+        for (uint256 i; i < pools.length; i++) {
+            (token0Unclaimed, token1Unclaimed) = IUniswapV3Pool(pools[i]).protocolFees();
+            // determine if the requested `token` parameter is `pool.token0()` or `pool.token1()`
+            feesUnclaimed += IUniswapV3Pool(pools[i]).token0() == token
+                ? token0Unclaimed
+                : IUniswapV3Pool(pools[i]).token1() == token
+                ? token1Unclaimed
+                : 0;
+        }
+    }
+}
+```
+
+Uniswap v3 不支持原生 Ether 代币。以 ETH 计价的协议手续费会以 Wrapped Ether (WETH) 的形式累积。
+
+由于未领取的代币存放在 Uniswap v3 池合约中，集成方应使用链下索引来跟踪哪些池包含目标资产。例如，USDC 协议手续费会累积在许多不同的池中：USDC/TOKENA 0.05%、USDC/TOKENA 0.30%、USDC/TOKENB 0.30% 等。
+
+为了跟踪哪些池包含目标资产，我们建议为 UniswapV3Factory 合约发出的 `PoolCreated` 事件建立索引。
+
+## Uniswap v4 池协议手续费
+
+与 v3 类似，Uniswap v4 协议手续费直接累积在 PoolManager 上，而不会自动推送。读取某个池尚未领取的 v4 协议手续费时，使用 `PoolManager.protocolFeesAccrued(Currency currency)`；它会返回所有使用该货币的池中该货币尚未领取的总额。该值按货币而不是按单个池记录，因此不像 v3 那样需要按池进行链下索引。
+
+## Uniswap v2 池协议手续费
+
+Uniswap v2 协议手续费会自动“推送”到 TokenJar，因此无需额外调用即可使资产可释放。不过，Uniswap v2 协议手续费以流动性代币（LP 代币）的形式累积，这些代币可兑换为底层资产。持有 LP 代币即可按比例拥有池中资产。
+
+（LP 代币余额 / LP 代币总供应量）\* 池储备
+
+```solidity
+IUniswapV2Pair lpToken;
+
+uint256 amount0 = (lpToken.balanceOf(address(tokenJar)) * IERC20(lpToken.token0()).balanceOf(address(lpToken))) / lpToken.totalSupply();
+uint256 amount1 = (lpToken.balanceOf(address(tokenJar)) * IERC20(lpToken.token1()).balanceOf(address(lpToken))) / lpToken.totalSupply();
+```
+
+要获取底层资产，集成方应调用 `IUniswapV2Pair.burn()`。
+
+```solidity
+(uint256 amount0, uint256 amount1) = IUniswapV2Pair(pool).burn(recipient);
+```

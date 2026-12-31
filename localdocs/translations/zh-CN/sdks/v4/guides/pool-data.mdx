@@ -1,0 +1,345 @@
+---
+description: 使用 StateView 和 SDK 资金池抽象获取并组装 Uniswap v4 资金池状态。
+title: 使用 v4 SDK 获取资金池数据
+sidebarTitle: 获取资金池数据
+---
+
+在本示例中，我们将使用 **ethers JS** 和 **ethers-multicall** 构造一个 `Pool` 对象，供后续指南使用。
+
+本指南将**介绍**：
+
+1. 根据 PoolKey 计算 PoolId
+2. 引用 StateView 合约并获取元数据
+3. 使用 multicall 获取所有已初始化 Tick 的位置
+4. 通过 multicall 按索引获取所有 tick
+5. 构造 Pool 对象
+
+完成本指南后，我们将创建一个 `Pool` 对象，它准确反映获取时 v4 资金池的状态。
+
+本指南使用以下 Uniswap 软件包：
+  
+- [`@uniswap/v4-sdk`](https://www.npmjs.com/package/@uniswap/v4-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+
+我们还会使用 npm 软件包 `ethers-multicall`：
+
+- [`ethers-multicall`](https://www.npmjs.com/package/ethers-multicall)
+
+## 配置
+
+首先，我们将在 `config.ts` 中创建一个示例配置 `CurrentConfig`。其格式如下：
+
+```typescript
+export const CurrentConfig: ExampleConfig = {
+  env: Environment.MAINNET,
+  rpc: {
+    local: 'http://localhost:8545',
+    mainnet: 'https://mainnet.infura.io/v3/YOUR_API_KEY',
+  },
+  ...
+  poolKey: {
+    currency0: ETH_TOKEN.address,
+    currency1: USDC_TOKEN.address,
+    fee: FEE_AMOUNT_LOW,
+    tickSpacing: TICK_SPACING_TEN,
+    hooks: EMPTY_HOOK,
+  },
+}
+```
+
+使用的资金池由 `constants.ts` 中的一对代币定义。
+你也可以在配置中更换这两种代币和其他资金池参数，但请确保存在符合配置的资金池。
+查看 [Uniswap 上的热门资金池](https://app.uniswap.org/explore/pools)。
+
+```typescript
+export const ETH_TOKEN = new Token(
+  SupportedChainId.MAINNET,
+  '0x0000000000000000000000000000000000000000',
+  18,
+  'ETH',
+  'Ether'
+)
+
+export const USDC_TOKEN = new Token(
+  SupportedChainId.MAINNET,
+  '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+  6,
+  'USDC',
+  'USDC'
+)
+```
+
+## 根据 PoolKey 计算 PoolId
+
+在本示例中，我们将构造一个**手续费为 LOW 且不带 Hook 的 ETH - USDC** 资金池。SDK 提供了一个方法来计算该资金池的 `PoolId`：
+
+```typescript
+import { Pool } from '@uniswap/v4-sdk';
+
+const {currency0, currency1, fee, tickSpacing, hooks} = CurrentConfig.poolKey;
+const poolId = Pool.getPoolId(currency0, currency1, fee, tickSpacing, hooks);
+
+```
+
+## 引用 StateView 合约并获取元数据
+
+现在我们有了一个 **USDC - ETH** 资金池的 `PoolId`，接下来需要调用 [StateView](/docs/protocols/v4/guides/state-view) 合约来获取资金池状态。在 v4 中，你需要使用 `StateLibrary` 读取资金池状态；但前端或分析服务等链下系统需要一个部署好的、带有 view 函数的合约。这正是 `StateView` 的用途。
+要构造合约实例，需要提供合约地址、ABI，以及连接到 RPC 端点的 provider。
+
+```typescript
+import { ethers } from 'ethers'
+const STATE_VIEW_ADDRESS = '0x7ffe42c4a5deea5b0fec41c94c136cf115597227'; // Replace with actual StateView contract address
+const STATE_VIEW_ABI = [...]; // Import or define the ABI for StateView contract
+
+const provider = getProvider() // Provide the right RPC address for the chain
+const stateViewContract = new ethers.Contract(
+    STATE_VIEW_ADDRESS,
+    STATE_VIEW_ABI,
+    provider
+)
+```
+
+我们可以从 [Uniswap 部署信息](/docs/protocols/v4/deployments)获取所在链的 `STATE_VIEW_ADDRESS`。
+设置好对合约的引用后，就可以调用它的方法了。为了构造资金池的链下表示，我们需要获取其流动性、sqrtPrice、当前活动 tick 和完整的 Tick 数据。
+我们直接通过区块链调用 StateView 合约上的 `getLiquidity()` 和 `getSlot0()` 来获取 **liquidity**、**sqrtPrice** 和 **tick**：
+
+```typescript
+  const [slot0, liquidity] = await Promise.all([
+    stateViewContract.getSlot0(poolId, {
+      blockTag: blockNum,
+    }),
+    stateViewContract.getLiquidity(poolId, {
+      blockTag: blockNum,
+    }),
+  ])
+```
+
+`getSlot0` 函数对应资金池的第一个（第 0 个）存储槽，并在一次调用中返回多个有用的值：
+
+- `sqrtPriceX96`：当前资金池价格，采用 Q64.96 定点格式。
+- `tick`：资金池当前所在的 tick。
+- `protocolFee` 和 `lpFee`：协议费用和 LP 费用等级的费用参数。
+
+对于我们的用例，只需要 `sqrtPriceX96` 和当前活动的 `tick`。
+
+## 获取所有 Tick
+
+v4 资金池使用 tick 在不同价格区间内集中流动性，从而使交易获得更优价格。
+虽然大多数资金池只有少量**已初始化的 tick**，但也可能有些资金池的流动性由数千个**已初始化的 tick**定义。
+在这种情况下，通过普通 RPC 调用获取所有 tick 可能会非常耗费资源或耗时。
+
+如果你不熟悉 tick 的概念，请查看 tick 介绍。
+
+要访问 tick 数据，我们将使用 StateView 合约的 `getTickInfo` 函数：
+
+```solidity
+  function getTickInfo(PoolId poolId, int24 tick)
+    external
+    view
+    returns (
+        uint128 liquidityGross,
+        int128 liquidityNet,
+        uint256 feeGrowthOutside0X128,
+        uint256 feeGrowthOutside1X128
+    )
+```
+
+传给该函数的 `tick` 参数是我们要获取的 Tick 的**索引**（内存位置）。
+我们可以根据**tickBitmaps**计算出资金池中所有已初始化 Tick 的索引。
+要获取 `tickBitmap`，我们使用 StateView 合约的 `getTickBitmap` 函数：
+
+```solidity
+  function getTickBitmap(
+      PoolId poolId,
+      int16 wordPosition
+  ) external view returns (uint256 tickBitmap)
+```
+
+资金池中存储着许多 bitmap，每个 bitmap 包含 256 个 Tick 的状态。
+该函数接受的 `int16 wordPosition` 参数是我们要获取的 bitMap 的位置。
+我们可以根据资金池的 `tickSpacing` 计算所有 bitMap 的位置（有时也称为 word）；而 `tickSpacing` 又取决于费用等级。
+
+总之，获取所有已初始化 tick 需要 4 个步骤：
+
+1. 根据资金池的 tickSpacing 计算所有 bitMap 的位置。
+2. 按位置获取所有 bitMap。
+3. 根据 bitMap 计算所有 Tick 的内存位置。
+4. 按内存位置获取所有 Tick。
+
+获取数据时，我们将使用 multicall。
+
+## Multicall
+
+Multicall 合约会**聚合多个合约调用的结果**，因此可以在**一次 RPC 请求**中发送多个合约调用。
+这能显著提高获取大量数据的**速度**，并确保获取的数据都来自**同一个区块**。
+
+我们将使用 MakerDAO 的 Multicall2 合约。
+我们使用 npm 软件包 `ethers-multicall` 与该合约交互。
+
+## 计算所有 bitMap 位置
+
+如前所述，Uniswap v4 资金池会存储**bitmap**（也称为 *word*），每个 bitmap 表示**256 个可初始化 tick**在某一时刻的状态。
+如果某个 word 中对应索引处的 tick 已初始化，该位的值为 1；否则为 0。
+我们可以根据资金池的 **word** 计算已初始化 tick 的位置。
+
+Uniswap v4 资金池的所有 tick 索引都介于 `-887272` 和 `887272` 之间。
+我们可以根据这些索引和资金池的 tickSpacing 计算最小和最大 word：
+
+```typescript
+function tickToWord(tick: number): number {
+  let compressed = Math.floor(tick / tickSpacing)
+  if (tick < 0 && tick % tickSpacing !== 0) {
+    compressed -= 1
+  }
+  return compressed >> 8
+}
+
+const minWord = tickToWord(-887272)
+const maxWord = tickToWord(887272)
+```
+
+只有索引能被 **tickSpacing 整除**的 tick 才能初始化。
+一个 word 包含 256 个 tick，因此我们可以将 tick 右移 8 位来压缩它们。
+
+## 根据位置获取 bitMap
+
+知道 word 的位置后，就可以使用 multicall 获取它们。
+
+首先，初始化 multicall providers 和 StateView 合约：
+
+```typescript
+import { ethers } from 'ethers'
+import { Contract, Provider } from 'ethers-multicall'
+
+const ethersProvider = new ethers.providers.JsonRpcProvider("YOUR_RPC_URL")
+const multicallProvider = new Provider(ethersProvider)
+await multicallProvider.init()
+
+const stateViewContract = new Contract(STATE_VIEW_ADDRESS, STATE_VIEW_ABI)
+```
+
+`multicallProvider` 会创建 multicall 请求，并通过 ethers Provider 发送。
+
+接下来，我们遍历所有可能的 word 位置，并为每个位置添加一个 `getTickBitmap` 调用：
+
+```typescript
+let calls: any[] = []
+let wordPosIndices: number[] = []
+for (let i = minWord; i <= maxWord; i++) {
+  wordPosIndices.push(i)
+  calls.push(stateViewContract.getTickBitmap(poolId, i))
+}
+```
+
+我们还会记录 word 位置索引，以便按照向数组中添加调用的相同顺序遍历它们。
+
+我们使用 `multicallProvider.all()` 函数发送 multicall 并映射结果：
+
+```typescript
+const results: bigint[] = (await multicallProvider.all(calls)).map(
+    (ethersResponse) => {
+      return BigInt(ethersResponse.toString())
+    }
+  )
+```
+
+[Uniswap v3 开发者手册](https://uniswapv3book.com/milestone_2/tick-bitmap-index.html)中有一张很好的图示，展示了 bitMap 的样子：
+
+![TickBitmap 位图](./images/tickBitmap_cut.png)
+
+如果你想深入了解 Uniswap 协议，我们建议阅读这本手册。
+
+## 计算所有 Tick 的内存位置
+
+获取所有 **bitMap** 后，我们会检查哪些 tick 已初始化，并根据资金池的 **word 索引**和 **tickSpacing** 计算出 **tick 位置**。
+
+我们通过将一个位移到所检查的索引，再执行按位与运算，来检查某个 word 中的 tick 是否**已初始化**：
+
+```typescript
+const bit = 1n
+const initialized = (bitmap & (bit << BigInt(i))) !== 0n
+```
+
+如果 tick **已初始化**，我们就撤销之前从 tick 到 word 的压缩操作：将 word 索引乘以 256（等同于左移 8 位），再加上当前所在的位置，最后乘以 tickSpacing：
+
+```typescript
+const tickIndex = (ind * 256 + i) * tickSpacing
+```
+
+完整循环如下：
+
+```typescript
+const tickIndices: number[] = []
+
+  for (let j = 0; j < wordPosIndices.length; j++) {
+    const ind = wordPosIndices[j]
+    const bitmap = results[j]
+
+    if (bitmap !== 0n) {
+      for (let i = 0; i < 256; i++) {
+        const bit = 1n
+        const initialized = (bitmap & (bit << BigInt(i))) !== 0n
+        if (initialized) {
+          const tickIndex = (ind * 256 + i) * tickSpacing
+          tickIndices.push(tickIndex)
+        }
+      }
+    }
+  }
+```
+
+现在，我们有了一个包含所有已初始化 Tick 索引的数组。
+
+## 按索引获取所有 Tick
+
+我们再次使用 multicallProvider，为所有 tick 索引执行聚合读取调用。
+我们再次创建一个调用 Promise 数组，并使用 `.all()` 发起 multicall：
+
+```typescript
+const calls: any[] = []
+
+for (const index of tickIndices) {
+  calls.push(stateViewContract.getTickInfo(poolId, index))
+}
+
+const results = await multicallProvider.all(calls)
+```
+
+同样，结果数组中的顺序与 **tickIndices** 中元素的顺序一致。
+
+我们可以组合 **tickIndices** 和 **results** 数组，创建一个 `Tick` 对象数组：
+
+```typescript
+const allTicks: Tick[] = []
+
+  for (let i = 0; i < tickIndices.length; i++) {
+    const index = tickIndices[i]
+    const ethersResponse = results[i]
+    const tick = new Tick({
+      index,
+      liquidityGross: JSBI.BigInt(ethersResponse.liquidityGross.toString()),
+      liquidityNet: JSBI.BigInt(ethersResponse.liquidityNet.toString()),
+    })
+    allTicks.push(tick)
+  }
+```
+
+我们需要将 RPC provider 的响应解析为 JSBI 值，以便 v4-sdk 使用。
+
+## 构造资金池
+
+现在，构造 `Pool` 所需的信息都已齐备：
+
+```typescript
+const usdcEthPool = new Pool(
+    USDC_TOKEN,
+    ETH_TOKEN,
+    feeAmount,
+    slot0.sqrtPriceX96,
+    liquidity,
+    slot0.tick,
+    allTicks
+)
+```
+
+有了这个完整初始化的资金池，我们就可以进行准确的链下计算。

@@ -1,0 +1,68 @@
+---
+title: 故障排除（v2）
+description: 诊断常见的 Uniswap v2 集成错误，包括 K、rebase 边缘情况和 Router 交易失败。
+---
+
+本页面介绍集成 Uniswap v2 时经常遇到的错误代码和失败模式。
+
+## UniswapV2: K
+
+当兑换尝试导致 Pair 储备低于不变量要求时，就会发生 `K` 错误。
+
+## 转账扣费代币
+
+### 转账内扣费代币
+
+这类代币会销毁或转移每笔转账的一部分，因此接收方收到的数量少于发送方转出的数量。
+
+使用名称以 `SupportingFeeOnTransfer` 结尾的 Router 函数，可在收到代币时验证输出数量。
+
+### 转账外扣费代币
+
+这类代币会在主要转账之后追加一笔转账。
+
+由于 Router 无法预料这笔后续转账，兑换可能会回滚，也可能导致 Pair 状态不一致。
+
+## Rebase 代币
+
+Rebase 代币可以在转账之外独立改变余额，从而造成储备偏差。
+
+### 负向 Rebase 代币
+
+负向 rebase 可能会打乱资金池储备平衡，并将损失转移给下一个交易账户。
+
+### 正向 Rebase 代币
+
+正向 rebase 可能产生未计入储备账目的余额盈余。第三方可以通过 `skim()` 获取这部分盈余。
+
+### 关于 Rebase 支持的说明
+
+如果你正在设计 Rebase 代币，请明确考虑集成行为。诸如 [CHAI](https://chai.money/about.html) 这样的包装模式可以提高兼容性。
+
+## Router 和交易错误
+
+### UniswapV2: LOCKED
+
+`LOCKED` 是 Router 的重入保护机制。
+
+### 无法访问归档节点
+
+这通常是本地分叉工具链的环境问题。
+
+### UniswapV2: TRANSFER_FAILED
+
+核心合约无法向接收方转账。
+
+### UniswapV2: EXPIRED
+
+交易在被纳入链上之前已超过截止时间。
+
+### 操作要求储备处于活动状态
+
+`VM Exception While Processing Transaction: Action Requires an Active Reserve`
+
+### 无法在前端批准交易
+
+部分代币会阻止直接增加授权额度。通常先将额度设为 0，再设为目标数量即可解决此问题。
+
+如需开发者支持，请通过 <HelpCenter>帮助表单</HelpCenter> 联系我们的团队。

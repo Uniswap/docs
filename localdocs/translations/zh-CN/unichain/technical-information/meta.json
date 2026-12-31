@@ -1,0 +1,12 @@
+{
+  "title": "技术信息",
+  "pages": [
+    "network-information",
+    "rpc-calls",
+    "flashblocks",
+    "evm-equivalence",
+    "contract-addresses",
+    "submitting-transactions-from-l1",
+    "node-snapshots"
+  ]
+}

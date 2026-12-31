@@ -1,0 +1,110 @@
+---
+title: 开始使用 Uniswap v3 闪电兑换
+sidebarTitle: 快速开始
+description: 配置 Uniswap v3 闪电兑换环境，并准备完整的合约工作流。
+---
+
+本指南将编写一个智能合约，在 v3 资金池上调用 `flash`，然后在代币对相同但费率档位不同的对应资金池中，兑换提取出的全部 `token0` 和 `token1`。兑换后，合约会偿还第一个资金池，并将利润转给最初的调用地址。
+
+获利的可能性来自不同资金池中 `token0` 和 `token1` 之间价格比率的差异，不一定来自费率档位不同。费率档位会影响交易总成本，但能够实现盈利兑换的主要因素是价格比率差异。
+
+该合约旨在从一个 v3 资金池中提取代币，在另一个代币对相同、但价格比率和费率档位不同的 v3 资金池中进行兑换，然后偿还原资金池并将利润转给调用地址。通过在价格比率不同的资金池中兑换代币，合约可以利用价差获利。
+
+资金池收取的手续费会影响交易的盈利能力。手续费较低时，所需价差更小即可覆盖手续费并实现盈利，因此更容易获利。不过，资金池中可用流动性的数量、滑点、Gas 费和市场波动等因素也会影响交易的盈利能力。因此，低手续费可能让交易更容易盈利，但这并非唯一需要考虑的因素。
+
+此代码仅供示例使用。因此，读者应自行研究，以免损失资金。
+
+## 闪电交易概述
+
+闪电交易是一种在以太坊上转移代币的方式：在满足转移这些余额所需条件_之前_，先转移代币余额。在兑换场景中，这意味着先从兑换中发送输出代币，再收到输入代币。
+
+Uniswap v3 在 Pool 合约中引入了一个新函数 `flash`。`Flash` 会将指定数量的 `token0` 和 `token1` 提取到 `recipient` 地址。交易结束时，必须向资金池偿还提取的数量以及兑换手续费。`flash` 还包含第四个参数 `data`，调用方可以通过它使用 abi.encode 对所需数据进行编码，以便通过函数传递并在之后解码。
+
+```solidity
+    function flash(
+        address recipient,
+        uint256 amount0,
+        uint256 amount1,
+        bytes calldata data
+    ) external override lock noDelegateCall {
+```
+
+## 闪电回调
+
+`flash` 会提取代币，但这些代币如何偿还？要理解这一点，我们需要查看 flash 函数的代码。在 [**flash**](https://github.com/Uniswap/uniswap-v3-core/blob/main/contracts/UniswapV3Pool.sol#L791) 函数中段，可以看到：
+
+```solidity
+IUniswapV3FlashCallback(msg.sender).uniswapV3FlashCallback(fee0, fee1, data);
+```
+
+此步骤会在 `msg.sender` 上调用 `FlashCallback` 函数，传入计算应偿还给资金池的余额所需的手续费数据，以及编码在 `data` 参数中的任何数据。
+
+v3 中有三个独立的回调函数：`uniswapV3SwapCallback`、`uniswapV3MintCallback` 和 `uniswapV3FlashCallback`，均可通过重写来加入自定义逻辑。要编写套利合约，我们将调用 `flash`，并重写 `uniswapV3FlashCallback`，加入完成交易所需的步骤。
+
+## 继承 v3 合约
+
+继承 `IUniswapV3FlashCallback` 和 `PeripheryPayments`，因为程序中会用到它们。请注意，这两个被继承的合约已经扩展了我们会用到的许多其他合约，例如 `LowGasSafeMath`；我们会将其[附加](https://docs.soliditylang.org/en/v0.7.6/contracts.html?highlight=using#using-for)到 `uint256` 和 `int256` 类型。
+
+```solidity
+contract PairFlash is IUniswapV3FlashCallback, PeripheryPayments {
+    using LowGasSafeMath for uint256;
+    using LowGasSafeMath for int256;
+```
+
+声明一个 `ISwapRouter` 类型的不可变公共变量 `swapRouter`：
+
+```solidity
+    ISwapRouter public immutable swapRouter;
+```
+
+在此声明构造函数；它会在合约部署时执行一次。我们的构造函数将 v3 路由器、工厂和 weth9 的地址写死。weth9 是 ether 的 [ERC-20 封装代币](https://weth.io/)。
+
+```solidity
+    constructor(
+        ISwapRouter _swapRouter,
+        address _factory,
+        address _WETH9
+    ) PeripheryImmutableState(_factory, _WETH9) {
+        swapRouter = _swapRouter;
+    }
+```
+
+完整的导入部分和合约声明：
+
+```solidity
+pragma solidity =0.7.6;
+pragma abicoder v2;
+
+import '@uniswap/v3-core/contracts/interfaces/callback/IUniswapV3FlashCallback.sol';
+import '@uniswap/v3-core/contracts/libraries/LowGasSafeMath.sol';
+
+import '@uniswap/v3-periphery/contracts/base/PeripheryPayments.sol';
+import '@uniswap/v3-periphery/contracts/base/PeripheryImmutableState.sol';
+import '@uniswap/v3-periphery/contracts/libraries/PoolAddress.sol';
+import '@uniswap/v3-periphery/contracts/libraries/CallbackValidation.sol';
+import '@uniswap/v3-periphery/contracts/libraries/TransferHelper.sol';
+import '@uniswap/v3-periphery/contracts/interfaces/ISwapRouter.sol';
+
+
+
+contract PairFlash is IUniswapV3FlashCallback, PeripheryPayments {
+    using LowGasSafeMath for uint256;
+    using LowGasSafeMath for int256;
+
+    ISwapRouter public immutable swapRouter;
+
+    constructor(
+        ISwapRouter _swapRouter,
+        address _factory,
+        address _WETH9
+    ) PeripheryImmutableState(_factory, _WETH9) {
+        swapRouter = _swapRouter;
+    }
+}
+```
+
+## 后续阅读
+
+- [调用 Flash](/docs/protocols/v3/guides/flash-swaps/calling-flash)
+- [闪电回调](/docs/protocols/v3/guides/flash-swaps/flash-callback)
+- [最终合约](/docs/protocols/v3/guides/flash-swaps/final-contract)

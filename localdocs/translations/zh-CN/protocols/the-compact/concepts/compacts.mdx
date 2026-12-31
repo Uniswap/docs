@@ -1,0 +1,177 @@
+---
+title: Compact 与 EIP-712
+description: 了解 Uniswap The Compact 的协议约定格式、见证数据，以及 EIP-712 签名或注册流程。
+---
+
+**compact** 是由赞助方创建的一项协议约定，允许在指定条件下领取其锁定的资源。The Compact 协议使用 EIP-712 类型化结构化数据来创建和验证这些协议约定的签名。
+
+## Compact 类型
+
+### 1. 单项 compact
+用于一条链上的单个资源锁操作。
+
+```solidity
+struct Compact {
+    address arbiter;    // The account tasked with verifying and submitting the claim
+    address sponsor;    // The account to source the tokens from
+    uint256 nonce;      // A parameter to enforce replay protection, scoped to allocator
+    uint256 expires;    // The time at which the claim expires
+    bytes12 lockTag;    // A tag representing the allocator, reset period, and scope
+    address token;      // The locked token, or address(0) for native tokens
+    uint256 amount;     // The amount of ERC6909 tokens to commit from the lock
+    // (Optional) Witness data may follow:
+    // Mandate mandate;
+}
+```
+
+### 2. 批量 compact
+用于在一条链上分配多个资源锁。
+
+```solidity
+struct BatchCompact {
+    address arbiter;            // The account tasked with verifying and submitting the claim
+    address sponsor;            // The account to source the tokens from
+    uint256 nonce;              // A parameter to enforce replay protection, scoped to allocator
+    uint256 expires;            // The time at which the claim expires
+    Lock[] commitments;         // The committed locks with lock tags, tokens, & amounts
+    // (Optional) Witness data may follow:
+    // Mandate mandate;
+}
+
+struct Lock {
+    bytes12 lockTag;    // A tag representing the allocator, reset period, and scope
+    address token;      // The locked token, or address(0) for native tokens
+    uint256 amount;     // The maximum committed amount of tokens
+}
+```
+
+### 3. 多链 compact
+用于跨多条链分配一个或多个资源锁。
+
+```solidity
+struct MultichainCompact {
+    address sponsor;     // The account to source the tokens from
+    uint256 nonce;       // A parameter to enforce replay protection, scoped to allocator
+    uint256 expires;     // The time at which the claim expires
+    Element[] elements;  // Arbiter, chainId, commitments, and mandate for each chain
+}
+
+struct Element {
+    address arbiter;            // The account tasked with verifying and submitting the claim
+    uint256 chainId;            // The chainId where the tokens are located
+    Lock[] commitments;         // The committed locks with lock tags, tokens, & amounts
+    // Witness data MUST follow (mandatory for multichain compacts):
+    Mandate mandate;
+}
+```
+
+## 见证结构
+
+见证机制（`Mandate` 结构体）允许在 compact 中扩展附加数据，以指定领取条件或参数。
+
+### 格式
+见证始终是附加到 compact 后面的 `Mandate` 结构体：
+
+```solidity
+Compact(..., Mandate mandate)Mandate(uint256 myArg, bytes32 otherArg)
+```
+
+### 见证类型字符串
+领取时提供的 `witnessTypestring` 应包含 `Mandate` 结构体*内部*的参数（例如 `uint256 myArg,bytes32 otherArg`），后面再接任何嵌套结构体。
+
+### 嵌套结构体
+EIP-712 要求在类型字符串中，顶层结构体之后的嵌套结构体按字母数字顺序排列。给嵌套结构体加上“Mandate”前缀（例如 `MandateCondition`），以确保排序正确。
+
+见证类型字符串示例：
+```text
+MandateCondition condition,uint256 arg)MandateCondition(bool flag,uint256 val
+```
+
+> ⚠️ **重要**：见证类型字符串中不要包含右括号。协议会在动态构造类型字符串时添加该括号。
+
+## Permit2 集成
+
+The Compact 支持与 Permit2 集成，以实现免 gas 存款：
+
+### CompactDeposit
+用于基本 Permit2 存款：
+```solidity
+CompactDeposit(bytes12 lockTag,address recipient)
+```
+
+### Activation
+将存款与单项 compact 注册结合：
+```solidity
+Activation(address activator,uint256 id,Compact compact)Compact(...)Mandate(...)
+```
+
+### BatchActivation
+将存款与批量 compact 注册结合：
+```solidity
+BatchActivation(address activator,uint256[] ids,Compact compact)Compact(...)Mandate(...)
+```
+
+## CompactCategory 枚举
+
+通过 Permit2 集成时，用于区分不同类型的 compact：
+
+```solidity
+enum CompactCategory {
+    Compact,        // 0
+    BatchCompact,   // 1
+    MultichainCompact // 2
+}
+```
+
+## 注册
+
+除了签署 EIP-712 载荷外，也可以直接在 The Compact 合约上注册 compact：
+
+### 注册函数
+```solidity
+// Register a single compact
+function register(bytes32 claimHash, bytes32 typehash) external;
+
+// Register multiple compacts
+function registerMultiple(bytes32[] calldata claimHashes, bytes32[] calldata typehashes) external;
+
+// Register on behalf of sponsor
+function registerFor(
+    address sponsor,
+    bytes32 claimHash,
+    bytes32 typehash,
+    bytes memory sponsorSignature
+) external;
+```
+
+### 注册事件
+
+注册 compact 时会发出以下事件：
+
+```solidity
+event CompactRegistered(
+    address indexed sponsor,
+    bytes32 claimHash,
+    bytes32 typehash
+);
+```
+
+通过 `register`、`registerMultiple` 或任何组合式存款与注册函数注册 compact 时，都会发出此事件。
+
+### 检查注册状态
+```solidity
+function isRegistered(
+    address sponsor,
+    bytes32 claimHash,
+    bytes32 typehash
+) external view returns (bool);
+```
+
+## 签名验证
+
+针对尚未注册的 compact 提交领取时，The Compact 按以下顺序验证赞助方的授权：
+
+1. **调用方是赞助方**：如果 `msg.sender == sponsor`，则授予授权
+2. **ECDSA 签名**：尝试标准 ECDSA 签名验证
+3. **EIP-1271 `isValidSignature`**：如果 ECDSA 验证失败，则在赞助方地址上调用 `isValidSignature`
+4. **Emissary `verifyClaim`**：如果 EIP-1271 验证失败，则调用代理签名者的 `verifyClaim` 函数

@@ -1,0 +1,96 @@
+---
+title: 治理流程
+description: 了解 Uniswap 治理的三个阶段，包括 RFC、Temperature Check 和链上投票。
+---
+
+本节是持续更新的文档，说明了在 Uniswap Governance 系统中制定提案并推动其进入后续阶段的现行流程指南。最后更新于 2026 年 4 月。
+
+## 流程
+
+Uniswap 治理流程确保提案在链上执行前经过社区的充分审查。以下是每项提案都必须完成的三个阶段。
+
+## 阶段 1：征求意见（RFC）
+
+- **时长：**至少 7 天
+- **地点：**[治理论坛](https://gov.uniswap.org)
+- **目的：**介绍提案并收集初步反馈
+
+### 操作步骤
+
+1. 发布论坛帖子，标题为 `RFC - [Your Title Here]`。
+2. 清楚说明你提出的内容，以及它为何有益于 Uniswap。
+3. 回复问题和反馈，与社区交流。
+4. 根据社区意见迭代你的想法，然后再进入阶段 2。
+
+进入阶段 2 前，至少留出 7 天供社区讨论。如果 7 天讨论期结束时，社区尚未形成明确的普遍共识或认可，就不应进入阶段 2：Temperature Check。
+
+## 阶段 2：Temperature Check
+
+- **时长：**5 天
+- **地点：**[Snapshot](https://snapshot.org/#/uniswap)
+- **晋级要求：**获得 10M UNI `for` 赞成票
+- **目的：**通过链下投票了解社区意见
+
+### 操作步骤
+
+1. 根据 RFC 阶段的反馈完善提案。
+2. 创建 Snapshot 投票，简要概述 RFC 中的提案，指出关键组成部分以及从 RFC 阶段到 Snapshot 阶段的任何变更。投票持续 5 天，投票者可以选择 `for`、`against` 或 `abstain`。
+3. 将 Snapshot 投票链接添加到论坛帖子，方便访问。
+
+### 晋级标准
+
+提案必须获得至少 10M UNI `for` 票才能进入下一阶段。如果 `against` 票胜出，提案就不能晋级。
+
+## 阶段 3：链上投票
+
+![提案在治理流程各阶段的推进](./images/Proposal_Flow.png)
+
+- **时长：**2 天等待期、7 天投票期、2 天时间锁（若通过）
+- **地点：**[Agora](https://vote.uniswapfoundation.org/) 或 [Tally](https://www.tally.xyz/gov/uniswap)
+- **要求：**
+  - 提案提交者需委托 1M UNI
+  - 需获得 40M UNI 赞成票才能通过
+- **目的：**执行具有约束力的 Uniswap 链上变更
+
+### 操作步骤
+
+1. 根据 Temperature Check 阶段的反馈进行最后的完善。
+2. 准备提案代码：
+   - 对于标准提案，使用 Agora 或 Tally 等界面。
+   - 对于复杂逻辑，编写自定义 calldata。
+3. 检查 Seatbelt：
+   - Seatbelt 是一种治理辅助工具，可模拟提案中的 calldata。如果提案按当前内容通过，Seatbelt 会显示预期的链上状态变更和发出的事件。
+   - 截至 2026 年冬季，Agora 和 Tally 均已将 Seatbelt 模拟集成到提案发布流程中。如果你要自行构建 calldata 并在本地发布提案，可以在 [Uniswap Foundation 的 GitHub](https://github.com/uniswapfoundation/governance-seatbelt) 上找到 Seatbelt。
+4. 提交提案：
+   - 确保你的地址已委托 1M UNI；或者
+   - 与达到此门槛的委托代表合作，由对方发布提案。
+5. 等待流程完成：
+   - 投票开始前有 2 天投票延迟期
+   - 社区有 7 天投票期
+   - 执行前有 2 天时间锁（若提案通过）
+
+### 后续流程
+
+如果提案获得 40M UNI 赞成票并通过，任何人都可以在时间锁期结束后执行相关链上操作；这些操作会先进入队列。
+
+## 治理流程的变更
+
+- **时长：**7 天
+- **地点：**[Snapshot](https://snapshot.org/#/uniswap)
+- **要求：**40M UNI 法定人数
+
+未来，社区可能需要进一步调整上述治理流程，以持续满足 Uniswap 社区的需求。尽管更改此流程的大部分内容不需要链上投票，但要让流程变更具有正当性，明确体现社区的支持和认可很重要。
+
+因此，所有链下社区治理流程的变更都应通过 Snapshot 链下投票决定。投票期应为 7 天，法定人数应为 40M UNI。
+
+## 工具
+
+Uniswap Governance 采用三个阶段的流程，并通过多个平台开展：
+
+- [治理论坛](https://gov.uniswap.org/)
+  - 这是由 Discourse 托管的治理讨论论坛。所有治理提案都从论坛开始。社区成员可以注册账号，并在主题中发帖、点赞和评论。
+- [Snapshot](https://snapshot.org/#/uniswap)
+  - 这是一个投票界面，用户可以在提案进入最终链上投票前，通过链下投票表达意见。Snapshot 上的投票权重由投票地址所获委托的 UNI 数量决定。
+- 链上投票界面
+  - [Agora](https://vote.uniswapfoundation.org/) 和 [Tally](https://www.tally.xyz/gov/uniswap) 是委托和投票的主要界面。两支团队都通过资助获得资金：Agora 的资金来自 [Uniswap Foundation](https://www.uniswapfoundation.org/)，Tally 的资金来自 [DUNI](https://www.tally.xyz/gov/uniswap/proposal/74)。
+  - 截至 2026 年 4 月，Tally 已停止运营。Tally Governance 应用[将由 Scopelift 继续运营](https://x.com/tallyxyz/status/2039337397125591449?s=20)。Scopelift 是 Tally 和 Uniswap 的长期合作伙伴。Tally Governance 应用将在未来几个月内更名，Uniswap 文档届时会相应更新。

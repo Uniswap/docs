@@ -1,0 +1,67 @@
+---
+description: 使用 Uniswap v2 SDK 构建兑换交易参数，并通过你的签名者提交交易。
+title: 交易
+---
+
+SDK _无法代表你执行交易或发送交易_。它提供的是实用类和函数，帮助你轻松计算与 Uniswap 安全交互所需的数据。安全地与 Uniswap 进行交易几乎所需的所有内容都由 `Trade` 实体提供。不过，你需要自行负责在适合应用的上下文中使用这些数据发送交易。
+
+本指南将只介绍如何向最新的 Uniswap v2 路由器发送交易
+
+## 向路由器发送交易
+
+假设我们想用 1 WETH 尽可能多地兑换 DAI：
+
+```typescript
+import { ChainId, Token, WETH9, CurrencyAmount, TradeType } from '@uniswap/sdk-core'
+import {Trade, Route} from '@uniswap/v2-sdk'
+
+const DAI = new Token(ChainId.MAINNET, '0x6B175474E89094C44Da98b954EedeAC495271d0F', 18)
+
+// See the Fetching Data guide to learn how to get Pair data
+const pair = await createPair(DAI, WETH9[DAI.chainId])
+
+const route = new Route([pair], WETH9[DAI.chainId], DAI)
+
+const amountIn = '1000000000000000000' // 1 WETH
+
+const trade = new Trade(route, CurrencyAmount.fromRawAmount(WETH9[DAI.chainId], amountIn), TradeType.EXACT_INPUT)
+```
+
+我们已经构造了一个交易实体，但要怎样用它实际发送交易呢？还需要准备几个部分。
+
+继续之前，我们先看看 ETH 在交易中的运作方式。SDK 内部使用 WETH，因为所有 Uniswap v2 交易对底层都使用 WETH。不过，作为终端用户，你完全可以使用 ETH，并由路由器负责将 ETH 转换为 WETH，或将 WETH 转回 ETH。因此，我们这里使用 ETH。
+
+第一步是选择合适的路由器函数。路由器函数的名称设计得易于理解；在此示例中，我们需要 `swapExactETHForTokens`，因为要用固定数量的 ETH 兑换代币。
+
+该函数的 Solidity 接口如下：
+
+```solidity
+function swapExactETHForTokens(uint amountOutMin, address[] calldata path, address to, uint deadline)
+  external
+  payable
+  returns (uint[] memory amounts);
+```
+
+回到交易代码，我们可以构造所有必需参数：
+
+```typescript
+import {Percent} from '@uniswap/sdk-core'
+
+const slippageTolerance = new Percent('50', '10000') // 50 bips, or 0.50%
+
+const amountOutMin = trade.minimumAmountOut(slippageTolerance).toExact() // needs to be converted to e.g. decimal string
+const path = [WETH9[DAI.chainId].address, DAI.address]
+const to = '' // should be a checksummed recipient address
+const deadline = Math.floor(Date.now() / 1000) + 60 * 20 // 20 minutes from the current Unix time
+const value = trade.inputAmount.toExact() // // needs to be converted to e.g. decimal string
+```
+
+滑点容差表示_在交易无法执行之前，我们愿意接受多大的价格变动_。由于以太坊交易会在具有对抗性的环境中广播和确认，滑点容差是我们保护自己免受价格变动影响的最佳手段。我们使用此滑点容差，借助 `minimumAmountOut` 计算交易回滚前必须收到的_DAI 最小数量_。请注意，此代码是在_当前价格，即路由的中间价_公平的前提下计算最坏结果（通常这是合理的假设，因为存在套利）。
+
+`path` 是我们依次经过的代币地址列表；在此示例中为 WETH 和 DAI（请注意，虽然我们使用 ETH，但这里使用的是 WETH 地址）。
+
+`to` 地址是接收 DAI 的地址。
+
+`deadline` 是交易失效前的 Unix 时间戳。如果交易确认耗时太长，并且我们希望撤销交易，这个时间戳可以起到保护作用。
+
+`value` 是必须作为 `msg.value` 包含在交易中的 ETH 数量。

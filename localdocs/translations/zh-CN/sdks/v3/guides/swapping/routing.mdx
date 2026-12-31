@@ -1,0 +1,185 @@
+---
+description: 使用 Uniswap v3 SDK 构建代币路由路径，以高效执行多资金池兑换。
+title: 路由兑换
+---
+
+本指南将介绍如何使用 Uniswap 的智能订单路由器计算最优路径并执行兑换。与其在单个资金池中交易，智能路由可以使用多个跳转（数量按需而定），以确保兑换最终获得最优价格。本指南基于[路由代码示例](https://github.com/Uniswap/examples/tree/main/v3-sdk/routing)，该示例位于 Uniswap 代码示例[仓库](https://github.com/Uniswap/examples)中。要运行此示例，请查看本指南的 [README](https://github.com/Uniswap/examples/blob/main/v3-sdk/routing/README.md) 并按照设置说明操作。
+
+<Callout type="note">
+> 初次阅读本节？请从[本地开发](/docs/sdks/v3/guides/getting-started)开始。
+</Callout>
+
+在此示例中，我们将在 **WETH 和 USDC** 之间进行交易，但你可以将示例配置为使用任意两种货币和输入货币数量。
+
+本指南将**介绍**：
+
+1. 创建路由器实例
+2. 创建路由
+3. 使用路由进行兑换
+
+阅读完本指南后，我们应该能够使用示例内置的 UI，在任意两种货币代币之间创建路由并执行兑换。
+
+本指南使用以下 Uniswap 软件包：
+
+- [`@uniswap/v3-sdk`](https://www.npmjs.com/package/@uniswap/v3-sdk)
+- [`@uniswap/sdk-core`](https://www.npmjs.com/package/@uniswap/sdk-core)
+- [`@uniswap/smart-order-router`](https://www.npmjs.com/package/@uniswap/smart-order-router)
+
+本指南的核心代码位于 [`routing.ts`](https://github.com/Uniswap/examples/blob/main/v3-sdk/routing/src/libs/routing.ts)
+
+本指南的一些代码片段会用到以下结构的配置：
+
+```typescript
+import { Token } from '@uniswap/sdk-core'
+
+interface ExampleConfig {
+  env: Environment
+  rpc: {
+    local: string
+    mainnet: string
+  }
+  wallet: {
+    address: string
+    privateKey: string
+  }
+  tokens: {
+    in: Token
+    amountIn: number
+    out: Token
+  }
+}
+
+export const CurrentConfig: ExampleConfig = {...}
+```
+
+## 创建路由器实例
+
+要计算路由，我们将使用 `@uniswap/smart-order-router` 软件包，具体来说是需要 `chainId` 和 `provider` 的 `AlphaRouter` 类。请注意，路由不支持本地分叉，因此即使在本地分叉上兑换，我们也会使用主网 provider：
+
+```typescript
+import { AlphaRouter, ChainId } from '@uniswap/smart-order-router'
+
+const provider = new ethers.providers.JsonRpcProvider(rpcUrl)
+
+const router = new AlphaRouter({
+  chainId: ChainId.MAINNET,
+  provider,
+})
+```
+
+## 创建路由
+
+我们将使用 [SwapRouter02](https://github.com/Uniswap/v3-periphery/blob/v1.0.0/contracts/SwapRouter.sol) 进行交易。
+`smart-order-router` 软件包提供了 `SwapOptionsSwapRouter02` 接口，用于定义要使用的钱包、滑点容差以及与合约交互所需交易的截止时间：
+
+```typescript
+import { SwapOptionsSwapRouter02, SwapType } from '@uniswap/smart-order-router'
+import { Percent } from '@uniswap/sdk-core'
+
+const options: SwapOptionsSwapRouter02 = {
+  recipient: CurrentConfig.wallet.address,
+  slippageTolerance: new Percent(50, 10_000),
+  deadline: Math.floor(Date.now() / 1000 + 1800),
+  type: SwapType.SWAP_ROUTER_02,
+}
+```
+
+如[上一份指南](/docs/sdks/v3/guides/swapping/swapping#executing-a-trade)中所述，务必将参数设置为合理的值。
+
+使用这些选项后，我们现在可以创建交易（`TradeType.EXACT_INPUT` 或 `TradeType.EXACT_OUTPUT`），并指定货币和输入数量来获取报价。在此示例中，我们将使用 `EXACT_INPUT` 交易，获取以报价货币表示的报价输出。
+
+```typescript
+import { CurrencyAmount, TradeType } from '@uniswap/sdk-core'
+
+const rawTokenAmountIn: JSBI = fromReadableAmount(
+      CurrentConfig.tokens.amountIn,
+      CurrentConfig.tokens.in.decimals
+    )
+
+const route = await router.route(
+  CurrencyAmount.fromRawAmount(
+    CurrentConfig.tokens.in,
+    rawTokenAmountIn
+  ),
+  CurrentConfig.tokens.out,
+  TradeType.EXACT_INPUT,
+  options
+)
+```
+
+`fromReadableAmount` 函数会根据完整单位的数量和 Token 的小数位数，计算代币最小单位的数量：
+
+```typescript title="src/libs/conversion.ts"
+export function fromReadableAmount(amount: number, decimals: number): JSBI {
+  const extraDigits = Math.pow(10, countDecimals(amount))
+  const adjustedAmount = amount * extraDigits
+  return JSBI.divide(
+    JSBI.multiply(
+      JSBI.BigInt(adjustedAmount),
+      JSBI.exponentiate(JSBI.BigInt(10), JSBI.BigInt(decimals))
+    ),
+    JSBI.BigInt(extraDigits)
+  )
+}
+```
+
+`route` 和 `route.methodParameters` 都是*可选的*，因为请求可能失败，例如两种 Token 之间**不存在路由**，或发生网络问题。
+我们会检查调用是否成功：
+
+```typescript
+if (!route || !route.methodParameters) {
+    // Handle failed request
+}
+```
+
+根据我们的偏好和问题原因，可以重试请求或抛出 Error。
+
+## 使用路由进行兑换
+
+首先，我们需要授权 `SwapRouter` 智能合约代我们支出代币：
+
+```typescript
+import { ethers } from 'ethers'
+...
+
+const wallet = new ethers.Wallet(privateKey, provider)
+const tokenContract = new ethers.Contract(
+    CurrentConfig.tokens.in.address, 
+    ERC20ABI, 
+    wallet
+)
+const tokenApproval = await tokenContract.approve(
+    V3_SWAP_ROUTER_ADDRESS, 
+    ethers.BigNumber.from(rawTokenAmountIn.toString())
+)
+```
+
+智能合约要支出钱包中的代币，首先需要获得该钱包的授权。 
+ERC20 代币提供 `approve` 函数，该函数接收我们要允许支出代币的智能合约地址，以及该智能合约获准支出的数量。
+
+我们可以在[部署信息](/docs/protocols/v3/deployments)的 `SwapRouter02` 字段中找到对应链的 **V3_SWAP_ROUTER_ADDRESS**。 
+请记住，同一合约在不同链上可能有**不同的部署地址**。
+网络本地分叉的部署地址与被分叉网络上的地址相同，因此对于**主网分叉**，应使用**主网**地址。
+
+我们需要等待一个区块，让区块链收录授权交易。
+
+授权通过后，我们就可以使用路由计算出的 calldata、数值和 gas 数值执行交易：
+
+```typescript
+const txRes = await wallet.sendTransaction({
+  data: route.methodParameters.calldata,
+  to: V3_SWAP_ROUTER_ADDRESS,
+  value: route.methodParameters.value,
+  from: wallet.address,
+  maxFeePerGas: MAX_FEE_PER_GAS,
+  maxPriorityFeePerGas: MAX_PRIORITY_FEE_PER_GAS,
+})
+```
+
+兑换完成后，区块确认后不久，你应该会看到 UI 中的货币余额更新。
+
+完整代码见 [`routing.ts`](https://github.com/Uniswap/examples/blob/main/v3-sdk/routing/src/libs/routing.ts)。
+
+## 后续阅读
+
+现在你已经了解了交易，可以继续阅读关于向 Uniswap[提供流动性](/docs/sdks/v3/guides/managing-liquidity/getting-started)的后续指南。

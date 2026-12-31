@@ -1,0 +1,164 @@
+---
+title: 增加流动性（v4）
+description: 通过编码 PositionManager 操作并提交 `modifyLiquidities()`，为现有 Uniswap v4 头寸增加流动性。
+---
+
+## 背景
+
+请注意，`PositionManager` 是一个基于命令的合约，集成方需要对命令及其对应的
+参数进行编码。
+
+增加流动性的前提是头寸已经存在，且用户希望向该头寸添加更多代币。
+
+## 设置
+
+请参阅[设置指南](/docs/protocols/v4/guides/managing-liquidity/getting-started)
+
+## 指南
+
+以下是在 *solidity* 中增加头寸流动性的分步指南。
+
+### 1. 导入并定义 `IPositionManager`
+
+```solidity
+import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
+
+// inside a contract, test, or foundry script:
+IPositionManager posm = IPositionManager(<address>);
+```
+
+### 2. 编码操作
+
+要增加头寸的流动性，第一个操作必须是：
+
+* _增加_ 操作 - 向现有头寸添加流动性。
+
+对于_差额处理操作_，开发者可能需要在 `SETTLE_PAIR`、`CLOSE_CURRENCY` 或 `CLEAR_OR_TAKE` 操作之间进行选择。
+
+> 在 Uniswap v4 中，增加流动性时，手续费收入会自动计入头寸
+
+> 在某些情况下，手续费收入可以完全用于支付增加的流动性，剩余代币则需要收取
+
+如果增加流动性需要转入两种代币：
+
+* _结算代币对_ - 支付一对代币，以增加流动性
+
+**如果要增加 ETH 头寸的流动性，则需要第三个操作：**
+
+* _退回多余 ETH_ - 从 PositionManager 取回多余 ETH
+
+否则：
+
+* _关闭货币_ - 自动判断应结算还是提取某种货币。
+* 或 _清除或提取_ - 如果待收取的代币数量低于阈值，可选择放弃零头；否则，领取代币
+
+```solidity
+import {Actions} from "v4-periphery/src/libraries/Actions.sol";
+```
+
+如果需要发送两种代币：
+```solidity
+bytes memory actions = abi.encodePacked(uint8(Actions.INCREASE_LIQUIDITY), uint8(Actions.SETTLE_PAIR));
+```
+
+如果要增加 ETH 头寸的流动性：
+```solidity
+bytes memory actions = abi.encodePacked(uint8(Actions.INCREASE_LIQUIDITY), uint8(Actions.SETTLE_PAIR), uint8(Actions.SWEEP));
+```
+
+如果将手续费转换为流动性，并预期收取多余手续费：
+```solidity
+bytes memory actions = abi.encodePacked(uint8(Actions.INCREASE_LIQUIDITY), uint8(Actions.CLOSE_CURRENCY), uint8(Actions.CLOSE_CURRENCY));
+```
+
+如果将手续费转换为流动性并放弃零头：
+```solidity
+bytes memory actions = abi.encodePacked(uint8(Actions.INCREASE_LIQUIDITY), uint8(Actions.CLEAR_OR_TAKE), uint8(Actions.CLEAR_OR_TAKE));
+```
+
+### 3. 编码参数
+
+结算代币对时（非 ETH 头寸）：
+
+```solidity
+bytes[] memory params = new bytes[](2);
+```
+
+否则：
+
+```solidity
+bytes[] memory params = new bytes[](3);
+```
+
+`INCREASE_LIQUIDITY` 操作需要以下参数：
+
+| 参数         | 类型      | 说明                                                                   |
+|--------------|-----------|------------------------------------------------------------------------|
+| `tokenId`    | _uint256_ | 头寸标识符                                                             |
+| `liquidity`  | _uint256_ | 要添加的流动性数量                                                     |
+| `amount0Max` | _uint128_ | msg.sender 愿意支付的 currency0 流动性最大数量                    |
+| `amount1Max` | _uint128_ | msg.sender 愿意支付的 currency1 流动性最大数量                    |
+| `hookData`   | _bytes_   | 将转发给 hook 函数的任意数据                                           |
+
+```solidity
+params[0] = abi.encode(tokenId, liquidity, amount0Max, amount1Max, hookData);
+```
+
+`SETTLE_PAIR` 操作需要以下参数：
+
+* `currency0` - _Currency_，由 msg.sender 支付的代币之一
+* `currency1` - _Currency_，由 msg.sender 支付的另一种代币
+
+在上述情况下，参数编码如下：
+
+```solidity
+Currency currency0 = Currency.wrap(<tokenAddress1>); // tokenAddress1 = 0 for native ETH
+Currency currency1 = Currency.wrap(<tokenAddress2>);
+params[1] = abi.encode(currency0, currency1);
+```
+
+`SWEEP` 操作需要以下参数：
+
+* `currency` - _Currency_，要清扫的代币，最常见的是原生 Ether：`CurrencyLibrary.ADDRESS_ZERO`
+* `recipient` - _address_，多余代币的接收地址
+
+此时，参数编码如下：
+
+```solidity
+params[2] = abi.encode(currency, recipient);
+```
+
+`CLOSE_CURRENCY` 操作只需要一个 `currency` 参数，
+编码如下：
+
+```solidity
+params[1] = abi.encode(currency0)
+params[2] = abi.encode(currency1)
+```
+
+`CLEAR_OR_TAKE` 操作需要一个 `currency`，以及：
+
+* `amountMax` - _uint256_，允许放弃零头的最大阈值；
+  超过该阈值则提取零头。
+
+此时，参数编码如下：
+
+```solidity
+params[1] = abi.encode(currency0, amount0Max);
+params[2] = abi.encode(currency1, amount1Max);
+```
+
+### 4. 提交调用
+
+所有流动性操作的入口点都是 `modifyLiquidities()`。
+
+```solidity
+uint256 deadline = block.timestamp + 60;
+
+uint256 valueToPass = currency0.isAddressZero() ? amount0Max : 0;
+
+posm.modifyLiquidities{value: valueToPass}(
+    abi.encode(actions, params),
+    deadline
+);
+```

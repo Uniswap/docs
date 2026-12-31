@@ -1,0 +1,272 @@
+---
+title: v2 查询
+description: 探索 Uniswap v2 subgraph 常见的 GraphQL 查询模式。
+---
+
+你可以查询该 subgraph，以获取 Uniswap 交易对、代币、交易、用户等信息。本页提供常见查询示例。
+
+如需试用这些查询并运行自己的查询，请访问 [subgraph 沙盒](https://thegraph.com/explorer/subgraphs/A3Np3RQbaBA6oKJgiwDJeo5T3zrYfGHPWFYayMwtNDum?view=Query&chain=arbitrum-one)。
+
+## 全局数据
+
+如需查询全局数据，可以传入 Uniswap Factory 地址，并选择可用字段。
+
+### 全局统计数据
+
+历史美元交易量、美元总流动性和历史交易笔数。
+
+```graphql
+{
+ uniswapFactory(id: "0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f"){
+   totalVolumeUSD
+   totalLiquidityUSD
+   txCount
+ }
+}
+```
+
+### 全局历史数据查询
+
+要获取过去状态的快照，请使用 The Graph 的区块查询功能，并查询之前的区块。更多信息请参阅[时间旅行查询](https://thegraph.com/docs/en/subgraphs/querying/graphql-api/#time-travel-queries-example)。例如，可用此方式计算 24 小时交易量。
+
+```graphql
+{
+ uniswapFactory(id: "0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f", block: {number: 10291203}){
+   totalVolumeUSD
+   totalLiquidityUSD
+   txCount
+ }
+}
+```
+
+## 交易对数据
+
+### 交易对概览
+
+获取交易对当前状态的常用字段快照。本例查询 DAI/WETH 交易对。
+
+```graphql
+{
+ pair(id: "0xa478c2975ab1ea89e8196811f51a7b7ade33eb11"){
+     token0 {
+       id
+       symbol
+       name
+       derivedETH
+     }
+     token1 {
+       id
+       symbol
+       name
+       derivedETH
+     }
+     reserve0
+     reserve1
+     reserveUSD
+     trackedReserveETH
+     token0Price
+     token1Price
+     volumeUSD
+     txCount
+ }
+}
+```
+
+### Uniswap 中的所有交易对
+
+目前 The Graph 对每次查询返回的实体数量限制为 1000。要获取 Uniswap 中的所有交易对，请通过循环和 GraphQL `skip` 查询分批获取，每次取 1000 个交易对。查询示例如下（`skip` 是传入查询、每次递增的变量）：
+
+```graphql
+{
+ query pairs($skip: Int!) {
+   pairs(first: 1000, skip: $skip) {
+     id
+   }
+ }
+}
+```
+
+### 流动性最高的交易对
+
+按流动性排序，获取 Uniswap 中流动性最高的交易对。
+
+```graphql
+{
+ pairs(first: 1000, orderBy: reserveUSD, orderDirection: desc) {
+   id
+ }
+}
+```
+
+### 交易对中的近期兑换
+
+通过查询 Swap 事件并传入交易对地址，获取该交易对最近 100 笔兑换。通常也需要查询代币信息。
+
+```graphql
+{
+swaps(orderBy: timestamp, orderDirection: desc, where:
+ { pair: "0xa478c2975ab1ea89e8196811f51a7b7ade33eb11" }
+) {
+     pair {
+       token0 {
+         symbol
+       }
+       token1 {
+         symbol
+       }
+     }
+     amount0In
+     amount0Out
+     amount1In
+     amount1Out
+     amountUSD
+     to
+ }
+}
+```
+
+### 交易对每日汇总数据
+
+Day 数据适用于围绕实体创建图表和历史视图。要获取交易对的统计数据，请查询按时间戳筛选的日数据桶实体。本查询会返回给定 Unix 时间戳之后 DAI/WETH 交易对的前 100 天数据。
+
+```graphql
+{
+ pairDayDatas(first: 100, orderBy: date, orderDirection: asc,
+   where: {
+     pairAddress: "0xa478c2975ab1ea89e8196811f51a7b7ade33eb11",
+     date_gt: 1592505859
+   }
+ ) {
+     date
+     dailyVolumeToken0
+     dailyVolumeToken1
+     dailyVolumeUSD
+     reserveUSD
+ }
+}
+```
+
+## 代币数据
+
+可以使用代币合约地址作为 ID 获取代币数据。数据会汇总该代币参与的所有交易对。可以查询 Uniswap 任意交易对中包含的代币。
+
+### 代币概览
+
+获取 Uniswap 中某个代币当前统计数据的快照。本查询获取 DAI 的当前统计数据。`allPairs` 字段会返回 DAI 参与的前 200 个交易对，并按派生美元流动性排序。
+
+```graphql
+{
+ token(id: "0x6b175474e89094c44da98b954eedeac495271d0f"){
+   name
+   symbol
+   decimals
+   derivedETH
+   tradeVolumeUSD
+   totalLiquidity
+ }
+}
+```
+
+### Uniswap 中的所有代币
+
+与获取所有交易对类似，也可以查询 Uniswap 中的所有代币。The Graph 服务将返回数量限制为 1000 个实体，因此请使用 GraphQL `skip` 查询。（注意，此查询无法在 Graph Explorer 沙盒中运行；它更接近通过 [Apollo](https://www.apollographql.com/) 等 GraphQL 中间件执行的查询结构。）
+
+```graphql
+{
+ query tokens($skip: Int!) {
+   tokens(first: 1000, skip: $skip) {
+     id
+     name
+     symbol
+   }
+ }
+}
+```
+
+### 代币交易
+
+要获取涉及某个代币的交易，首先需要获取包含该代币的交易对数组（可通过 Token 实体的 `allPairs` 字段实现）。获取交易对数组后，在交易查询中按这些交易对筛选。
+
+本查询会获取涉及 DAI 的最新 30 条 Mint、Swap 和 Burn 记录。`allPairs` 数组可按以下方式指定，其中包含 DAI/WETH 和 DAI/USDC 交易对地址：
+
+```javascript
+allPairs = [
+ "0xa478c2975ab1ea89e8196811f51a7b7ade33eb11",
+ "0xae461ca67b15dc8dc81ce7615e0320da1a9ab8d5"
+]
+```
+
+```graphql
+query($allPairs: [String!]) {
+ mints(first: 30, where: { pair_in: $allPairs }, orderBy: timestamp, orderDirection: desc) {
+   transaction {
+     id
+     timestamp
+   }
+   to
+   liquidity
+   amount0
+   amount1
+   amountUSD
+ }
+ burns(first: 30, where: { pair_in: $allPairs }, orderBy: timestamp, orderDirection: desc) {
+   transaction {
+     id
+     timestamp
+   }
+   to
+   liquidity
+   amount0
+   amount1
+   amountUSD
+ }
+ swaps(first: 30, where: { pair_in: $allPairs }, orderBy: timestamp, orderDirection: desc) {
+   transaction {
+     id
+     timestamp
+   }
+   amount0In
+   amount0Out
+   amount1In
+   amount1Out
+   amountUSD
+   to
+ }
+}
+```
+
+### 代币每日汇总数据
+
+与交易对和全局每日查询类似，代币也有日数据实体。本查询获取 DAI 的每日信息。可以按升序排序，使结果数组中的日期从最早到最新排列。
+
+```graphql
+{
+ tokenDayDatas(orderBy: date, orderDirection: asc,
+  where: {
+    token: "0x6b175474e89094c44da98b954eedeac495271d0f"
+  }
+ ) {
+    id
+    date
+    priceUSD
+    totalLiquidityToken
+    totalLiquidityUSD
+    totalLiquidityETH
+    dailyVolumeETH
+    dailyVolumeToken
+    dailyVolumeUSD
+ }
+}
+```
+
+## ETH 价格
+
+你可以使用 Bundle 实体查询 Uniswap 中 ETH 当前美元价格；该价格根据稳定币的加权平均值计算。
+
+```graphql
+{
+ bundle(id: "1" ) {
+   ethPrice
+ }
+}
+```

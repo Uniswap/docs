@@ -1,0 +1,20 @@
+---
+title: ERC-7739
+description: 了解 ERC-7739 为 Uniswap 智能钱包账户中的备用签名者验证提供的防御性重新哈希机制。
+---
+
+ERC-7739 是一项为智能合约账户上的外部签名者定义防御性重新哈希模型的标准。它不适用于根 EOA（即委托给实现合约的账户）签署的签名，但会应用于已添加到账户的所有备用密钥。
+
+## 草案状态
+
+该 ERC 仍处于草案阶段，见[此处](https://eips.ethereum.org/EIPS/eip-7739)；[Solady](https://github.com/Vectorized/solady/blob/main/src/accounts/ERC1271.sol) 和 [OpenZeppelin](https://github.com/OpenZeppelin/openzeppelin-community-contracts/blob/master/contracts/utils/cryptography/signers/ERC7739.sol) 提供了示例实现。
+
+## 使签名失效
+
+钱包可以一次性使其备用签名者先前签发的所有链下签名失效。实现方式是递增内部 salt；该 salt 属于其 EIP-712 签名域的一部分。递增后域分隔符会发生变化，因此较早的签名将不再通过验证。根 EOA 签署的签名不受影响。
+
+调用 `updateSalt()` 可递增 salt。此轮换是单向且永久的：每次调用都会将 salt 向前推进，且永远无法回到之前的值，因此已失效的签名会一直保持失效。可将此功能呈现为“撤销所有未完成签名”操作，例如在怀疑密钥已泄露后，或在退出所有集成时使用。如果你的工具依赖此函数较早的、带有参数的形式，请更新为无参数的 `updateSalt()`。
+
+## 客户端工具
+
+Viem 提供了[此处](https://viem.sh/experimental/erc7739/signTypedData)的客户端实现。

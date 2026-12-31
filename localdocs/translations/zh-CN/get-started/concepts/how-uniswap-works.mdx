@@ -1,0 +1,59 @@
+---
+title: Uniswap 的运作方式
+description: 了解 Uniswap AMM 如何在所有协议版本中运作。
+---
+
+Uniswap 是一种基于 [Ethereum](https://ethereum.org/) 构建的去中心化交易协议。
+
+Uniswap 不依赖订单簿，而是一个**自动做市商（AMM）**或一组智能合约，任何人都可以通过它直接在链上[兑换代币](/docs/trading/overview)、[提供流动性](/docs/liquidity/overview)或[创建新市场](/docs/sdks/v4/guides/create-pool)。
+
+该协议是**开源的**（采用 [GPL 许可证](https://en.wikipedia.org/wiki/GNU_General_Public_License)）、不可升级，并且旨在实现**去中心化**、**抗审查**和**自托管**。
+
+![Uniswap AMM 资金池结构](./images/anatomy.jpg)
+
+## 流动性资金池
+
+Uniswap 管理着多个**流动性资金池**。每个资金池由两种 [ERC-20](https://eips.ethereum.org/EIPS/eip-20) 代币的储备组成，并根据资金池状态更新价格。
+
+任何人都可以向资金池存入代币对，成为流动性提供者（LP）。
+
+LP 份额的记录方式因版本而异：Uniswap v2 会铸造可互换的 `ERC-20` 资金池代币，以表示对储备的按比例份额；而在 v3 和 v4 中，每位 LP 都会选择一个特定价格区间。在 v3 中，头寸通过 `NonfungiblePositionManager` 表示为 ERC-721 NFT。在 v4 中，头寸由 `PositionManager` 管理，后者使用 ERC-6909 进行内部记账。
+
+![流动性提供者向 Uniswap 资金池存入代币](./images/lp.jpg)
+
+## 兑换
+
+用户将一种代币兑换为另一种代币时，交易对象是资金池中的储备。资金池使用**恒定乘积公式**以算法方式为代币定价：
+
+```
+x * y = k
+```
+
+其中，`x` 和 `y` 是每种代币的储备余额，`k` 是不变量；每笔交易后，该值必须保持不变或增加。该公式意味着，相对于资金池深度而言，交易规模越大，对价格的影响就越大（称为**价格影响**）；规模较小的交易则会以更接近当前现货价格的价格成交。
+
+在 v3 和 v4 中，该公式适用于每位 LP 选择的价格区间内（[集中流动性](/docs/get-started/concepts/liquidity-providers/concentrated-liquidity)）。
+
+![在 Uniswap 资金池中兑换代币](./images/trade.jpg)
+
+[兑换手续费](/docs/get-started/concepts/fees)由资金池和协议版本配置。这些手续费归 LP 所有；通过[治理](/docs/ecosystem/governance/governance-process)启用后，也可能收取协议手续费。
+
+## Uniswap 与传统市场
+
+与传统交易所相比，Uniswap 在两个方面有所不同：市场结构（AMM 与订单簿）和访问模式（无需许可与有许可）。
+
+### 订单簿与 AMM
+
+大多数公众可以参与的市场采用中央限价[订单簿](https://www.investopedia.com/terms/o/order-book.asp)交易模式：买方和卖方按价格档位创建订单，随着需求变化，这些订单会逐步成交。通过券商交易过股票的人都熟悉订单簿系统。
+
+Uniswap 协议采用不同的方式，以自动做市商（AMM，有时也称为恒定函数做市商）取代订单簿。
+不同版本中的这一模式不断演进：Uniswap v3 引入了[集中流动性](/docs/get-started/concepts/liquidity-providers/concentrated-liquidity)，Uniswap v4 则保留了这一模式，同时引入了单例资金池、闪电记账和 [Hooks](/docs/get-started/concepts/hooks) 等重要的架构与记账变更。
+
+从整体上看，AMM 用由两种资产构成的流动性资金池取代买卖订单，两种资产的价格相互关联。其中一种资产被兑换为另一种时，两者的相对价格会变化，市场汇率也会随之更新。在这种模式下，交易者直接与资金池交互，而不是与另一位用户发布的订单撮合。AMM 和订单簿各有取舍，持续进行的[研究](/docs/ecosystem/research)会比较它们在不同市场条件下的表现。
+
+### 无需许可的系统
+
+Uniswap 协议与传统市场的另一个不同之处，在于其无需许可且不可变的设计。这些设计选择符合 Ethereum 的核心原则：开放访问和不可变的执行可减少对中心化把关者的依赖。
+
+无需许可的设计意味着该协议完全向公众开放，无法选择性地限制任何人使用或禁止任何人使用。任何人都可以随时兑换代币、提供流动性或创建新市场。这与传统金融服务不同；传统金融服务通常会根据地理位置、财富状况和年龄限制访问。
+
+核心合约部署后不可升级。任何一方都无法暂停合约、撤销已执行的交易，或追溯更改协议行为。治理可以在预设限制范围内，为受支持的资金池启用协议手续费机制。你可以在以下开源代码库中核验治理和手续费机制的实现：[Uniswap governance](https://github.com/Uniswap/governance)、[Uniswap protocol-fees](https://github.com/Uniswap/protocol-fees) 和 [Uniswap contracts](https://github.com/Uniswap/contracts)。

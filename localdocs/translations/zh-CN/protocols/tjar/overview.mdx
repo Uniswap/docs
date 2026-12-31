@@ -1,0 +1,82 @@
+---
+title: TJAR 概览
+sidebarTitle: 概览
+description: 了解 TJAR 如何累积任意资产中的协议费用，并通过无需许可的释放将这些费用兑换为一种指定代币。
+---
+
+[TJAR](https://github.com/Uniswap/tjar) 是一组不可变合约，可将以多种资产收取的费用转换为一种代币。**Token Jar** 会累积费用来源发送给它的任何资产。**Releaser** 会将 jar 中的内容释放给任何向其发送固定数量、由 jar 操作方选择的代币的搜索者。
+
+任何以混合资产收取费用的协议都可以使用 TJAR，而无需自行运行交易操作。jar 不关心资产来自何处，releaser 也不关心指定代币是什么或之后会如何处理。
+
+Uniswap 使用相同的基础组件处理自身协议费用，指定代币为 UNI，接收地址为销毁地址。该部署在 [Uniswap Protocol Fees](/docs/protocols/protocol-fee/overview) 中单独介绍。
+
+## 资产流向
+
+```text
+in:   fee sources ──▶ Token Jar
+      任意数量的来源发送任意 ERC-20 代币或原生资产
+
+out:  搜索者在 Releaser 上调用 release()
+        发送 threshold        ──▶  资源接收方
+        发送协议费用           ──▶  费用接收方（仅在已设置时）
+        取走指定资产           ──▶  搜索者选择的接收方
+```
+
+jar 持有资产但从不为其定价。releaser 为整个 jar 设定一个价格，允许任何人进行这笔交易。
+
+## 组成部分
+
+| 合约 | 作用 |
+|---|---|
+| [Token Jar](/docs/protocols/tjar/concepts/token-jar) | 收取费用。一次只授权一个 releaser，且没有其他资产转出途径。 |
+| [Releaser](/docs/protocols/tjar/concepts/releasers) | 搜索者发送指定 `resource` 代币的固定 `threshold` 后，将 jar 中的资产释放给该搜索者。 |
+| [Fee Controller](/docs/protocols/tjar/concepts/fee-controller) | 用于可选协议费用的链级单例。目前未设置费用。由 Uniswap DAO 治理所有。 |
+| [Factory](/docs/protocols/tjar/guides/deploy-a-token-jar) | 同时部署 jar 和 releaser，将二者交给操作方，且不保留任何权限。 |
+
+## 释放流程
+
+1. 费用来源将资产发送到 jar。不会发出事件，也不会记录数据：jar 持有的资产恰好就是它的余额。
+2. 搜索者判断哪些资产值得取走，然后在 releaser 上调用 `release(nonce, assets, recipient, maxFee)`。
+3. releaser 从搜索者处提取 `resource` 代币：将 `threshold` 转给资源接收方，并在已设置协议费用时将该费用转给费用接收方。
+4. jar 将每项指定资产的全部余额转给搜索者选择的接收方。
+
+在以下情况下，释放可获利：
+
+```text
+指定资产的价值  >  threshold + gas
+```
+
+价格不由预言机设定。只有操作方更改时，`threshold` 才会变化；若设置了协议费用，则在执行时从 [Fee Controller](/docs/protocols/tjar/concepts/fee-controller) 读取。
+
+释放门槛是静态的：
+
+- **只要没有人清理，jar 的盈利空间就会增加。** 价格不会随内容增加。第一个发现 jar 可获利的搜索者会将其清空，因此搜索者会围绕自己愿意接受的最低利润竞争。
+- **无论指定多少资产，搜索者都要发送完整的 `threshold`。** 指定更少资产不会让一次释放的成本降低，只会把剩余价值留给后续搜索者。
+
+## 各方可更改的内容
+
+| 角色 | 可以更改 | 不能更改 |
+|---|---|---|
+| Jar 所有者 | 通过 `setReleaser` 更改 jar 授权的 releaser；可以转移 jar 所有权。 | 任何已部署合约的代码 |
+| Releaser 所有者 | 通过 `setConfig` 更改释放条款，通过 `setConfigSetter` 更改持有 `configSetter` 角色的地址；可以转移 releaser 所有权。 | jar 授权的 releaser |
+| `configSetter`（如已任命） | 仅释放条款 | `configSetter` 角色的持有者、releaser 所有权，以及 jar 授权的 releaser |
+| Uniswap 治理 | 协议费用及其接收方；可以转移 Fee Controller 所有权。 | 操作方的 jar 或 releaser 的任何内容 |
+
+Factory 在部署时会将两个合约的所有权交给同一地址，因此前两行最初由同一方掌控。所有权转移都只需单步操作，因此转移到错误地址后无法撤回。
+
+释放条款包括 `resource`、`resourceRecipient`、`threshold` 和 `maxReleaseLength`；它们只能通过一次 `setConfig` 调用一并更改。每次此类调用都会递增 nonce，因此若释放定价依据的条款已经变更，交易会回退，而不是继续执行。
+
+操作方也可以永久放弃控制权。部署时将所有者设为 `0xdead` 且不设置 `configSetter`，即可完全冻结这组配对合约：条款、接收方，以及 jar 与 releaser 之间的连接都无法再更改。
+
+## 安全
+
+TJAR 已由 [OpenZeppelin](https://openzeppelin.com) 进行审查，审查内容是它相对于所基于的 Uniswap 协议费用上游合约的差异。上游代码还接受过 OpenZeppelin 的三次审查和 [Cantina](https://cantina.xyz) 的一次审查。所有报告都列在[资源](/docs/protocols/tjar/resources)页面。
+
+## 部署
+
+Factory 和 Fee Controller 在每条链上都使用相同地址；操作方从同一账户使用相同 salt 部署时，每条链上都会得到相同的 jar 地址。索引时应同时使用链 ID 和地址，不能只使用地址。请参阅[部署](/docs/protocols/tjar/deployments)。
+
+## 后续阅读
+
+- [部署 Token Jar](/docs/protocols/tjar/guides/deploy-a-token-jar)：以任意资产收取费用，并将其兑换为一种代币。
+- [搜索 Token Jar](/docs/protocols/tjar/guides/search-token-jars)：查找 jar、查看其参数并执行释放。

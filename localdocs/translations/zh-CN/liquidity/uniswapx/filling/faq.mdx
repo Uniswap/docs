@@ -1,0 +1,550 @@
+---
+title: 填充方常见问题
+description: 解决 UniswapX 填充方和报价方遇到的问题，包括原生 ETH 输入、RFQ 行为和订单执行错误。
+type: faq
+faqs:
+  - question: 如何获取订单？
+    answer: 填充方应通过轮询获取订单，并将频率限制为 4 RPS。订单端点提供缓存的响应，超过 4 RPS 的请求会返回 429。每次响应最多返回最近的 50 笔订单，并按最新时间排序。
+  - question: 轮询订单需要 API 密钥吗？
+    answer: 不需要。订单 API 与 Trading API 是独立服务，轮询开放订单不需要 API 密钥。提高 Trading API 密钥的速率限制不会增加你的轮询吞吐量。
+  - question: 如何成为报价方？
+    answer: 在 https://developers.uniswap.org/quoter 申请。Uniswap Labs 会审核每份申请并遴选报价方；他们会竞争每笔订单的独占窗口。窗口结束后，任何填充方都可以填充订单。如有问题，请发送电子邮件至 quoters@uniswap.org。
+  - question: 应该使用哪个订单端点？
+    answer: |-
+      有三个不同的端点都称为“orders”，填充方应使用第一个。`api.uniswap.org` 上的 `GET /v2/orders` 用于轮询待填充的开放订单，是填充方端点。`trade-api.gateway.uniswap.org` 上的 `POST /v1/order` 用于提交已签名订单，同一主机上的 `GET /v1/orders` 用于检查已提交订单的状态；这两个端点供兑换方和集成方使用，并且需要 API 密钥。
+  - question: 收到 429 后应该怎么办？
+    answer: 退避并停止轮询，直到限制解除。不要重试。遭限流的请求会返回 HTTP 429 和错误代码 TOO_MANY_REQUESTS。被拦截的请求仍会计入滚动五分钟窗口，因此在限流期间重试会使窗口持续饱和，并延长拦截时间。
+  - question: 目前还支持 Webhook 吗？
+    answer: 由于性能下降，UniswapX 已弃用 Webhook，且不再接收新的 Webhook 集成。现有集成将继续工作，但新的填充方应开始轮询 API 订单，并将频率限制为 4 RPS。我们正在探索后续使用 WebSocket 连接。
+  - question: 要接收报价请求，需要将哪些 IP 地址加入允许列表？
+    answer: '将 UniswapX 报价请求的来源 IP 加入允许列表，以便报价服务器接收 RFQ 请求。Beta 测试环境：3.135.148.114。生产环境：3.138.88.28。'
+  - question: 为什么我收不到所有链的报价请求？
+    answer: 默认情况下，报价方端点会收到每条 UniswapX 链以及 v2、v3 订单的请求。使用 tokenInChainId 字段进行筛选；对于你不提供报价的链，返回 HTTP 状态码 204。
+  - question: 如何知道需要在哪条链上报价？
+    answer: 报价请求包含 tokenInChainId 字段，该字段标识意图所在的链。如果你不打算为某条链报价，请返回 HTTP 状态码 204。
+  - question: 需要多快返回报价？
+    answer: 报价响应必须在 500ms 内返回才会被采纳。每条链的时限都相同。
+  - question: 在 Ethereum 上报价时，预期 RPS 是多少？
+    answer: 1 RPS。
+  - question: RFQ 支持哪些代币？
+    answer: 支持所有代币，但 unsupportedtokens.uniswap.org 上列出的不受支持代币除外。
+  - question: 我收到 404，提示没有可用报价，这是为什么？
+    answer: |-
+      出现此错误有多种原因。价格影响：如果直接通过 AMM 执行效果更好，UniswapX 会使用筛选规则将交易路由到 AMM。如果价格影响过高，或者经由 UniswapX 路由的收益不够明显，则不会为该代币对返回报价。订单金额：除 Tempo 外，每条 UniswapX 链上的 UniswapX 报价都有相当于 300 美元的最低兑换金额；Tempo 没有最低金额。低于最低金额时，只有当 UniswapX 报价比 AMM 路由至少改善 0.2% 才会采用。金额极大的订单可能超过报价方可用的流动性。响应延迟：无论在哪条链上，如果填充方响应超过 500ms，报价都会被拒绝。请确保基础设施始终能满足此延迟要求。报价服务器位于 AWS US-EAST-2；如需降低延迟，可以考虑将服务部署在同一区域。
+  - question: 交易因某种原因回滚（例如 DeadlineReached）是什么意思？
+    answer: UniswapX Reactor 会返回 DeadlineReached、InvalidCosignerInput 和 InvalidCosignerOutput 等自定义错误。请在 UniswapX 代码库中的 Reactor 和基础合约里查找回滚选择器，以确定原因。src/v4 下定义的自定义错误（例如 IntentAlreadyCancelled 和 ChunkSizeBelowMin）属于 v4 DCA Hook，而非生产环境中的荷兰式 Reactor；不要将其与当前订单回滚混淆。
+  - question: 为什么我的服务器停止接收报价请求？
+    answer: 有两个原因。第一，触发放弃率拦截。你的服务器可能被放弃率监控器暂时拦截。如果你赢得 RFQ 却没有填充订单，就会被计为一次“放弃”。放弃次数过多后，RFQ 请求会被暂时暂停。遭拦截期间，你的端点不会收到报价请求，但可能会收到单独的 POST 请求，其请求正文只有 blockUntilTimestamp，即拦截结束时的 Unix 时间（秒）。通知请求的超时时间为 10ms，且不会重试；收到后请记录，但不要依赖它。第二，发生超时。Uniswap Labs 可自行决定暂时停用在相当比例报价请求中超时的报价端点，直到问题得到解决。
+  - question: 为什么我的填充交易未通过 Permit2 nonce 检查？
+    answer: |-
+      Permit2 nonce 检查失败通常意味着订单已被其他填充方填充、用户已取消订单，或签名已过期。尝试填充之前，请确认订单仍然有效。另请参阅“如何知道订单是否仍可填充？”。
+  - question: 什么是 ERC20ETH？
+    answer: ERC20ETH 是一个原生 ETH 的轻量级 ERC-20 封装器，可让 EIP-7702 智能钱包在 UniswapX 和 Permit2 等基于 ERC-20 的流程中使用 ETH。
+  - question: ERC20ETH 如何工作？
+    answer: ERC20ETH 基于 Solady 的 ERC-20 实现，支持 EIP-2612 permit，并自动为 Permit2 设置无限额度。它不维护内部余额，而是依赖实际的原生 ETH 余额；`balanceOf` 会有意回滚，以防止双入口余额检查错误。调用 `transfer` 和 `transferFrom` 时，它会在发送方上调用 ERC-7914 的 `transferFromNative`，提取原生 ETH 并转发给接收方，同时发出标准 ERC-20 事件以兼容各类工具。该合约由 OpenZeppelin 审计。
+  - question: 填充方如何处理输入代币为 ERC20ETH 的订单？
+    answer: 在路由逻辑中针对 ERC20ETH 地址添加特殊处理，并将其视为原生 ETH。ERC20ETH 没有流动性资金池；Permit2 提取输入时，Reactor 会向填充方发送实际的原生 ETH。
+  - question: 兑换方使用原生 ETH 输入前需要做什么设置？
+    answer: 兑换方需要一个支持 ERC-7914 的 EIP-7702 钱包，并一次性向 ERC20ETH 授予原生 ETH 使用额度。完成设置后，每次兑换只需照常提供链下 Permit2 签名。
+  - question: ERC20ETH 部署在哪里？
+    answer: ERC20ETH 部署在 0x00000000e20E49e6dCeE6e8283A0C090578F0fb9；在部署了该合约的链上地址均相同。并非所有 UniswapX 链都部署了此合约，因此使用前请在 Deployments 页面或 deployments.json 中检查对应链。
+  - question: 如何知道订单是否仍可填充？
+    answer: 使用 UniswapXOrderQuoter（sdks/uniswapx-sdk/src/utils/OrderQuoter.ts）模拟即可判断订单是否仍可填充。
+  - question: orderHash 如何生成？能保证其唯一吗？
+    answer: orderHash 值根据订单中的 witness 信息生成哈希，因此可保证在密码学意义上唯一。
+  - question: 为什么每个报价都会收到反向请求（例如 USDC<>ETH 和 ETH<>USDC）？
+    answer: 每个实际报价会发出两个报价请求，以混淆兑换方的真实请求并降低遭遇抢跑的可能性。这两个请求构成一组。如果其中任一个超时或返回错误，整组请求都会被丢弃，包括另一侧有效的报价。某一侧返回 204 不会导致整组请求被丢弃。
+  - question: 获胜报价后的独占期有多长？它是固定值还是动态值？
+    answer: 主网上的独占期目前为 24 秒（2 个区块），由共同签名方在共同签署订单时设置。它不是固定的协议常量，未来可能会改变。使用 DutchV3 Reactor 的链按区块编号计算独占窗口。共同签名方会将 decayStartBlock 设为当前区块加上 ceil(5 秒 / 平均区块时间)；按当前平均出块时间，该值分别为 Arbitrum 20 个区块、Arc 11 个、Avalanche 5 个、Base 3 个、BNB Smart Chain 12 个、Ink 5 个、Monad 13 个、Robinhood Chain 50 个、Tempo 10 个、Unichain 5 个。所有 DutchV3 链的实际时长约为 5 至 6 秒。
+  - question: 为什么有些订单没有独占填充方？
+    answer: 订单发布时会进行最后一轮报价。只有当获胜报价能改善兑换方的结果时，才会分配独占权。如果没有报价符合条件，订单会在没有独占填充方的情况下发布，并直接进入价格衰减阶段。这称为缺失独占权。如果最后一轮没有任何报价方响应，就不会创建订单，因此也没有可填充的订单；系统会要求用户重新请求报价。
+  - question: 什么情况算作放弃？
+    answer: 报价方通过 RFQ 赢得某笔订单的独占权，但在独占窗口结束前没有填充订单，即算作一次放弃；无论订单后来被填充还是最终过期且未被填充，均如此处理。最终处于已取消、资金不足或错误状态的订单不计入评分。放弃会计入断路器的判定，导致该报价方暂时无法接收新的 RFQ 请求。只有赢得独占权的报价方才会放弃。非独占填充方从未获得独占权，因此不会放弃，也不会受到断路器影响。
+  - question: 其他填充方覆盖我的独占权，会算作放弃吗？
+    answer: |-
+      不会。主网订单可以使用软独占（exclusivityOverrideBps > 0），允许非独占填充方在独占窗口内通过支付覆盖罚金来填充订单；这意味着兑换方会收到额外代币。这不算作放弃。系统明确允许这种做法，以便在遵守独占权和为兑换方争取最佳价格之间取得平衡。只有独占窗口结束时没有任何填充方（包括独占填充方）结算订单，才会计为放弃。
+  - question: 如果独占期结束后由其他填充方填充了订单，会发生什么？
+    answer: 在独占窗口结束后（DutchV3 链上为 decayStartBlock，Ethereum 上为 decayStartTime），所有填充方都可以在荷兰式拍卖中平等竞争。如果原填充方或其他填充方在价格衰减阶段填充了订单，放弃该订单的填充方仍会受到惩罚。
+  - question: 放弃后冷却期如何运作？
+    answer: |-
+      断路器每 10 分钟运行一次，并根据平滑后的放弃率拦截报价方，而不是根据单次放弃决定。它会评分过去 24 小时内各报价方已完成的独占订单，每个填充地址最多取最近的 100 笔，并汇总所有链。拦截结束后，只有拦截结束后完成的订单才计入评分。放弃率为 (放弃次数 + 1) / (订单数 + 20)，这会将小样本拉向 5%。该比率超过拦截阈值时，报价方会被拦截。拦截时长为 15 分钟 × 2^n，其中 n 是报价方的升级级别（首次拦截为 0，每次拦截递增 1，最高为 7）：15 分钟、30 分钟、60 分钟、120 分钟，依此类推，最长 32 小时。如果拦截期间仍在处理的订单以高于阈值的比率发生放弃，拦截会从当前结束时间起按下一级时长延长。连续通过 6 次检查（约 1 小时）后，n 减 1。一次有效检查至少包含一笔新评分的订单，且没有新的放弃。出现新放弃会重置计数；没有新评分订单的检查会跳过。订单会在截止时间约 2 小时后评分，以用于恢复判断。除定时冷却外，如果报价方的放弃率持续高于项目阈值，也可能会被完全移出报价方集合。
+  - question: 模拟失败会计作放弃吗？
+    answer: 不会。只有报价方赢得独占权、但未能在独占窗口结束前于链上填充订单，才会计作放弃。链下模拟失败（例如报价验证或 gas 估算失败）不会触发断路器。
+  - question: 如何提交工单？
+    answer: 使用帮助表单即可在不离开此页面的情况下联系团队。
+  - question: 如何获取最新消息？
+    answer: 订阅 t.me/UniswapXdiscussion Telegram 频道，接收 UniswapX 公告。
+---
+
+## 入门
+
+<details>
+  <summary>如何获取订单？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  填充方应通过轮询获取订单，并将频率限制为 4 RPS。订单端点提供缓存的响应，超过 4 RPS 的请求会返回 `429`。每次响应最多返回最近的 50 笔订单，并按最新时间排序。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>轮询订单需要 API 密钥吗？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  不需要。订单 API 与 Trading API 是独立服务，轮询开放订单不需要 API 密钥。提高 Trading API 密钥的速率限制不会增加你的轮询吞吐量。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>如何成为报价方？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  [申请成为报价方](/quoter)。Uniswap Labs 会审核每份申请并遴选报价方；他们会竞争每笔订单的独占窗口。窗口结束后，任何填充方都可以填充订单。如有问题，请发送电子邮件至 [quoters@uniswap.org](mailto:quoters@uniswap.org)。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>应该使用哪个 `orders` 端点？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  有三个不同的端点都称为“orders”。填充方应使用第一个。
+
+  - `api.uniswap.org` 上的 `GET /v2/orders`：轮询待填充的开放订单。这是填充方端点。
+  - `trade-api.gateway.uniswap.org` 上的 `POST /v1/order`：提交已签名订单，供兑换方和集成方使用，需要 API 密钥。
+  - `trade-api.gateway.uniswap.org` 上的 `GET /v1/orders`：检查已提交订单的状态，需要 API 密钥。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>收到 429 后应该怎么办？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  退避并停止轮询，直到限制解除。不要重试。
+
+  遭限流的请求会返回 HTTP `429` 和错误代码 `TOO_MANY_REQUESTS`。被拦截的请求仍会计入滚动五分钟窗口，因此在限流期间重试会使窗口持续饱和，并延长拦截时间。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>目前还支持 Webhook 吗？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  由于性能下降，UniswapX 已弃用 Webhook，且不再接收新的 Webhook 集成。现有集成将继续工作，但新的填充方应开始轮询 API 订单，并将频率限制为 4 RPS。我们正在探索后续使用 WebSocket 连接。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>要接收报价请求，需要将哪些 IP 地址加入允许列表？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  将 UniswapX 报价请求的来源 IP 加入允许列表，以便报价服务器接收 RFQ 请求。
+
+  - Beta 测试环境：`3.135.148.114`
+  - 生产环境：`3.138.88.28`
+
+  </div>
+
+</details>
+
+<details>
+  <summary>为什么我收不到所有链的报价请求？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  默认情况下，报价方端点会收到每条 UniswapX 链以及 `v2`、`v3` 订单的请求。请参阅[你会收到的链和版本](/docs/liquidity/uniswapx/filling/become-a-quoter#chains-and-versions-you-receive)。
+
+  使用 `tokenInChainId` 字段进行筛选；对于你不提供报价的链，返回 HTTP 状态码 `204`。
+
+  各链使用的拍卖类型和 Reactor 请参阅[选择集成方式](/docs/liquidity/uniswapx/filling/overview#choose-your-integration-path)表格。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>如何知道需要在哪条链上报价？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  报价请求包含 `tokenInChainId` 字段，该字段标识意图所在的链。如果你不打算为某条链报价，请返回 HTTP 状态码 `204`。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>需要多快返回报价？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  报价响应必须在 500ms 内返回才会被采纳。每条链的时限都相同。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>在 Ethereum 上报价时，预期 RPS 是多少？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  1 RPS。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>RFQ 支持哪些代币？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  支持所有代币，但[不受支持的代币列表](https://unsupportedtokens.uniswap.org/)中列出的代币除外。
+
+  </div>
+
+</details>
+
+## 技术问题
+
+<details>
+  <summary>我收到 404，提示没有可用报价，这是为什么？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  出现此错误有多种原因：
+
+  - **价格影响**：如果直接通过 AMM 执行效果更好，UniswapX 会使用筛选规则将交易路由到 AMM。如果价格影响过高，或者经由 UniswapX 路由的收益不够明显，则不会为该代币对返回报价。
+
+  - **订单金额**：除 Tempo 外，每条 UniswapX 链上的 UniswapX 报价都有相当于 300 美元的最低兑换金额；Tempo 没有最低金额。低于最低金额时，只有当 UniswapX 报价比 AMM 路由至少改善 0.2% 才会采用。金额极大的订单可能超过报价方可用的流动性。
+
+  - **响应延迟**：无论在哪条链上，如果填充方响应超过 500ms，报价都会被拒绝。请确保基础设施始终能满足此延迟要求。报价服务器位于 AWS `US-EAST-2`；如需降低延迟，可以考虑将服务部署在同一区域。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>交易因某种原因回滚（例如 `DeadlineReached`）是什么意思？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  UniswapX Reactor 会返回 `DeadlineReached`、`InvalidCosignerInput` 和 `InvalidCosignerOutput` 等自定义错误。请在 UniswapX 代码库的 [Reactor 和基础合约](https://github.com/Uniswap/UniswapX/tree/main/src/reactors)中查找回滚选择器，以确定原因。
+
+  [`src/v4`](https://github.com/Uniswap/UniswapX/tree/main/src/v4) 下定义的自定义错误（例如 `IntentAlreadyCancelled` 和 `ChunkSizeBelowMin`）属于 v4 DCA Hook，而非生产环境中的荷兰式 Reactor。不要将其与当前订单回滚混淆。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>为什么我的服务器停止接收报价请求？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  有两个原因。
+
+  **放弃率拦截**：你的服务器可能被放弃率监控器暂时拦截。如果你赢得 RFQ 却没有填充订单，就会被计为一次“放弃”。放弃次数过多后，RFQ 请求会被暂时暂停。
+
+  遭拦截期间，你的端点不会收到报价请求，但可能会收到单独的 `POST` 请求，其请求正文只有 `blockUntilTimestamp`，即拦截结束时的 Unix 时间（秒）。通知请求的超时时间为 10ms，且不会重试；收到后请记录，但不要依赖它。请参阅[因断路器而停用时的 Schema](/docs/liquidity/uniswapx/filling/become-a-quoter#schema-when-disabled-due-to-circuit-breaker)。
+
+  **超时**：Uniswap Labs 可自行决定暂时停用在相当比例报价请求中超时的报价端点，直到问题得到解决。完整的响应要求请参阅[成为报价方](/docs/liquidity/uniswapx/filling/become-a-quoter#performance-expectations)。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>为什么我的填充交易未通过 Permit2 nonce 检查？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  Permit2 nonce 检查失败通常意味着：
+
+  - 订单已被其他填充方填充
+  - 用户已取消订单
+  - 签名已过期
+
+  尝试填充之前，请确认订单仍然有效。另请参阅：“如何知道订单是否仍可填充？”
+
+  </div>
+
+</details>
+
+## 订单机制 {#order-mechanics}
+
+<details>
+  <summary>如何知道订单是否仍可填充？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  使用 [UniswapXOrderQuoter](https://github.com/Uniswap/sdks/blob/416793e034dd065fe3310f7c26b75c7255f610bb/sdks/uniswapx-sdk/src/utils/OrderQuoter.ts#L175) 模拟即可判断订单是否仍可填充。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>如何生成 `orderHash`？能保证其唯一吗？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  `orderHash` 值根据订单中的 witness 信息生成哈希，因此可保证在密码学意义上唯一。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>为什么每个报价都会收到反向请求（例如 USDC&lt;&gt;ETH 和 ETH&lt;&gt;USDC）？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  每个实际报价会发出两个报价请求，以混淆兑换方的真实请求并降低遭遇抢跑的可能性。
+
+  如果这一对请求中的任意一个超时或失败，整组请求都会被丢弃。请参阅[成对请求](/docs/liquidity/uniswapx/filling/become-a-quoter#paired-requests)。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>获胜报价后的独占期有多长？它是固定值还是动态值？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  主网上的独占期目前为 **24 秒（2 个区块）**，由共同签名方在共同签署订单时设置。它不是固定的协议常量，未来可能会改变。
+
+  使用 DutchV3 Reactor 的链按**区块编号**而非秒数计算独占窗口。共同签名方会将 `decayStartBlock` 设为当前区块加上 `ceil(5 seconds / average block time)`：
+
+  | 链 | 区块数 | 约合秒数 |
+  | --- | --- | --- |
+  | Arbitrum | 20 | 5 |
+  | Arc | 11 | 5.3 |
+  | Avalanche | 5 | 5 |
+  | Base | 3 | 6 |
+  | BNB Smart Chain | 12 | 5.4 |
+  | Ink | 5 | 5 |
+  | Monad | 13 | 5.2 |
+  | Robinhood Chain | 50 | 5 |
+  | Tempo | 10 | 5 |
+  | Unichain | 5 | 5 |
+
+  秒数根据各链的平均出块时间估算；实际出块时间可能不同。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>为什么有些订单没有独占填充方？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  订单发布时会进行最后一轮报价。只有当获胜报价能改善兑换方的结果时，才会分配独占权。
+
+  如果没有报价符合条件，订单会在没有独占填充方的情况下发布，并直接进入价格衰减阶段。这称为缺失独占权。如果最后一轮没有任何报价方响应，就不会创建订单，因此也没有可填充的订单；系统会要求用户重新请求报价。
+
+  </div>
+
+</details>
+
+## 原生 ETH 输入 {#native-eth-input}
+
+<details>
+  <summary>什么是 `ERC20ETH`？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  `ERC20ETH` 是一个轻量级 ERC-20 封装器，为原生 ETH 提供 `transfer`、`approve`、`transferFrom` 和 `permit` 接口。它可让 EIP-7702 委托账户在 UniswapX 和 [Permit2](/docs/trading/swapping-api/concepts/permit2) 等基于 ERC-20 的流程中使用原生 ETH。
+
+  UniswapX 依赖 Permit2 额度，在订单填充时提取兑换方的输入代币。原生 ETH 无法授予标准 ERC-20 额度，因此以前使用原生 ETH 输入需要先将 ETH 包装成 WETH。借助 EIP-7702 和 ERC-7914，`ERC20ETH` 允许兼容的智能钱包向支出方授予原生 ETH 额度，并通过标准 ERC-20 转账接口转移 ETH。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>`ERC20ETH` 如何工作？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  `ERC20ETH` 基于 Solady 的 ERC-20 实现，支持 EIP-2612 `permit`，并自动为 Permit2 设置无限额度。
+
+  该合约不维护内部余额，而是依赖实际的原生 ETH 余额；`balanceOf` 会有意回滚，以防止双入口余额检查错误。
+
+  调用 `transfer` 和 `transferFrom` 时，`ERC20ETH` 会在发送方上调用 ERC-7914 的 `transferFromNative`，因此发送方必须实现 ERC-7914。合约会从发送方提取原生 ETH，随后立即转发给接收方，并发出标准 ERC-20 `Transfer` 或 `Approval` 事件，以兼容各类工具。
+
+  `ERC20ETH` 已由 [OpenZeppelin 审计](https://www.openzeppelin.com/news/uniswap-erc20eth-audit)。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>填充方如何处理输入代币为 `ERC20ETH` 的订单？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  填充方可能会看到 `inputTokenAddress` 为 `ERC20ETH` 部署地址 `0x00000000e20E49e6dCeE6e8283A0C090578F0fb9` 的 UniswapX 订单。
+
+  `ERC20ETH` 没有流动性资金池。在路由逻辑中对该地址进行特殊处理，并将输入视为原生 ETH。
+
+  链上填充方调用流程：
+
+  1. UniswapX 订单的 `inputTokenAddress` 为 `ERC20ETH`。
+  2. Reactor 像处理其他 ERC-20 代币一样处理它，并调用 `permitWitnessTransferFrom`。
+  3. Permit2 通过 `ERC20ETH` 提取输入；它向填充方的 EOA 或合约发送实际的原生 ETH，而不是 `ERC20ETH` 代币余额。
+  4. 在填充方回调中，将该 ETH 经 AMM 路由，以兑换出所请求的输出代币。剩余 ETH 由填充方持有。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>兑换方使用原生 ETH 输入前需要做什么设置？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  兑换方需要一个支持 ERC-7914 的 EIP-7702 钱包。钱包会一次性向 `ERC20ETH` 授予原生 ETH 额度，此操作可以与初始 EIP-7702 委托一起打包。
+
+  完成设置后，兑换方只需为每次兑换签署常规的链下 Permit2 EIP-712 消息。无需在每笔交易前将 ETH 包装成 WETH。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>`ERC20ETH` 部署在哪里？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  `ERC20ETH` 部署在 `0x00000000e20E49e6dCeE6e8283A0C090578F0fb9`；在部署了该合约的链上地址均相同，这是通过确定性 CREATE2 部署和挖出的 vanity 地址实现的。并非所有 UniswapX 链都部署了此合约，因此使用前请在 [Deployments](/docs/liquidity/uniswapx/deployments) 页面或 deployments.json 中检查对应链。
+
+  参考资料：
+
+  - [`ERC20ETH` 源代码](https://github.com/Uniswap/ERC20-eth)
+  - [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702)
+  - [ERC-7914：从原生代币转账](https://github.com/ethereum/ERCs/blob/master/ERCS/erc-7914.md)
+  - [OpenZeppelin 对 `ERC20ETH` 的审计](https://www.openzeppelin.com/news/uniswap-erc20eth-audit)
+  - [UniswapX 协议代码库](https://github.com/Uniswap/UniswapX)
+
+  </div>
+
+</details>
+
+## 放弃机制 {#fade-mechanics}
+
+<details>
+  <summary>什么情况算作放弃？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  报价方通过 RFQ 赢得某笔订单的独占权，但**在独占窗口结束前没有填充订单**，即算作一次**放弃**；无论订单后来被填充还是最终过期且未被填充，均如此处理。最终处于已取消、资金不足或错误状态的订单不计入评分。放弃会计入断路器的判定，导致该报价方暂时无法接收新的 RFQ 请求。
+
+  只有赢得独占权的报价方才会放弃。非独占填充方从未获得独占权，因此不会放弃，也不会受到断路器影响。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>其他填充方覆盖我的独占权，会算作放弃吗？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  **不会**。主网订单可以使用**软独占**（exclusivityOverrideBps > 0），允许非独占填充方在独占窗口内通过支付覆盖罚金来填充订单；这意味着兑换方会收到额外代币。
+  
+  这不算作放弃。系统明确允许这种做法，以便在遵守独占权和为兑换方争取最佳价格之间取得平衡。只有独占窗口结束时没有**任何**填充方（包括独占填充方）结算订单，才会计为放弃。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>如果独占期结束后由其他填充方填充了订单，会发生什么？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  在独占窗口结束后（DutchV3 链上为 `decayStartBlock`，Ethereum 上为 `decayStartTime`），所有填充方都可以在荷兰式拍卖中平等竞争。如果原填充方或其他填充方在价格衰减阶段填充了订单，放弃该订单的填充方仍会受到惩罚。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>放弃后冷却期如何运作？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  断路器每 10 分钟运行一次，并根据**平滑后的放弃率**拦截报价方，而不是根据单次放弃决定。
+
+  - **统计窗口**：过去 24 小时内各报价方已完成的独占订单，每个填充地址最多取最近 100 笔，并汇总所有链。拦截结束后，只有拦截结束后完成的订单才计入评分。
+  - **放弃率**：`(fades + 1) / (orders + 20)`。平滑算法会将小样本拉向 5%，因此少量订单中出现一次放弃也不会触发拦截。
+  - **触发条件**：比率超过拦截阈值时，报价方会被拦截。
+  - **拦截时长**：`15 min × 2^n`，其中 `n` 是报价方的升级级别（首次拦截为 0，每次拦截递增 1，最高为 7）：15 分钟、30 分钟、60 分钟、120 分钟，依此类推，最长 32 小时。
+  - **拦截期间的放弃**：如果拦截期间仍在处理的订单以高于阈值的比率发生放弃，拦截会从当前结束时间起按下一级时长延长。
+  - **恢复**：连续通过 6 次检查（约 1 小时）后，`n` 减 1。一次有效检查至少包含一笔新评分的订单，且没有新的放弃。出现新放弃会重置计数；没有新评分订单的检查会跳过。订单会在截止时间约 2 小时后评分，以用于恢复判断。
+
+  完整策略见[源代码](https://github.com/Uniswap/uniswapx-parameterization-api/blob/72d594919da363af579f6e79e8bb3fc9d170deb8/lib/core/circuit-breaker.ts)。
+
+  除定时冷却外，如果报价方的放弃率持续高于项目阈值，也可能会被完全移出报价方集合。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>模拟失败会计作放弃吗？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  **不会。**只有报价方赢得独占权、但未能在独占窗口结束前**于链上**填充订单，才会计作放弃。链下模拟失败（例如报价验证或 gas 估算失败）不会触发断路器。
+
+  </div>
+
+</details>
+
+## 支持
+
+<details>
+  <summary>如何提交工单？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  使用 <HelpCenter topic="uniswapx-fillers">帮助表单</HelpCenter> 即可在不离开此页面的情况下联系团队。
+
+  </div>
+
+</details>
+
+<details>
+  <summary>如何获取最新消息？</summary>
+
+  <div style={{ marginInlineStart: '1rem' }}>
+
+  [订阅 Telegram 频道](http://t.me/UniswapXdiscussion)以接收 UniswapX 公告。
+
+  </div>
+
+</details>
+
+如需开发者支持，请通过 <HelpCenter topic="uniswapx-fillers">帮助表单</HelpCenter> 联系我们的团队。

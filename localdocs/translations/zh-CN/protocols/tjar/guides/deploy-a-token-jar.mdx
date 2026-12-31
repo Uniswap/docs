@@ -1,0 +1,110 @@
+---
+title: 部署 Token Jar
+sidebarTitle: 部署 Token Jar
+description: 使用 TJAR Factory 部署 Token Jar 和 releaser 合约对，选择释放条款，并安全配置费用来源。
+type: how-to
+---
+
+只需调用一次 Factory，就能部署一对配对的 jar 和 releaser。Factory 不会维护注册表，也不会保留对通过它部署的合约的任何权限。
+
+## 前置条件
+
+- [Foundry](https://getfoundry.sh/)，用于运行本页中的 `cast` 命令。
+- 目标链上有 gas 的部署账户。如果希望同一个 jar 在多条链上地址相同，请使用 EOA 部署。参阅“部署后连接费用来源”部分中的提示。
+- Factory 地址。该地址在所有受支持链上都相同。[部署](/docs/protocols/tjar/deployments)页面列出了地址和对应链。
+- `resource` 代币的地址以及该链的 RPC URL。
+
+## 参数
+
+| 参数 | 设置内容 | 后续可由谁更改 |
+|---|---|---|
+| `resource` | 搜索者用来清空 jar 的代币。建议使用不可变且不可升级的代币，因为释放 nonce 无法防范代币本身的变化。 | `owner` 或 `configSetter`，通过 `setConfig` |
+| `threshold` | 搜索者每次释放要发送的 `resource` 数量，单位为该代币的最小单位。如果将来设置协议费用，费用会额外加收。 | `owner` 或 `configSetter`，通过 `setConfig` |
+| `resourceRecipient` | 每次释放中接收 `threshold` 的地址，例如金库地址；也可以使用 `0xdead` 销毁代币。不能是 jar 或 releaser 的地址。 | `owner` 或 `configSetter`，通过 `setConfig` |
+| `owner` | 同时拥有 jar 和 releaser 的地址。它可以让 jar 指向新的 releaser、更改释放条款、任命 `configSetter` 并转移所有权。零地址会导致回退。传入 `0xdead` 可放弃所有权。 | `owner`，通过各合约上的 `transferOwnership` |
+| `configSetter` | 可选的第二个地址，只能更改释放条款，不能更改其他内容。传入 `address(0)` 可将此角色留空。 | `owner`，通过 `setConfigSetter` |
+
+`threshold` 的选择由操作方判断。较高的 threshold 意味着释放次数更少、每次释放更大，且两次释放之间有更多价值留在 jar 中。较低的 threshold 意味着清扫更频繁。其权衡在于，较少兑换代币会让代币价值在兑换前有更长时间波动；更频繁地兑换代币，则可能在费用超过 threshold 的价值时造成损失。
+
+## 部署
+
+```solidity
+(address jar, address releaser) = factory.deploy(
+    revenueToken,      // resource, the token searchers send
+    revenueRecipient,  // resourceRecipient, receives each release's threshold
+    threshold,         // amount searchers send, in the resource's smallest unit
+    owner,             // receives ownership of both contracts; zero reverts
+    configSetter,      // may retune terms; address(0) leaves the role unset
+    salt
+);
+```
+
+```bash
+cast send $FACTORY \
+    "deploy(address,address,uint256,address,address,bytes32)(address,address)" \
+    $RESOURCE $RESOURCE_RECIPIENT $THRESHOLD $OWNER $CONFIG_SETTER $SALT \
+    --rpc-url $RPC
+```
+
+在一笔交易中，Factory 会部署两个合约、在 jar 上设置 releaser、将两个合约的所有权转给 `owner`，并任命 `configSetter`。它会发出 `JarDeployed` 事件；初始条款会在同一笔交易中出现在 releaser 自身的 `ConfigSet` 事件中。
+
+任何人都可以调用 `deploy`，无需许可即可部署。
+
+## 谨慎选择角色
+
+`owner` 和 `configSetter` 是两个独立角色，可支持更好的运维安全。所有者始终可以直接调用 `setConfig`，因此 `configSetter` 仅用于委托权限。
+
+零地址 `owner` 会导致回退，因为这更可能是错误，而不是有意为之。使用 `0xdead` 放弃所有权。
+
+<Callout type="warn">
+放弃所有权不可逆。如果没有所有者且未设置 config setter，就无法调用 `setConfig` 或 `setReleaser`。唯一补救方法是部署第二个 jar，并将费用来源改为指向它。
+</Callout>
+
+## 部署后连接费用来源
+
+`predictJar` 可以在 jar 尚未存在时返回其地址，因此操作方可以先在每条链上确认地址，再进行部署。
+
+```bash
+cast call $FACTORY "predictJar(address,bytes32)(address)" $DEPLOYER $SALT --rpc-url $RPC
+```
+
+只有在 jar 部署完成后，才应将费用来源指向它。Uniswap v2 的 `feeTo` 等推送式来源一旦设置，就会开始发送资产；在 jar 部署前发送的资产会留在一个普通地址中，直到 jar 部署完成。顺序应为：预测地址、部署，再连接费用来源。
+
+<Callout type="warn">
+只有在该链上通过规范 Factory，且由同一地址调用 Factory，才能使用预测地址。
+
+通过 CREATE 创建的合约钱包可能被他人在另一条链上以相同地址重新创建；这样一来，非预期方就能以该发送者身份调用 `deploy`，并将 jar 的所有权交给自己。
+</Callout>
+
+## 在每条链上使用相同地址
+
+实际 CREATE2 salt 为 `keccak256(msg.sender, salt)`。使用相同地址和相同 salt 进行部署，jar 在每条链上都会得到相同地址。
+
+## 后续调整条款
+
+```bash
+cast send $RELEASER \
+    "setConfig(address,address,uint256,uint256)" \
+    $RESOURCE $RESOURCE_RECIPIENT $THRESHOLD $MAX_RELEASE_LENGTH \
+    --rpc-url $RPC
+```
+
+四个参数会一并变更，而且每次调用都会递增释放 nonce，因此搜索者无法按旧条款执行。请注意，配置更改会使所有进行中的 `release()` 回退，并消耗这些搜索者的 gas。有关 nonce 能提供和不能提供的保障，请参阅 [Releaser](/docs/protocols/tjar/concepts/releasers)。
+
+若要更改其他内容，请通过 `factory.deployReleaser` 部署新的 releaser，再通过 `jar.setReleaser` 接纳它。
+
+## 验证部署
+
+```bash
+cast call $JAR "releaser()(address)" --rpc-url $RPC                  # the new releaser
+cast call $JAR "owner()(address)" --rpc-url $RPC                     # the owner
+cast call $RELEASER "TOKEN_JAR()(address)" --rpc-url $RPC            # the jar
+cast call $RELEASER "releaseCost()(uint256,uint256)" --rpc-url $RPC  # total, fee
+cast call $RELEASER "nonce()(uint256)" --rpc-url $RPC
+```
+
+## 后续阅读
+
+- [Releaser](/docs/protocols/tjar/concepts/releasers)：了解完整的条款模型和轮换方式。
+- [Fee Controller](/docs/protocols/tjar/concepts/fee-controller)：了解目前尚未设置的可选协议费用。
+- [搜索 Token Jar](/docs/protocols/tjar/guides/search-token-jars)：了解搜索者如何查找并为 jar 定价。

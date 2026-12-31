@@ -1,0 +1,24 @@
+---
+title: '通过 Uniswap API 管理流动性'
+description: '通过 Uniswap API 管理流动性头寸的概览'
+
+---
+
+## 整体消息流程
+
+下图展示了尚未持有流动性头寸的集成方如何创建和管理流动性头寸。灰色步骤通过 Uniswap Labs API 执行，红色步骤由集成方写入区块链。
+
+![流动性提供者 API 工作流程](../images/managing-liquidity-via-api.svg)
+
+1. 集成方使用 [`/check_approval`](/docs/api-reference/check_lp_approval) 请求，检查是否已获得向目标池发送代币所需的授权。
+   1. 如果尚未获得授权，API 会为每种尚未获批的代币返回一笔构造完整的交易，供集成方签名。
+2. 然后，集成方使用 [`/create`](/docs/api-reference/create_position) 请求提交拟创建的头寸。
+   1. API 会检查池是否已存在。如果池不存在，响应会返回一笔用于创建池的构造完整的交易，用户必须签名。
+   2. API 还会返回一笔用于创建头寸（例如，向池中添加流动性）的构造完整的交易，用户必须签名。
+3. 随着时间推移，集成方可能需要执行其他操作来管理其流动性池（LP）头寸：
+   1. 流动性提供者通常会使用 [`/claim_fees`](/docs/api-reference/claim_fees) 请求，领取从池中赚取的费用。
+   2. 集成方可能需要调整已投入池中的代币配置。集成方可以使用 [`/increase`](/docs/api-reference/increase_position) 请求向池中追加代币，也可以使用 [`/decrease`](/docs/api-reference/decrease_position) 端点减少头寸或将其全部撤出。
+
+如果你已准备好开始构建，可以从 [Uniswap Developer Platform](https://developers.uniswap.org/dashboard/welcome?utm_medium=eco&utm_source=platform&utm_campaign=20260428-liquidity-api&utm_content=getting-started&utm_term=self-serve) 获取 API 密钥。
+
+如需开发者支持，请通过 <HelpCenter topic="uniswap-api">帮助表单</HelpCenter> 联系我们的团队。

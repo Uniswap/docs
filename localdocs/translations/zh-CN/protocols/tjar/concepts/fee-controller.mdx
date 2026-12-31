@@ -1,0 +1,42 @@
+---
+title: TJAR Fee Controller
+sidebarTitle: Fee Controller
+description: 了解可选的 TJAR 协议费用、其硬性上限，以及 releaser 如何在执行时实时读取费用。
+---
+
+Fee Controller 是用于可选协议费用的链级单例。Factory 部署的每个 releaser 都持有对它的不可变引用，并在计算释放价格时读取其配置，因此无需触碰任何操作方的合约，就能在同一位置设置或更改费用。
+
+## 费用收取方式
+
+如果设置了费用，费用按 `threshold * feeBps / 10_000` 计算，以 `resource` 代币支付，**并在 threshold 之外额外收取**。操作方的 `threshold` 仍是其净额。
+
+```solidity
+function feeConfig() external view returns (uint256 bps, address recipient);
+function MAX_FEE_BPS() external view returns (uint256);
+```
+
+`feeConfig()` 会在一次调用中返回两个值，因此搜索者和 releaser 始终依据一致状态计算价格。在 releaser 上，`releaseCost()` 会同时返回总扣款和费用部分。
+
+## 当前状态
+
+所有链上的费用目前均为 **0 bps**，并且未设置费用接收方。
+
+`feeBps` 永远不会超过 `MAX_FEE_BPS`，其值为 1000 bps（10%）。该上限是编译时常量，不是可配置项。
+
+## 费用对搜索者的影响
+
+如果设置了协议费用，它就是 releaser 的 nonce 无法涵盖的唯一释放条款。从模拟到后续交易执行期间，费用可能发生变化，而不会递增 nonce。
+
+`maxFee` 可以防范这种情况，避免执行搜索者意料之外的协议费用。传入 `type(uint256).max` 表示接受最高 1000 bps 上限内的任何费用。如果费用升高到超过此上限，交易会回退并触发 `FeeExceedsMax(fee, maxFee)`。
+
+## 所有权
+
+只有所有者可以更改费用或费用接收方；每条链上的所有者都是 Uniswap 治理。所有权是按链分别记录的状态，因此各链的所有者地址可能不同，但合约地址相同。
+
+例如，如果代币将费用接收方列入黑名单，导致其无法接收 `resource`，释放就会回退，费用会安全地留在 jar 中，直到接收方或 `resource` 发生变化。操作方如果发现自己的 jar 无法清空，应留意这一点。
+
+## 确定性部署
+
+Fee Controller 通过规范的 CREATE2 部署器在每条链上各部署一次，且地址相同。它唯一的构造函数参数是初始所有者；每条链上都以相同方式传入该参数，因此 initcode 保持一致，合约地址也就不受链影响。之后，所有权会转给每条链上的治理执行器；由于所有权保存在存储中而不在 initcode 中，各链上的执行器可以不同。
+
+Uniswap 协议费用流程会将协议费用兑换为 UNI 并销毁，相关说明见 [Uniswap Protocol Fees](/docs/protocols/protocol-fee/overview)。

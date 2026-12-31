@@ -1,0 +1,5 @@
+{
+  "title": "流动性提供者",
+  "pages": ["concentrated-liquidity", "range-orders", "lp-calculations"],
+  "defaultOpen": false
+}

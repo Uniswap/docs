@@ -1,0 +1,59 @@
+---
+title: 实现兑换
+description: 使用 Router 函数和外部价格安全检查，在智能合约中实现 Uniswap v2 兑换。
+---
+
+从智能合约进行交易时，最重要的一点是必须能够访问外部价格源。没有它，交易可能遭到抢先交易，造成重大损失。
+
+_更多信息请阅读[安全注意事项](#safety-considerations)。_
+
+## 使用 Router
+
+安全兑换代币最简单的方式是使用 Router。它提供多种方法，可安全地兑换不同资产。你会发现，对于精确数量的 ETH 或代币输入、输出的每种组合，都有一个对应函数。
+
+首先，你必须使用外部价格源来计算要调用函数的安全参数。卖出精确输入数量时，安全参数是最小接收数量；买入精确输出数量时，安全参数是你愿意支付的最大数量。
+
+此外，还要确保你的合约持有足够的 ETH 或代币来完成兑换，并且已授权 Router 提取相应数量的代币。
+
+_有关如何获取价格的深入讨论，请参阅[定价](/docs/protocols/v2/concepts/pricing#pricing-trades)页面。_
+
+## 示例
+
+假设你想从智能合约中兑换 50 DAI，尽可能多地获得 ETH。
+
+### transferFrom
+
+兑换之前，智能合约需要控制 50 DAI。最简单的做法是对 DAI 调用 `transferFrom`，并将所有者设为 `msg.sender`：
+
+```solidity
+uint amountIn = 50 * 10 ** DAI.decimals();
+require(DAI.transferFrom(msg.sender, address(this), amountIn), 'transferFrom failed.');
+```
+
+### approve
+
+现在合约拥有 50 DAI，需要授权 Router 提取这些 DAI：
+
+```solidity
+require(DAI.approve(address(UniswapV2Router02), amountIn), 'approve failed.');
+```
+
+### swapExactTokensForETH
+
+现在可以执行兑换了：
+
+```solidity
+// amountOutMin must be retrieved from an oracle of some kind
+address[] memory path = new address[](2);
+path[0] = address(DAI);
+path[1] = UniswapV2Router02.WETH();
+UniswapV2Router02.swapExactTokensForETH(amountIn, amountOutMin, path, msg.sender, block.timestamp);
+```
+
+## 安全注意事项
+
+以太坊交易发生在对抗性环境中，因此未执行安全检查的智能合约_可能会被利用牟利_。如果智能合约在没有进行安全检查的情况下，将 Uniswap 当前价格视为“公平”价格，_就容易受到操纵_。例如，恶意行为者可以轻易地在兑换之前和之后插入交易（即“夹击”攻击），使智能合约以差得多的价格交易，并以交易者的损失为代价获利，随后再让合约恢复原状。（一个重要的例外情况是，在流动性极高的资金池中交易和/或交易金额较小时，可以缓解此类攻击。）
+
+防范此类攻击的最佳方式是使用外部价格源或“价格预言机”。最好的“预言机”其实只是_交易者在链下观察当前价格_，并将该价格作为安全检查传入交易。这种策略最适合_由用户代表自己发起交易_的情况。
+
+不过，如果无法使用链下价格，就应该改用链上预言机。确定具体场景下的最佳预言机不属于本指南的范围；有关 Uniswap v2 预言机方案的更多详情，请参阅[预言机](/docs/protocols/v2/concepts/oracles)。

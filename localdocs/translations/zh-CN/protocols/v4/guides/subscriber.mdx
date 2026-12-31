@@ -1,0 +1,78 @@
+---
+title: 订阅者合约
+description: 实现接收 Uniswap v4 头寸生命周期通知的 subscriber 合约。
+---
+
+## 背景
+
+对于希望支持自定义_流动性挖矿_的开发者，可以使用 Subscriber 合约接收有关头寸修改或转移的通知。
+
+## 指南
+
+### 1. 实现 [`ISubscriber`](https://github.com/Uniswap/v4-periphery/blob/main/src/interfaces/ISubscriber.sol) 接口
+
+也可以参阅 [MockSubscriber](https://github.com/Uniswap/v4-periphery/blob/main/test/mocks/MockSubscriber.sol)，了解实际实现示例。
+
+```solidity
+import {ISubscriber} from "v4-periphery/src/interfaces/ISubscriber.sol";
+
+contract MySubscriber is ISubscriber {
+    uint256 public notifySubscribeCount;
+    uint256 public notifyUnsubscribeCount;
+    uint256 public notifyModifyLiquidityCount;
+    uint256 public notifyBurnCount;
+    // other implementations...
+
+    function notifySubscribe(uint256, bytes memory) external onlyByPosm {
+        notifySubscribeCount++;
+    }
+
+    function notifyUnsubscribe(uint256) external onlyByPosm {
+        notifyUnsubscribeCount++;
+    }
+
+    function notifyModifyLiquidity(uint256, int256, BalanceDelta) external onlyByPosm {
+        notifyModifyLiquidityCount++;
+    }
+
+    function notifyBurn(uint256, address, PositionInfo, uint256, BalanceDelta)
+        external
+        onlyByPosm
+    {
+        notifyBurnCount++;
+    }
+}
+```
+
+### 2. 关于 `unsubscribe()` 的注意事项
+
+为防止取消订阅期间发生 gas 骚扰，Uniswap v4 在调用 subscriber 的 `notifyUnsubscribe()` 函数时会设置固定的变量 `unsubscribeGasLimit`。
+
+如果没有此限制，恶意 subscriber 可能会阻止流动性提供者取消订阅。如果 `notifyUnsubscribe()` 消耗过多 gas，取消订阅交易就会回滚，从而造成拒绝服务。
+
+设置 gas 限制后，如果 subscriber 通知失败，取消订阅仍会成功，只会跳过向 subscriber 发送通知。
+
+以下代码摘自 `Notifier` 中的 [`_unsubscribe()`](https://github.com/Uniswap/v4-periphery/blob/main/src/base/Notifier.sol#L80)：
+```solidity
+if (address(_subscriber).code.length > 0) {
+    // require that the remaining gas is sufficient to notify the subscriber
+    // otherwise, users can select a gas limit where .notifyUnsubscribe hits OutOfGas yet the
+    // transaction/unsubscription can still succee
+    if (gasleft() < unsubscribeGasLimit) GasLimitTooLow.selector.revertWith();
+    try _subscriber.notifyUnsubscribe{gas: unsubscribeGasLimit}(tokenId) {} catch {}
+}
+```
+
+### 3. 选择启用 subscriber 合约
+
+若要选择启用 subscriber 合约，请在 `PositionManager` 上调用 `subscribe()`。
+
+```solidity
+import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
+
+IPositionManager posm = IPositionManager(<address>);
+ISubscriber mySubscriber = ISubscriber(<address>);
+
+bytes memory optionalData = ...;
+posm.subscribe(tokenId, mySubscriber, optionalData);
+```

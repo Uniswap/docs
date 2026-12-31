@@ -1,0 +1,99 @@
+---
+title: Universal Router 命令
+description: 参考 Uniswap Universal Router 命令编码、支持的 v2 命令，以及 execute 流程中的组合模式。
+---
+
+发往 `UniversalRouter` 的交易以紧凑的命令流表示。每条命令对应一个操作模块，并从 `inputs[i]` 读取一项经过 ABI 编码的数据。
+
+## 执行入口
+
+大多数集成会通过以下某个 `execute` 重载来执行：
+
+```solidity
+execute(bytes calldata commands, bytes[] calldata inputs, uint256 deadline)
+execute(bytes calldata commands, bytes[] calldata inputs)
+```
+
+这两个重载处理相同的命令流。带 deadline 的重载还会增加时间戳保护。
+
+`UniversalRouter` 还提供 `executeSigned(...)`，用于设置签名上下文、验证签名负载，然后路由到 `execute(commands, inputs)`。
+
+## 命令字节编码
+
+每条命令占 1 个字节，布局如下：
+
+| 7 | 0 到 6 |
+|---|---|
+| `f` | `command` |
+
+- `f`：允许回退标志。若设置，某条命令失败时不会使整笔交易回退。
+- `command`：7 位命令标识符（分派逻辑中的 `commandType & 0x7f`）。
+
+未定义的命令值会回退并触发 `InvalidCommandType`。
+
+## 支持的命令（v2）
+
+| 命令 | 名称 |
+|---:|---|
+| `0x00` | `V3_SWAP_EXACT_IN` |
+| `0x01` | `V3_SWAP_EXACT_OUT` |
+| `0x02` | `PERMIT2_TRANSFER_FROM` |
+| `0x03` | `PERMIT2_PERMIT_BATCH` |
+| `0x04` | `SWEEP` |
+| `0x05` | `TRANSFER` |
+| `0x06` | `PAY_PORTION` |
+| `0x08` | `V2_SWAP_EXACT_IN` |
+| `0x09` | `V2_SWAP_EXACT_OUT` |
+| `0x0a` | `PERMIT2_PERMIT` |
+| `0x0b` | `WRAP_ETH` |
+| `0x0c` | `UNWRAP_WETH` |
+| `0x0d` | `PERMIT2_TRANSFER_FROM_BATCH` |
+| `0x0e` | `BALANCE_CHECK_ERC20` |
+| `0x10` | `V4_SWAP` |
+| `0x11` | `V3_POSITION_MANAGER_PERMIT` |
+| `0x12` | `V3_POSITION_MANAGER_CALL` |
+| `0x13` | `V4_INITIALIZE_POOL` |
+| `0x14` | `V4_POSITION_MANAGER_CALL` |
+| `0x21` | `EXECUTE_SUB_PLAN` |
+
+## 命令分组
+
+### 兑换
+
+- `V3_SWAP_EXACT_IN`、`V3_SWAP_EXACT_OUT`、`V2_SWAP_EXACT_IN`、`V2_SWAP_EXACT_OUT` 和 `V4_SWAP`。
+- 输入负载包含接收方、额度边界和路由/路径数据。
+- `V4_SWAP` 使用操作字节和参数数组，并将其路由到 v4 兑换和结算处理器。
+
+### Permit2 操作
+
+- `PERMIT2_TRANSFER_FROM`、`PERMIT2_TRANSFER_FROM_BATCH`、`PERMIT2_PERMIT` 和 `PERMIT2_PERMIT_BATCH`。
+- 这些命令用于配置或使用基于签名的转账权限。
+- 有关签名和额度语义，请参阅 [Permit2 概览](/docs/protocols/permit2/overview)。
+
+### 付款和余额检查
+
+- `SWEEP`、`TRANSFER`、`PAY_PORTION`、`WRAP_ETH`、`UNWRAP_WETH` 和 `BALANCE_CHECK_ERC20`。
+- 这些命令用于结算路由器持有的余额，并执行后置条件检查。
+- 常见模式包括部分成交后清理剩余余额。
+
+### 头寸和子计划操作
+
+- `V3_POSITION_MANAGER_PERMIT`、`V3_POSITION_MANAGER_CALL`、`V4_INITIALIZE_POOL`、`V4_POSITION_MANAGER_CALL` 和 `EXECUTE_SUB_PLAN`。
+- 这些命令支持流动性工作流和嵌套执行计划。
+- `EXECUTE_SUB_PLAN` 适用于条件分支和备用子流程。
+
+## 安全模式
+
+如果需要部分成交行为，请在命令上设置高位：
+
+```solidity
+command = 0x80 | 0x00; // V3_SWAP_EXACT_IN with allow-revert
+```
+
+使用允许回退时，应加入 `SWEEP` 等清理命令，避免资金滞留在路由器中。
+
+## 参考资料
+
+- [Universal Router 仓库](https://github.com/Uniswap/universal-router)
+- [Commands.sol](https://github.com/Uniswap/universal-router/blob/main/contracts/libraries/Commands.sol)
+- [Universal Router legacy v1.6.0](https://github.com/Uniswap/universal-router/tree/v1.6.0)

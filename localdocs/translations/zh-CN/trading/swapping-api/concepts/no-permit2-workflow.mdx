@@ -1,0 +1,173 @@
+---
+title: 使用代理授权兑换
+description: 无法使用 Permit2 签名时，使用 Uniswap API 代理授权流程兼容兑换。
+---
+
+## 不使用 Permit2 进行兑换
+
+Uniswap API 支持不需要 Permit2 签名的替代兑换流程。因基础设施限制而无法支持 Permit2 签名流程的集成方可以使用此选项。
+
+在此流程中，兑换钱包直接向代理合约授予标准 ERC-20 授权，然后由代理合约通过 Universal Router 路由兑换。这样，集成方可以继续使用传统的“授权后兑换”交易流程，无需生成 Permit2 签名。
+
+不过，**建议尽可能使用 [Permit2 流程](/docs/trading/swapping-api/concepts/permit2)**，因为它能为用户提供更好的安全性和更灵活的授权模式。
+
+<Callout type="warn" title="此流程不支持 UniswapX">
+代理授权流程无法执行 UniswapX 订单。UniswapX 需要 Permit2 签名，因此设置 `x-permit2-disabled` 后，API 只会返回通过 Universal Router 路由的 Uniswap Protocol（AMM）报价。需要使用 UniswapX 的集成方必须采用 [Permit2 流程](/docs/trading/swapping-api/concepts/permit2)。
+</Callout>
+
+## 何时使用代理授权
+不使用 Permit2 的流程可能适用于以下情况：
+
+- 你的基础设施要求严格遵循“授权 -> 兑换”的交易顺序
+- 你的系统无法生成 Permit2 签名
+- 你的钱包或签名系统不支持 EIP-712 签名
+
+## 代理授权流程的工作方式
+
+用户不使用 Permit2 授权，而是授权一个将兑换转发到 Universal Router 的代理合约。
+
+交易流程如下：
+
+1. 用户授权代理合约使用输入代币
+2. 将兑换交易发送到代理合约
+3. 代理合约将执行转发到 Universal Router
+
+代理合约是 Universal Router 的轻量封装，不会更改路由或定价行为。
+
+从技术角度看，此流程与 Permit2 工作流相同。你仍需发送 `/check_approval`、`/quote` 和 `/swap` 请求：
+
+1. 应用在标头中带上 `x-permit2-disabled` 调用 `/check_approval`
+2. API 返回针对代理合约的授权交易（如有必要）
+3. 兑换钱包（你的用户）签署该交易，然后由你广播
+4. 应用在标头中带上 `x-permit2-disabled` 调用 `/quote`
+5. API 返回报价和路由。`permitData` 始终为 `null`
+6. 应用在标头中带上 `x-permit2-disabled` 调用 `/swap`，生成最终兑换 calldata
+7. 兑换钱包（你的用户）签署兑换交易，然后由你广播
+
+## 启用代理授权流程
+
+Uniswap API 提供了用于停用 Permit2 行为的请求标头：`x-permit2-disabled`
+
+包含此标头时，API 会切换到代理授权模式。此设置会影响三个端点：
+
+| 端点 | 行为 |
+|----------|----------|
+| /check_approval | 返回针对代理合约的 ERC-20 approve calldata |
+| /quote | 不包含 permitData |
+| /swap | 兑换交易的目标是代理合约，而不是 Permit2 |
+
+代理地址因网络而异。不要对地址进行硬编码；请使用 `/check_approval` 返回的授权交易中的 spender，以及 `/swap` 返回交易中的 `to`。下表列出了 Uniswap API 在各网络上使用的地址。
+
+<Callout type="warn" title="请授权 API 返回的地址">
+代理还部署了另一个版本，地址为 `0x0000000085E102724e78eCd2F45DC9cA239Affad`。在下方列出的网络中，Uniswap API 只在 Ink 上使用此地址。在其他所有列出的网络上，Uniswap API 使用的地址均为 `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9`。如果授权的代理地址与 API 针对该网络返回的地址不同，该授权不会用于兑换。[部署](/deployments)页面及其 [deployments.json](/deployments.json) 数据流会列出这两个部署。如果某个网络有两行 SwapProxy，请授权标记为 Uniswap API 的那一行。
+</Callout>
+
+兑换代理目前部署在以下网络上。
+
+| 网络 | 链 ID | 合约地址 |
+|---------|----------|------------------|
+| Ethereum | 1 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Optimism | 10 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| BNB Chain | 56 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Unichain | 130 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Polygon | 137 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Monad | 143 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| X Layer | 196 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Worldchain | 480 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Soneium | 1868 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Base | 8453 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Arbitrum | 42161 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Celo | 42220 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Avalanche | 43114 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Ink | 57073 | `0x0000000085E102724e78eCd2F45DC9cA239Affad` |
+| Linea | 59144 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Zora | 7777777 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+
+### 测试网
+
+| 网络 | 链 ID | 合约地址 |
+|---------|----------|------------------|
+| Unichain Sepolia | 1301 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Monad Testnet | 10143 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+| Sepolia | 11155111 | `0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9` |
+
+## 授权和模拟行为
+
+使用代理授权流程时，授权和模拟路径与标准 Permit2 集成不同。
+
+Permit2 流程中，API 会模拟三次调用，以适配钱包的授权状态：
+
+1. approve（代币授权给 Permit2）
+2. Permit2 授权 Universal Router
+3. 执行兑换
+
+不使用 Permit2 的流程中，由于不涉及 Permit2，模拟路径更短：
+
+1. approve（代币授权给代理）
+2. 通过代理合约执行兑换
+
+因此，模拟序列中会更早调用兑换。内部实现会相应改变兑换交易的 gas 估算和验证方式。对于集成方，除了设置 `x-permit2-disabled` 之外，无需其他配置。
+
+Uniswap API 会自动调整授权检查、模拟行为和 gas 估算，以匹配基于代理的兑换流程。
+
+## 交易流程比较
+
+两种流程最终都会通过 **Universal Router** 执行兑换，但授权模式不同，如下所示：
+
+### Permit2 流程（推荐）
+
+1. 钱包授权 Permit2 使用代币（代币授权给 Permit2）
+2. Permit2 消息签名设置 Permit2 可在单笔交易中使用的代币数量
+3. 通过 Universal Router 兑换
+
+### 代理授权流程
+
+1. 钱包授权代理合约使用代币（代币授权给代理）
+2. 通过代理向 Universal Router 发起兑换
+
+## 为什么我们推荐使用 Permit2，而不是代理授权
+
+与代理授权工作流相比，Permit2 在安全性和易用性方面具有重要优势。
+
+### 1. 降低授权风险
+
+传统 ERC-20 授权（例如代理授权）会向合约授予长期有效且不受限制的代币额度。如果合约遭到入侵，这些授权仍然有效。这是恶意行为者耗尽受害者钱包资金最常用的攻击途径。
+
+Permit2 支持基于签名的授权，可将权限限定于特定兑换，从而降低长期授权风险。
+
+### 2. 减少钱包交易
+
+Permit2 可以将授权和兑换许可整合到单个交易流程中。这样可以减少不必要的授权交易，改善用户体验。一个长期有效的 Permit2 授权可以配合每次后续兑换所用的新链下（例如非交易）签名重复使用。
+
+### 3. 权限控制更灵活
+
+Permit2 支持：
+
+- 限定给特定合约使用的代币额度
+- 会过期的授权
+- 基于签名的授权
+
+与传统 ERC-20 授权相比，这提供了更安全、更灵活的模式。
+
+### 4. 更好地处理转账收费代币
+
+Permit2 还避免了不使用 Permit2 的代理流程中发生的额外代币转账。
+
+- 在标准 Permit2 流程中，代币通过单次转账直接从钱包转到 Universal Router。
+- 在代理授权流程中，代币会先从钱包转到代理合约，然后再转发到 Universal Router。
+
+这次额外转账会让转账费用收取两次：一次是在转给代理合约时，另一次是在转给 Universal Router 时。这会降低用户的执行效果。
+
+使用 Permit2 可以避免这一步额外转账，并帮助确保对具有非标准转账行为的代币也能获得更一致的执行结果。
+
+### 5. 生态系统标准
+
+Permit2 在以太坊生态系统中广泛采用，也是 Uniswap 界面使用的默认兑换流程。使用 Permit2 可确保你的集成遵循更广泛的 Uniswap 生态系统所采用的相同安全模式。
+
+## **建议**
+
+如果你的系统支持 EIP-712 签名，我们建议实现 Permit2 流程。不使用 Permit2 的流程应作为兼容选项，仅用于无法支持 Permit2 签名的系统。
+
+推荐集成方式请参阅 [Permit2 指南](/docs/trading/swapping-api/concepts/permit2)。
+
+如需开发者支持，请通过 <HelpCenter topic="uniswap-api">帮助表单</HelpCenter> 联系我们的团队。

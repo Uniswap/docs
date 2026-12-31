@@ -1,0 +1,34 @@
+---
+title: 支持元交易
+description: 了解 Uniswap v2 中通过 permit、域分隔符和 EIP-712 签名实现的元交易授权。
+---
+
+所有 Uniswap v2 资金池代币都通过 `permit` 函数支持元交易授权，因此在进行资金池代币的程序化交互之前，无需等待一笔单独的 approve 交易完成。
+
+## ERC-712
+
+在普通 ERC-20 代币合约中，所有者只能直接调用一个使用 `msg.sender` 授予权限的函数来登记授权。通过元授权，所有权和授权信息由调用方（有时称为中继者）传入函数的签名推导得出。使用以太坊私钥签署数据可能比较棘手，因此 Uniswap v2 采用了 [ERC-712](https://eips.ethereum.org/EIPS/eip-712)，这是一种获得社区广泛支持的签名标准，可确保用户安全并兼容钱包。
+
+## 域分隔符
+
+```solidity
+keccak256(
+  abi.encode(
+    keccak256('EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)'),
+    keccak256(bytes(name)),
+    keccak256(bytes('1')),
+    chainId,
+    address(this)
+  )
+);
+```
+
+- `name` 与合约中资金池代币的 `name()` 值一致。
+- `chainId` 由 [ERC-1344](https://ethereum-magicians.org/t/eip-1344-add-chain-id-opcode/1131) 的 `chainid` 操作码确定。
+- `address(this)` 是 Pair 的地址，请参阅[Pair 地址](/docs/sdks/v2/guides/getting-pair-address)。
+
+## Permit Typehash
+
+```solidity
+keccak256('Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)');`
+```

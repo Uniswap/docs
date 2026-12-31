@@ -1,0 +1,83 @@
+---
+title: 构建预言机
+description: 使用累积价格、观察窗口和弹性维护模式，构建 Uniswap v2 TWAP 预言机。
+---
+
+要在 Uniswap v2 上构建价格预言机，首先必须了解你的使用场景有哪些要求。确定所需的价格平均值类型后，只需按需存储 Pair 中的累积价格变量，并使用该变量的两次或更多次观察值计算平均价格。
+
+## 了解需求
+
+要了解自己的需求，首先应研究并回答以下问题：
+
+- 数据新鲜度是否重要？
+  也就是说：价格平均值是否必须包含当前价格？
+- 相比历史价格，近期价格是否更重要？
+  也就是说：当前价格的权重是否高于历史价格？
+
+请记录你的答案，供后续讨论时参考。
+
+## 预言机策略
+
+### 固定窗口
+
+如果数据新鲜度不重要，而且近期价格与历史价格的权重相同，那么每个周期存储一次累积价格就足够了（例如每 24 小时存储一次）。
+
+基于这些数据点计算平均价格，就能得到“固定窗口”；每个周期结束后都可以更新窗口。我们在[此处](https://github.com/Uniswap/uniswap-v2-periphery/blob/master/contracts/examples/ExampleOracleSimple.sol)编写了此类预言机示例。
+
+这个示例没有限制固定窗口的最大长度，也就是说，只要求窗口长度大于 1 个周期（例如 24 小时）。
+
+### 移动平均值
+
+如果数据新鲜度很重要，可以使用滑动窗口，在每个周期内不止一次测量累积价格变量。
+
+使用 Uniswap 累积价格变量，至少可以计算[两种移动平均值](https://www.investopedia.com/terms/m/movingaverage.asp#types-of-moving-averages)。
+
+[简单移动平均值](https://www.investopedia.com/terms/s/sma.asp)会给每次价格测量相同权重。我们在[此处](https://github.com/Uniswap/uniswap-v2-periphery/blob/master/contracts/examples/ExampleSlidingWindowOracle.sol)构建了滑动窗口预言机示例。
+
+[指数移动平均值](https://www.investopedia.com/terms/e/ema.asp)会提高近期价格测量值的权重。目前我们还没有为此类预言机编写示例。
+
+如果近期价格比历史价格更重要，例如在清算场景中，你可能会想使用指数移动平均值。不过请注意，与对所有价格测量值赋予相同权重相比，提高近期价格的权重会让预言机更容易受到操纵。
+
+### 计算平均价格
+
+要根据两个累积价格观察值计算平均价格，需要用周期结束时的累积价格减去周期开始时的累积价格，再除以两者之间经过的秒数。这会得出一个[无符号定点 Q112x112](https://en.wikipedia.org/wiki/Fixed-point_arithmetic#Notation)数值，表示一种资产相对于另一种资产的价格。该数值表示为 `uint224`，其中高 112 位表示整数部分，低 112 位表示小数部分。
+
+Pair 中包含 `price0CumulativeLast` 和 `price1CumulativeLast`，分别是 `token1`/`token0` 和 `token0`/`token1` 的储备比例。也就是说，`token0` 的价格用 `token1`/`token0` 表示，而 `token1` 的价格用 `token0`/`token1` 表示。
+
+## 获取最新累积价格
+
+如果你想计算历史累积价格观察值与当前累积价格之间的平均价格，应使用当前区块中的累积价格值。如果当前区块内累积价格尚未更新，例如 Pair 在当前区块中没有发生流动性事件（`mint`/`burn`/`swap`），则可以通过反事实计算得出累积价格。
+
+我们提供了一个供预言机合约使用的库，其中包含 [`UniswapV2OracleLibrary#currentCumulativePrices`](https://github.com/Uniswap/uniswap-v2-periphery/blob/master/contracts/libraries/UniswapV2OracleLibrary.sol#L16) 方法，用于获取截至当前区块的累积价格。
+该方法返回的当前累积价格是通过_反事实计算_得出的，也就是说，无需在 Pair 上调用 gas 成本相对较高的 `#sync` 方法。
+无论当前区块中是否已经执行过兑换，该结果都是正确的。
+
+## 溢出说明
+
+`UniswapV2Pair` 的累积价格变量设计为最终会溢出，也就是说，`price0CumulativeLast`、`price1CumulativeLast` 和 `blockTimestampLast` 最终都会溢出并回到 0。
+
+这不应该影响你的预言机设计，因为平均价格的计算只涉及两个独立的累积价格观察值之间的差值（即相减）。只要两次观察之间的时间不超过 `2^32` 秒（约 136 年），两个累积价格值相减后所得的数字就能落在 `uint256` 的取值范围内。
+
+`blockTimestampLast` 仅以 `uint32` 保存。基于同样的原因，Pair 可以只存储 `block.timestamp % uint32(-1)`，从而节省一个存储槽，并减少 Pair 整个生命周期中的 SSTORE 次数。这是可行的，因为 Pair 更新累积价格时只关心每次流动性事件之间经过的时间，而这段时间预计始终少于 `2^32` 秒。
+
+在自己的预言机中计算经过时间时，可以将观察时的 `block.timestamp` 存储为 `uint256`，避免计算观察值之间经过的时间时处理溢出数学运算。[ExampleSlidingWindowOracle](https://github.com/Uniswap/uniswap-v2-periphery/blob/master/contracts/examples/ExampleSlidingWindowOracle.sol) 就是这样处理观察时间戳的。
+
+## 集成预言机
+
+要在合约中集成预言机，必须确保预言机对累积价格变量的观察值始终保持最新。
+只要预言机保持最新，就可以依靠它生成平均价格。
+让预言机保持最新的过程称为“维护”。
+
+## 预言机维护
+
+要测量某个周期内的平均价格，预言机必须能够引用该周期开始和结束时的累积价格。
+推荐的做法是将这些价格存储在预言机合约中，并足够频繁地调用预言机，以便保存最新的累积价格。
+
+可靠地维护预言机是一项困难的任务，在网络拥堵期间可能会成为故障点。
+可以考虑将此功能直接集成到自己智能合约的关键调用中，或者激励其他方调用预言机维护函数。
+
+## 无维护方案
+
+可以使用存储证明，避免定期存储周期开始时的累积价格。不过，此方法存在局限，尤其是 gas 成本，以及可测量平均价格的最大时间段长度方面。如果想尝试此方法，可以参考 Keydonix 的[此代码仓库](https://github.com/Keydonix/uniswap-oracle/)。
+
+Keydonix 开发了一种基于 Uniswap v2 的通用价格数据源预言机，支持任意时间窗口（最多 256 个区块），且无需主动维护。

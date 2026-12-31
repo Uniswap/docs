@@ -1,0 +1,52 @@
+---
+title: RPC 调用
+description: 查看 Unichain 公共 RPC 端点支持和不支持的 JSON-RPC 方法。
+---
+
+## Unichain 公共 RPC 支持的调用
+
+Unichain 公共 RPC 支持一部分标准 Ethereum JSON-RPC API 方法。
+
+| **RPC 方法**               | **说明**                                      |
+| ---------------------------- | ---------------------------------------------------- |
+| `eth_chainId`                | 返回当前配置的链 ID            |
+| `eth_blockNumber`            | 返回最新区块的编号          |
+| `eth_getBlockByNumber`       | 根据区块编号返回区块信息     |
+| `eth_getBlockByHash`         | 根据区块哈希返回区块信息       |
+| `eth_getTransactionByHash`   | 根据交易哈希返回交易信息    |
+| `eth_getTransactionReceipt`  | 根据交易哈希返回交易回执 |
+| `eth_getBalance`             | 返回账户在指定区块编号处的余额 |
+| `eth_getCode`                | 返回指定地址处的代码                  |
+| `eth_getStorageAt`           | 返回指定地址的存储位置中的值 |
+| `eth_call`                   | 立即执行新的消息调用，而不创建链上交易 |
+| `eth_estimateGas`            | 估算完成交易所需的 gas，但不创建交易 |
+| `eth_gasPrice`               | 以 wei 为单位返回当前每单位 gas 的价格              |
+| `eth_feeHistory`             | 返回历史 gas 费用数据                      |
+| `eth_getLogs`                | 返回与指定筛选对象匹配的所有日志数组 |
+| `eth_maxPriorityFeePerGas`   | 返回最新区块每单位 gas 的最高优先费 |
+| `eth_getProof`               | 返回指定账户的账户和存储值，包括 Merkle 证明 |
+| `eth_getTransactionCount`    | 返回从指定地址发出的交易数量 |
+| `eth_accounts`               | 返回客户端拥有的地址列表       |
+| `eth_getBlockReceipts`       | 根据区块哈希或编号返回区块的交易回执 |
+| `eth_sendRawTransaction`     | 提交已签名的交易，以便广播到 Ethereum 网络 |
+| `eth_getBlockTransactionCountByNumber` | 返回指定区块编号对应区块中的交易数量 |
+| `eth_getBlockTransactionCountByHash` | 返回指定区块哈希对应区块中的交易数量 |
+| `eth_getTransactionByBlockHashAndIndex` | 根据区块哈希和交易索引位置返回交易信息 |
+| `eth_getUncleByBlockHashAndIndex` | 根据区块哈希和 uncle 索引位置返回区块的 uncle 信息 |
+| `eth_syncing` | 返回包含同步状态数据的对象，或返回 false |
+
+## Unichain 公共 RPC 不支持的调用
+
+Unichain 公共 RPC 不支持以下 Ethereum JSON-RPC API 方法：
+
+| **RPC 方法**               | **说明**                                      |
+| ---------------------------- | ---------------------------------------------------- |
+| `eth_blobBaseFee`            | 以 wei 为单位返回每单位 blob gas 的基础费用             |
+| `eth_getUncleCountByBlockNumber` | 返回与指定区块编号匹配的区块中的 uncle 数量 |
+| `eth_getUncleCountByBlockHash` | 返回与指定区块哈希匹配的区块中的 uncle 数量 |
+| `eth_getTransactionByBlockNumberAndIndex` | 根据区块编号和交易索引位置返回交易信息 |
+| `eth_getUncleByBlockNumberAndIndex` | 根据区块编号和 uncle 索引位置返回区块的 uncle 信息 |
+| `eth_mining`                 | 返回客户端是否正在主动挖掘新区块 |
+| `eth_hashrate`               | 返回节点每秒执行的哈希计算次数 |
+| `eth_subscribe`              | 为特定事件创建新订阅                     |
+| `eth_getWork`                 | 返回当前区块的哈希、seedHash 以及需要满足的边界条件（“target”） |

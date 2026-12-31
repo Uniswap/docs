@@ -1,0 +1,68 @@
+---
+title: 代币价格
+description: 每当兑换改变代币价格时发送其美元价格、且至少大约每 30 秒发送一次的 Stream 主题。
+---
+
+`price.token.{chainId}.{tokenAddress}` 会在兑换导致代币价格变化时发送其美元价格；即使价格没有变化，也至少大约每 30 秒发送一次。该主题会将最新消息保留一天：使用 `"from": "last"` 订阅，可立即收到当前价格，然后接收每条新消息。零地址表示该链的原生货币：`price.token.1.0x0000000000000000000000000000000000000000` 表示 Ethereum 上 ETH 的美元价格。
+
+```json
+{
+  "t": "price.token.1.0xdac17f958d2ee523a2206206994597c13d831ec7",
+  "v": "1797358312198-0",
+  "pv": "1797358274142-0",
+  "pt": 1797358312186000,
+  "d": {
+    "chainId": 1,
+    "base": { "address": "0xdac17f958d2ee523a2206206994597c13d831ec7" },
+    "price": "0.9991348960141885",
+    "priceTime": "2026-12-15T18:11:47.000Z"
+  }
+}
+```
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `chainId` | number | |
+| `base.address` | string | 代币地址，使用小写 |
+| `price` | string | 美元价格，以十进制字符串表示 |
+| `priceTime` | string | 代币定价时间，采用 ISO 8601 格式 |
+
+如果价格没有变化，消息会重复发送上一条价格和 `priceTime`。消息不会按 `priceTime` 排序；该值可能在相邻消息之间倒退。若要保留最新价格，请跳过 `priceTime` 早于当前持有值的消息。
+
+## 链
+
+以下链上的代币会发布价格。Stream 也接受对 Uniswap 提供服务的其他链（包括测试网）的订阅请求（请参阅[链 ID](/docs/ecosystem/stream/concepts/parameter-types#chain-id)），但不会为这些链发布价格。
+
+| 链 | 链 ID |
+| --- | --- |
+| Ethereum | `1` |
+| OP Mainnet | `10` |
+| BNB Chain | `56` |
+| Unichain | `130` |
+| Polygon | `137` |
+| Monad | `143` |
+| X Layer | `196` |
+| ZKsync | `324` |
+| World Chain | `480` |
+| Soneium | `1868` |
+| Tempo | `4217` |
+| MegaETH | `4326` |
+| Robinhood Chain | `4663` |
+| Arc | `5042` |
+| Base | `8453` |
+| Arbitrum One | `42161` |
+| Celo | `42220` |
+| Avalanche | `43114` |
+| Ink | `57073` |
+| Linea | `59144` |
+| Elysium | `99901` |
+| Zora | `7777777` |
+| Sepolia（测试网） | `11155111` |
+
+## 从最新价格开始
+
+```json
+{ "op": "subscribe", "id": 1, "topics": [{ "t": "price.token.1.0xdac17f958d2ee523a2206206994597c13d831ec7", "from": "last" }] }
+```
+
+`ack` 会在 `replay` 中报告 `"n": 1`，随后发送最新消息；如果最近一天内该代币没有定价，则报告 `"n": 0`。最新消息指最后发布的一条，因此其 `priceTime` 不一定是最新的。由于只保留最新消息，重连后也应从 `last` 开始：`after` 和 `earliest` 无法恢复错过的价格；有更新价格后，先前价格也不再重要。出于相同原因，如果 `pv` 与你上次看到的 `v` 不同，只表示两者之间的价格已被更新的消息取代。

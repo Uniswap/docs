@@ -1,0 +1,65 @@
+---
+title: 资源
+description: 查看 Uniswap The Compact 及相关代码库的审计、核心合约和基础设施参考资料。
+---
+
+## 审计
+
+The Compact v1 已接受两次独立安全审查：
+
+- [OpenZeppelin](https://openzeppelin.com)
+- [Spearbit Cantina](https://cantina.xyz)
+
+## 核心合约
+
+The Compact 协议的基础：一个基于 ERC6909、用于可复用资源锁的系统。
+
+- [TheCompact](https://github.com/Uniswap/the-compact) - 协议主要实现（采用 MIT 许可证）
+- [ITheCompact 接口](https://github.com/Uniswap/the-compact/blob/main/src/interfaces/ITheCompact.sol) - 核心接口定义
+- [ITheCompactClaims 接口](https://github.com/Uniswap/the-compact/blob/main/src/interfaces/ITheCompactClaims.sol) - 领取接口
+
+## 周边合约
+
+<Callout type="warn">
+这些代码库仍在开发中，旨在作为参考实现，帮助理解 The Compact 中周边合约的功能。这些合约仅供测试和参考；请勿在生产环境中使用。
+</Callout>
+
+### 参考分配器
+
+#### 智能合约分配器
+
+[代码库](https://github.com/Uniswap/sc-allocators)
+
+用于 The Compact 的各类分配器示例实现。分配器会共同签署或授权针对赞助方锁定余额的领取，防止分配不足；在 HybridERC7683 实现中，还会使用 ERC-7683 广播跨链订单。部分分配器也依赖 Uniswap Tribunal。
+
+#### Smallocator（链下）
+
+[代码库](https://github.com/uniswap/smallocator)
+
+The Compact 的精简型服务器分配器。Smallocator 提供 API，供赞助方请求跨多个区块链分配资源锁，并支持 EIP-4361 会话身份验证以及 EIP-712 Compact 消息签名。
+
+#### Autocator（链下）
+
+[代码库](https://github.com/uniswap/autocator)
+
+The Compact 的服务器分配器，利用协议签名和交易进行身份验证。Autocator 提供 API，供用户请求跨多个区块链分配资源锁；请求时需提供相关 compact 的详情，以及相应的赞助方签名或链上注册信息。
+
+### 支持性基础设施
+
+#### Emissary
+
+[代码库](https://github.com/Uniswap/emissary)
+
+链上签名授权委托注册表，支持 secp256k1 和 P256 密钥（包括 HSM 和 WebAuthn 格式）。旨在用于备用签名验证。
+
+#### Tribunal
+
+[代码库](https://github.com/Uniswap/Tribunal)
+
+Tribunal 展示了一种针对 PGA（优先 gas 拍卖）区块链处理跨链兑换结算的方法。它依据赞助方授权执行结算，并将争议结算限制为单个获授权方处理。
+
+#### 仲裁者
+
+[代码库](https://github.com/Uniswap/arbiters)
+
+用于开发仲裁者实现的代码库，这些实现利用 The Compact 执行跨链兑换。

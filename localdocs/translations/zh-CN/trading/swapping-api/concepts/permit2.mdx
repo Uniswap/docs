@@ -1,0 +1,109 @@
+---
+title: Permit2 授权
+description: 了解如何在 Uniswap API 兑换流程中使用 Permit2 授权，以及如何排查常见签名问题。
+---
+
+## 使用 Permit2 兑换
+Uniswap API 支持使用 Permit2 签名的兑换流程。此选项为默认流程，可为兑换方钱包提供直接授权路由器流程无法提供的安全性。
+
+在此流程中，兑换钱包先向 Permit2 合约授予 ERC-20 授权，然后签署消息，授权 Permit2 通过 Universal Router 使用兑换钱包中的代币。此流程要求集成方最多提供三个兑换步骤：授权 -> 签署许可 -> 兑换。
+
+## 什么是 Permit2 消息？它如何使用？
+
+- Permit2 消息是**链下签名消息**（不是交易）。
+- Permit2 签名有**时效限制**，也可以选择设置**金额限制**（参阅请求中的 `permitAmount` 字段）。
+
+通过 Uniswap API 执行兑换前，兑换方必须授权 **Permit2** 合约访问其代币。通过 Uniswap API 执行的大多数兑换都会使用 Permit2，确保兑换方获得一致且安全的体验。如果 Permit2 签名缺失或不正确，兑换会失败。
+
+## 使用 Permit2 时需要做什么？
+
+**如果 `/quote` 响应中包含 Permit2 消息，你必须要求兑换方签署该消息，并将生成的签名添加到 `/swap` 请求中。**
+
+- 你**无需**直接与 Permit2 合约交互。提供已签名 calldata 后，Permit2 会获得相应权限和指令，从兑换方钱包中提取所需数量的代币，并代表兑换方用这些代币执行兑换。
+- 你**无需**构建 Permit2 消息。API 会处理 Permit2 消息和兑换 calldata。你只需处理 Permit2 消息的签署。
+- 你**无需**了解 Permit2 逻辑。你可以通过 `/quote` 请求控制 Permit2 金额限制；我们会根据兑换执行方式（AMM 或 UniswapX）设置合理的时限。
+
+## Permit2 流程的实际运作方式
+
+Uniswap API 将 Permit2 流程抽象为简单的三个步骤：
+
+1. **调用 `/quote`**
+
+报价响应中可能会包含 Permit2 消息，因为兑换方需要授权 Permit2 通过 Universal Router 使用代币。
+
+2. **提示兑换钱包签署 Permit2 消息**
+
+兑换钱包签署该消息，生成 EIP-712 格式的签名。这是链下签名，只需通过 API 返回签名即可。
+
+3. **使用已签名的 Permit2 数据调用 `/swap`**
+
+兑换请求的结构请参阅 [API 文档](/docs/api-reference/create_swap_transaction)。
+
+不需要其他步骤。Permit2 所需的一切数据都直接来自 `/quote` 响应。
+
+如果你无法支持三步流程，我们提供兼容选项，可通过[代理授权流程](/docs/trading/swapping-api/concepts/no-permit2-workflow)使用两步的“授权后兑换”流程。
+
+## 检查 Permit2 授权
+
+`/check_approval` 端点会验证某个代币是否已获准由 Permit2 使用。
+
+- 只有**需要授权时**，该端点才会返回交易 calldata。
+- 授权完成后，代币通常会一直有效，无需再次授权。
+    - 在少数情况下，必须先撤销代币授权，再重新授权。API 会识别这种情况，并向兑换方提供撤销和授权 calldata 以供签名。
+    - 最佳实践是让兑换方在兑换前调用 `/check_approval`，确认授权有效。
+
+## 签名有效性
+
+Permit2 签名可能会随时间过期。
+
+如果钱包签署了较早 `/quote` 响应中的 Permit2 消息，之后又使用新报价发起兑换，旧签名可能不再有效；对于通过 **UniswapX** 路由的报价尤其如此，因为这类报价的有效时限更短。
+
+要确保兑换成功：
+
+- 始终使用你要提交给 **`/swap`** 端点的那个 **`/quote`** 响应中的 Permit2 签名。
+- 不要重复使用较早报价中的 Permit2 签名。
+
+## 常见的 Permit2 误解及排查方法
+
+**1. 跳过 Permit2 签名步骤**
+
+不要假设这里适用经典的 ERC-20“授权后兑换”流程。经典流程中，兑换方钱包会直接允许路由器访问钱包。
+
+Permit2 为兑换方钱包提供有时限（也可以选择限制金额）的访问权限，避免兑换方受到已遭入侵的路由合约影响。`/quote` 响应包含 Permit2 消息时，钱包必须签署该消息，并且你必须在 `/swap` 请求中转发该签名。跳过此步骤会导致兑换失败。
+
+**2. 重复使用先前报价的 Permit2 签名**
+
+`/quote` 返回的 Permit2 签名只适用于对应的特定报价。
+
+如果你获取了新报价，也必须使用新的 Permit2 消息。重复使用旧签名是导致失败的常见原因。
+
+**3. 报价、签名和兑换之间等待过久**
+
+常见问题是以下操作之间间隔太久：
+
+- 请求 `/quote`
+- 提示钱包签署 Permit2 消息
+- 提交 `/swap`
+
+Permit2 消息与报价时间相关。如果等待时间过长，签名可能无法再使用。
+
+最佳做法是在用户兑换前重新调用 `/quote`，获取尽可能新的报价，然后在钱包签署该最新报价的 Permit2 消息后，尽快调用 `/swap`。
+
+**4. 认为始终需要（或始终不需要）Permit2**
+
+只有 Uniswap API 在报价中包含 Permit2 消息时，才**需要** Permit2。如果 `/quote` 响应中没有 Permit2 消息，则无需提示用户，也无需在 `/swap` 中包含 permit2 签名。
+
+**5. 在 `/swap` 中错误封装 Permit2 签名**
+
+常见错误包括：
+
+- 忘记包含签名
+- 将签名放入错误字段
+- 使用其他报价的签名
+- 修改 Permit2 负载
+
+Uniswap API 要求签名与返回内容完全一致，并且在传入 `/swap` 时不得修改。
+
+点击[此处](https://github.com/dragonfly-xyz/useful-solidity-patterns/tree/main/patterns/permit2)阅读关于 Permit2 工作原理的详细说明。
+
+如需开发者支持，请通过 <HelpCenter topic="uniswap-api">帮助表单</HelpCenter> 联系我们的团队。

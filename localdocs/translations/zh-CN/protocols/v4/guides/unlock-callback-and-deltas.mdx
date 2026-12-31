@@ -1,0 +1,182 @@
+---
+title: Unlock 回调与 Delta
+description: 实现 unlock 回调和 delta 结算流程，以便与 Uniswap v4 PoolManager 交互。
+---
+
+### 回顾
+
+要访问 `PoolManager` 中的流动性，
+首先需要将其_解锁_。解锁后可以执行任意数量的操作，
+并且在操作结束时必须再次_锁定_。
+此时，如果存在任何_非零 delta_，也就是说，
+PoolManager 欠某个地址代币，或某个地址欠 PoolManager 代币，
+整个执行过程都会回滚。否则，双方都已支付或收到
+正确数量的代币，操作便成功完成。
+
+## 解锁 PoolManager
+
+### 实现 unlock 回调
+
+在解锁 PoolManager 之前，集成合约必须
+实现 `unlockCallback` 函数。PoolManager 解锁后会调用此函数。一个简单的实现方式是
+继承抽象合约 `SafeCallback`。
+
+```solidity
+import {SafeCallback} from "v4-periphery/src/base/SafeCallback.sol";
+
+contract IntegratingContract is SafeCallback {
+    constructor(IPoolManager _poolManager) SafeCallback(_poolManager) {}
+}
+```
+
+### 调用 unlock 函数
+
+实现回调后，集成合约便可
+调用 `unlock()` 函数。它接收一个 _bytes_ 参数，
+并将该参数传给你的回调函数。
+该参数用于对要在 `PoolManager` 上下文中
+执行的操作序列进行编码。
+
+
+```solidity
+bytes memory unlockData = abi.encode(encode_operations_here);
+bytes memory unlockResultData = poolManager.unlock(unlockData);
+```
+
+接下来，我们必须重写从 `SafeCallback` 合约继承的
+`_unlockCallback` 函数。在实现中，应当
+解码操作并继续执行所需逻辑。
+
+```solidity
+function _unlockCallback(bytes calldata data) internal override returns (bytes memory) {
+    (...) = abi.decode(data, (...));
+}
+```
+
+## 操作
+
+`PoolManager` 中可以执行 **9** 项操作，
+分为两类：_访问流动性的操作_和_结算 delta 的操作_。
+
+### Delta
+
+Delta 是 `PoolManager` 用于跟踪需要接收或分发的代币数量的方式。负 delta 表示
+PoolManager 应收到代币，而正 delta 表示
+需要向用户支付代币。
+
+### 访问流动性的操作
+
+_访问流动性的_操作会产生非零 _delta_，并
+改变所选池的状态。
+具体包括：
+
+* _修改流动性_：用于增加或减少流动性；增加
+流动性会产生负代币 delta，而减少流动性会产生正 delta
+* _兑换_：用于将一种代币兑换为另一种代币；会产生负的 tokenA delta
+和正的 tokenB delta
+* _捐赠_：用于直接向范围内的头寸提供代币收益；
+会针对用户希望提供的池代币产生负 delta
+
+### Delta 结算操作
+
+_Delta 结算_操作用于抵消由_访问流动性的_操作产生的 delta。
+具体包括：
+
+* _settle_：代币转给 manager 后，或销毁 ERC6909 权益后调用，
+用于结算负 delta
+* _take_：从 manager 转出代币，用于结算正 delta，也可以发放代币借款并产生负 delta
+* _mint_：用于创建 ERC6909 权益，会产生需要通过转入对应代币并随后执行
+_settle_ 来结算的负 delta
+* _burn_：移除 ERC6909 权益，产生正 delta，以便将代币转回所有者
+或用于结算负余额
+* _clear_：将正代币 delta 清零；可用于放弃少量代币以避免
+支付额外转账成本
+
+### 处理流动性修改产生的 Delta
+
+#### 发生场景  
+- **构建自定义路由器**，预先计算代币数量。  
+- **为用户界面或模拟估算数值**。  
+
+#### 发生原因  
+- **预先计算的数量**（例如，来自 `LiquidityAmounts.getAmountsForLiquidity()`）使用静态数学计算。  
+- **实际 delta**（来自 `modifyLiquidity()`）反映池的实时状态，包括：  
+  - 执行期间跨越 tick。  
+  - 定点运算中的舍入（`Q128.128`）。
+
+#### 为什么 LiquidityAmounts ≠ liquidity delta
+
+差异产生的原因包括：
+
+- **价格变动：**预先计算与执行之间，池价格可能会发生变化
+- **Tick 跨越：**交易可能跨越 tick，从而改变流动性计算
+- **舍入：**静态计算使用理想化数学，而执行时使用 Q128.128 定点数
+
+#### 📊 价格变动示例
+
+当 ETH/USDC 价格在交易执行期间发生变化时：
+
+```solidity
+// Static math calculation
+LiquidityAmounts.getAmountsForLiquidity(
+    sqrtRatioX96: 3000, // Fixed price
+    ...
+);
+
+// Interacts with the pool and uses actual execution (reflects real-time price)
+poolManager.modifyLiquidity(
+    sqrtRatioX96: 3001, // Updated price
+    ...
+);
+```
+
+getAmountsForLiquidity() 假设价格固定为 3000
+modifyLiquidity() 反映实际价格 3001
+
+#### 关键影响  
+| 场景 | 风险 |  
+|----------|------|  
+| **低估 delta** | 交易因 `CurrencyNotSettled` 而回滚。 |  
+| **高估 delta** | 用户多付款，剩余零头代币造成损失。 |  
+| **没有滑点检查** | 可能造成重大经济损失。 |
+
+#### 自定义路由器的最佳实践
+
+1. **结算前务必验证滑点**
+
+    假设滑点容忍度为 50（基点）
+
+    ```solidity
+        require(
+            actualAmount0 >= expectedAmount0 * (10_000 - slippageTolerance) / 10_000,
+            "Slippage too high (token0)"
+        );
+        require(
+            actualAmount1 >= expectedAmount1 * (10_000 - slippageTolerance) / 10_000,
+            "Slippage too high (token1)"
+        );
+    ```
+
+2. **使用 Delta 进行结算**  
+   始终根据 `modifyLiquidity()` 的 delta 得出最终数量：  
+   ```solidity
+        CallbackData memory _data = abi.decode(data, (CallbackData));
+        (BalanceDelta delta, ) = poolManager.modifyLiquidity(
+            _data.key,
+            _data.params,
+            hex""
+        );
+        
+        _data.key.currency0.settle(poolManager, _data.key.hookAddress, delta.amount0() < 0
+            ? uint256(uint128(-delta.amount0()))
+            : uint256(uint128(delta.amount0())), false);
+         _data.key.currency1.settle(poolManager, _data.key.hookAddress, delta.amount1() < 0
+            ? uint256(uint128(-delta.amount1()))
+            : uint256(uint128(delta.amount1())), false);
+   ```
+
+> ⚠️ **自定义路由器注意事项**  
+> 预先计算流动性变化时，务必考虑舍入差异。  
+> **切勿**假设 `getAmountsForLiquidity() == modifyLiquidity()` 的 delta。  
+> 执行后强制检查滑点。
+

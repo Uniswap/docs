@@ -1,0 +1,49 @@
+---
+title: Token Jar 合约
+sidebarTitle: Token Jar
+description: 了解 Token Jar 如何累积费用、授权单个 releaser，以及如何释放各项资产的全部余额。
+---
+
+Token Jar 是一个资产汇集点。费用来源可以像向任何其他地址转账一样向它发送资产；jar 会持有这些资产，直到 releaser 将其转出。
+
+## Releaser 角色
+
+一个 jar 同一时间只授权一个 `releaser`，且只有该地址获准转出任何资产。其他所有操作都会回退并触发 `Unauthorized()`。
+
+```solidity
+function releaser() external view returns (address);
+function setReleaser(address _releaser) external;   // jar owner only
+
+event ReleaserSet(address indexed oldReleaser, address indexed newReleaser);
+```
+
+jar 的所有者可以随时更换 releaser。此操作没有时间锁，也不存在其他控制途径：Factory、治理或 releaser 本身都无法更改。更换会立即生效；如果某项释放已经针对旧 releaser 启动，它会在任何资产转移前回退。
+
+## 释放会转出全部余额
+
+释放操作会指定资产列表和接收方。对于列表中的每种资产，jar 都会将其**全部余额**转给接收方。没有部分释放，也不能按资产指定额度。
+
+```solidity
+function release(Currency[] calldata assets, address recipient) external;   // releaser only
+```
+
+- 原生代币在资产列表中使用 `address(0)` 表示。其转账不会发出日志，因此仅根据日志核对释放的系统会漏掉这类转账，而且不会察觉。
+- 指定 jar 未持有的资产不会执行任何操作，但会消耗少量 gas。资产列表稍微过时并不危险。
+- 指定没有代码的地址会导致整个释放回退。例外是表示原生代币的 `address(0)`。jar 会对其他每个条目调用 `balanceOfSelf()`；对无代码地址执行此读取会回退。这样设计是为了避免垃圾条目看似执行成功，但也意味着一个错误地址就会让整笔交易失败。
+- 单次释放中的资产数量不得超过 releaser 的 `maxReleaseLength`。
+
+## 重入
+
+jar 和 releaser 上的 `release` 都受瞬态存储锁保护（[EIP-1153](https://eips.ethereum.org/EIPS/eip-1153)），因此恶意 jar 资产无法在清扫过程中重入释放。
+
+## Jar 才是稳定标识
+
+jar 的生命周期长于其 releaser。Releaser 可以弃用：操作方可以在 jar 的生命周期内多次更换 releaser，从而更改条款或在每次更换时采用专用变体。每个 releaser 都不可变地指向一个 jar，而一个 jar 在其生命周期内可以关联多个 releaser。
+
+jar 地址永不更改；操作方从同一账户使用相同 salt 部署时，每条链上都会得到相同的 jar 地址。标签、索引和监控应以 jar 和链 ID 为准，而不是以 releaser 为准。
+
+## Jar 不会记录其内容
+
+jar 不会记录自己持有的内容。资产到达时不会发出任何事件，也不会维护曾经收到的资产列表，更无法枚举其内容。jar 持有的资产恰好就是它的余额。
+
+这对搜索者尤为重要。要为 jar 定价，必须先知道它持有哪些资产；链上没有任何内容会列出这些资产。[搜索 Token Jar](/docs/protocols/tjar/guides/search-token-jars)介绍了如何通过索引转入 jar 的转账来建立资产列表。

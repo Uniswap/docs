@@ -1,0 +1,59 @@
+---
+title: 资金池创建与配置
+description: 了解 StablePair 资金池为何只能由 Uniswap Labs 创建，以及每个资金池的费用参数存放位置。
+---
+
+## 资金池的标识方式
+
+每个 Uniswap v4 资金池都由五个值标识，这些值共同构成其 pool key：两种货币、费用字段、tick 间距和 Hook。任何一个值发生变化，都会形成不同的资金池。
+
+对于动态费用 Hook，费用字段中存放的不是费率，而是一个标志，表示费用由 Hook 在兑换时设置。
+
+## 费用参数不属于资金池身份的一部分
+
+StablePair 用于计算费用的参数存储在 Hook 自身的存储空间中，并以资金池 ID 为键，而不在 pool key 中：
+
+| 参数 | 控制内容 |
+| :--- | :--- |
+| 参考汇率 | 交易对预期维持的价格。费用根据资金池与此价格的偏离程度计算。 |
+| 最优费用 | 参考汇率周围区间的宽度。 |
+| 递减因子 | 价格处于区间外时，纠正性费用每个区块下降的速度。 |
+| 目标倍数 | 纠正性费用最多可以下降到什么程度。 |
+
+由于配置不在 pool key 中，同一交易对、tick 间距和 Hook 下的两个资金池不能采用不同配置；它们会被视为同一个资金池。
+
+## 为何创建需要许可
+
+这会直接带来一个结果：针对某个交易对，第一个创建资金池的人会永久占用该身份，而 v4 会拒绝创建已存在的资金池。如果允许公开创建，任何人都可以抢在某个交易对上线前创建其资金池并固定参数，届时唯一的补救方式就是治理投票。
+
+因此，创建权限在结构上受到限制。Hook 的 `beforeInitialize` 回调会无条件回滚，因此无法通过它调用 `PoolManager.initialize`。资金池只能通过 Hook 自身的 `initializePool` 创建；该函数仅限 Uniswap Labs Safe 持有的角色调用，并会在创建时原子性地验证和存储费用配置。
+
+由此可保证：
+
+- 该 Hook 上不存在没有有效费用配置的资金池。
+- 不存在没有运行中资金池的费用配置。
+
+因此，支持新交易对需要提交申请，而不是直接发起交易。
+
+## 各方控制的操作
+
+| 操作 | 执行方 |
+| :--- | :--- |
+| 创建资金池并设置初始参数 | Uniswap Labs Safe |
+| 更改运行中资金池的参数 | Uniswap governance |
+| 升级 Hook | Uniswap governance |
+
+完整信任模型请参阅 [StablePair 安全](/docs/protocols/uniswap-labs-hooks/stable-pair/security)。
+
+## 一个 Hook 服务所有资金池
+
+Hook 的每个入口点都会接收 pool key，因此一个部署即可处理所有交易对。每条链上只有一个规范的 StablePair Hook 地址可供集成，地址见[部署信息](/docs/protocols/uniswap-labs-hooks/stable-pair/deployments)。
+
+<Callout type="info">
+创建权限限制是该部署的属性，并非费用机制本身的属性。治理方是角色管理员，可以更改哪些人有权创建资金池。
+</Callout>
+
+## 后续阅读
+
+- [动态费用](/docs/protocols/uniswap-labs-hooks/stable-pair/concepts/dynamic-fees)
+- [StablePair 部署](/docs/protocols/uniswap-labs-hooks/stable-pair/deployments)

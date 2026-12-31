@@ -1,0 +1,421 @@
+---
+title: 自定义记账
+description: 了解 Uniswap v4 中的自定义记账模式，包括 delta、hook 费用和自定义曲线。
+---
+
+## 简介
+Uniswap v4 引入了一组强大且相互关联的功能，为自动做市商（AMM）的运作方式提出了新思路。自定义记账、hook 费用、自定义曲线和 return delta 看起来像是不同的概念，但它们共同构成一个协调一致的系统，使去中心化交易机制拥有前所未有的灵活性。
+
+这些功能被放在一起，是因为它们共同体现了 Uniswap v4 可定制性的核心。它们都与池状态的管理和修改方式有关，并协同工作，让开发者能够创建高度定制的 AMM 体验，例如动态费用结构。
+
+## 概念简述
+
+在深入了解自定义记账、hook 费用、自定义曲线和 return delta 之前，我们先来看看这些功能在 Uniswap v4 中的工作方式。
+
+### v4 中的 Delta 记账
+
+如[Flash Accounting](/docs/protocols/v4/concepts/flash-accounting)中所述，Uniswap v4 使用瞬时存储跟踪代币转移的净额。与先前版本跟踪绝对代币余额不同，v4 记录的是余额变化（*delta*）。这是 v4 提升灵活性和效率的核心机制。
+
+在 v4 架构中，`PoolManager` 会按地址管理贷方或借方余额。兑换路由器合约与 PoolManager 交互后，核心合约会确定兑换路由器需要支付输入代币，并且必须领取输出代币。代币余额以累计 delta 的形式记录在瞬时存储中；只有最终 delta 才会触发代币转移。
+
+Delta 记账有几个主要优点：
+
+1. 更高效地管理状态，尤其是在涉及多个步骤的复杂操作中。
+2. 更容易与 hooks 集成，以便对状态变化应用自定义逻辑。
+3. 由于减少了存储写入，许多操作的 gas 效率更高。
+
+此系统是其他 v4 功能（例如 hook 费用和自定义曲线）的基础。它使池能够实现更复杂的行为，同时保持效率和灵活性。
+
+### v4 中的 Hook 费用
+
+Hook 费用是 Uniswap v4 的一项功能，hook 开发者可以借此实现 hook 变现，或自定义价值分配机制。与池费用或动态费用不同，hook 费用完全独立，由 hook 自身的自定义逻辑实现。
+
+Uniswap v4 中 hook 费用的主要特点：
+
+**独立于池费用**
+
+Hook 费用与标准池费用不同。它们可以与池费用同时实现，且不会干扰核心费用结构。
+
+**在 beforeSwap 中实现**
+
+Hook 费用通常在 `beforeSwap` 函数中计算和应用，以便在执行核心兑换逻辑之前修改兑换参数。
+
+**使用 BeforeSwapDelta**
+
+Hook 费用通常使用 `BeforeSwapDelta` 机制调整兑换数量，并将 delta 从 hook 转移到兑换路由器，从而精确控制费用对兑换的影响。
+
+**实现灵活**
+
+开发者可以完全控制 hook 费用的计算、收取和分配方式，因此能够根据具体用例定制复杂的费用结构。也就是说，开发者可以实现固定费用、按比例收取的费用，甚至会发生变化的费用。
+
+**潜在用例**
+
+- 将 hook 开发变现
+- 实现提现罚金（例如，惩罚即时流动性提供）
+- 为流动性提供者自定义价值分配方式
+
+继续阅读，本指南末尾会逐步介绍如何实现 hook 费用。
+
+### v4 中的自定义曲线
+
+Uniswap v4 中的自定义曲线大幅提升了 AMM 设计的灵活性。与将 x*y=k 公式硬编码的 [Uniswap v2](/docs/protocols/v2/overview) 不同，v4 允许开发者实现多种定价模型。
+
+这通过 hook 系统实现，尤其是能够与兑换流程交互的 hooks。自定义曲线允许开发者脱离原生集中流动性定价机制。这些 hooks 可以拦截兑换请求，应用自定义定价逻辑，并返回修改后的兑换参数。这样就能创建具有独特特征的池，例如：
+
+- 价格影响极低的稳定资产交易对
+- 适用于重基代币、RWA、金库代币等特殊代币类型的曲线
+
+例如，为稳定币兑换池创建自定义曲线时，需要设计一个定价函数，让资产价格接近平价时保持在更窄的范围内。可以通过在中间（资产预期达到 1:1 的位置）使曲线更平缓、在两侧使曲线更陡峭来实现，以抑制较大的失衡。
+
+这种自定义曲线可以显著提高稳定资产交易对的资金效率，减少交易者的滑点，并可能吸引更多流动性进入池中。这展示了 Uniswap v4 的灵活架构如何针对特定交易场景提供定制方案，为去中心化交易所设计开辟新的可能性。
+
+### v4 中的 Return Delta
+
+Return delta 是 Uniswap v4 自定义记账系统中的基本机制，可对协议内操作的结果进行精确、程序化的调整。
+
+Return delta 的主要特征：
+
+1. **双向调整**：Return delta 会同时修改 hook 合约和兑换路由器的余额变化（delta）。这种双向特性可以确保自定义逻辑准确反映在整个系统中。
+2. **修改贷方和借方余额**：通过调整这些 delta，return delta 可以有效改变 hook 和兑换路由器的贷方和借方余额。这允许直接在协议中实现复杂的经济模型。
+3. **绕过原生定价**：Return delta 使 hooks 可以实现完全绕过 Uniswap 原生定价机制的自定义曲线，从而在 Uniswap 生态系统中实现全新的自动做市商类型。
+4. **实现 Hook 费用**：Hooks 可以通过 return delta 实现独立于核心协议费用的费用结构。
+
+从本质上说，return delta 允许对操作结果进行定制修改，从而实现协议先前版本中无法实现的功能。
+
+## 实现 Hook 费用：分步指南
+
+本指南将介绍如何在 Uniswap v4 中实现自定义费用 hook。我们不仅会展示如何编写代码，还会逐步解释每一步背后的工作原理。
+
+### 第 1 步：设置 Hook
+
+首先，创建基本的 hook 结构：
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {BaseHook} from "v4-periphery/src/utils/BaseHook.sol";
+import {Hooks} from "v4-core/src/libraries/Hooks.sol";
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
+import {SwapParams} from "v4-core/src/types/PoolOperation.sol";
+import {PoolKey} from "v4-core/src/types/PoolKey.sol";
+import {Currency} from "v4-core/src/types/Currency.sol";
+import {BeforeSwapDelta, toBeforeSwapDelta} from "v4-core/src/types/BeforeSwapDelta.sol";
+
+contract HookFeeExample is BaseHook {
+    uint256 public constant HOOK_FEE_PERCENTAGE = 10;// 0.01% fee
+    uint256 public constant FEE_DENOMINATOR = 100000;
+
+    constructor(IPoolManager _poolManager) BaseHook(_poolManager) {}
+
+    function getHookPermissions() public pure override returns (Hooks.Permissions memory) {
+        return Hooks.Permissions({
+            beforeInitialize: false,
+            afterInitialize: false,
+            beforeAddLiquidity: false,
+            beforeRemoveLiquidity: false,
+            afterAddLiquidity: false,
+            afterRemoveLiquidity: false,
+            beforeSwap: true,
+            afterSwap: false,
+            beforeDonate: false,
+            afterDonate: false,
+            beforeSwapReturnDelta: true,
+            afterSwapReturnDelta: false,
+            afterAddLiquidityReturnDelta: false,
+            afterRemoveLiquidityReturnDelta: false
+        });
+    }
+}
+
+```
+
+在这里，我们为 hook 设置了固定的 0.01% 费用，并启用了 `beforeSwap` 和 `beforeSwapReturnDelta` 权限。
+
+### 第 2 步：实现 beforeSwap 函数
+
+现在，实现 `beforeSwap` 函数：
+
+```solidity
+function _beforeSwap(
+    address,
+    PoolKey calldata key,
+    SwapParams calldata params,
+    bytes calldata
+) internal override returns (bytes4, BeforeSwapDelta, uint24) {
+    // Implementation details will be explained in the following sub-steps
+}
+
+```
+
+#### 第 2.1 步：计算兑换数量和费用
+
+先确定兑换数量的绝对值，并据此计算费用。
+
+```solidity
+uint256 swapAmount = params.amountSpecified < 0
+    ? uint256(-params.amountSpecified)
+    : uint256(params.amountSpecified);
+uint256 feeAmount = (swapAmount * HOOK_FEE_PERCENTAGE) / FEE_DENOMINATOR;
+
+```
+
+#### 第 2.2 步：收取费用
+
+使用 `poolManager.take` 收取费用。这会为 hook 在指定 currency 中形成一笔债务。
+
+```solidity
+Currency feeCurrency;
+
+feeCurrency = params.amountSpecified < 0 == params.zeroForOne ? key.currency0 : key.currency1;
+
+poolManager.take(feeCurrency, address(this), feeAmount);
+
+```
+
+<Callout type="note">
+使用 `poolManager.take()` 需要 PoolManager 中有 ERC20 余额，例如通过其他流动性池获得。如果 `.take()` 的数量超过 ERC20 余额，代码会回滚。可采用以下任一方式解决：
+1. 使用 `poolManager.mint()` 获取 ERC6909，gas 效率也更高
+2. 使用自定义兑换路由器，在路由器调用 `poolManager.swap()` 之前将输入代币转给 PoolManager
+</Callout>
+
+#### 第 2.3 步：创建 BeforeSwapDelta
+
+接下来创建表示费用的 `BeforeSwapDelta`。`toBeforeSwapDelta` 函数接受两个参数：
+
+- 指定 delta：这是费用数量。由于要将它加到 hook 余额中，因此为正值。
+- 未指定 delta：由于不会影响另一种 currency，因此设为 0。
+
+```solidity
+BeforeSwapDelta returnDelta = toBeforeSwapDelta(
+    int128(int256(feeAmount)), // Specified delta (fee amount)
+    0 // Unspecified delta (no change)
+);
+
+```
+
+#### 第 2.4 步：返回值
+
+返回函数选择器、`returnDelta` 和作为费用覆盖值的 0。
+
+```solidity
+return (BaseHook.beforeSwap.selector, returnDelta, 0);
+```
+
+### 第 3 步：了解 BeforeSwapDelta 机制
+
+接下来深入了解 `BeforeSwapDelta` 的工作方式，以及它对整体兑换流程的影响。
+
+1. **初始状态**：
+假设用户要将 100 USDC 兑换为 USDT
+    - Hook 的 delta：(0, 0)
+    - 用户的兑换请求：-100 USDC（为负数，因为用户正在卖出）
+    
+2. **Hook 执行后**：
+假设 hook 收取 1 USDC 费用（为便于说明，按 1% 计算）：
+    - Hook 的 delta：(-1 USDC, 0) // hook 现在欠池 1 USDC
+    - 返回的 BeforeSwapDelta：(1 USDC, 0) // 该值会加到 hook 的 delta 上，并从兑换 delta 中扣除
+    
+3. **PoolManager 处理**：
+PoolManager 应用我们的 `BeforeSwapDelta`。
+池随后将 99 USDC 兑换为（假设）98 USDT。
+    
+```solidity
+amountToSwap = params.amountSpecified + hookDelta.getSpecifiedDelta();
+-99 USDC = -100 USDC + 1 USDC
+```
+    
+4. **Delta 结算**：
+然后 PoolManager 结算 delta：
+    
+```solidity
+// Hook's new delta
+newHookDelta = oldHookDelta + returnDelta
+(0, 0) = (-1 USDC, 0) + (1 USDC, 0)
+
+// Swap delta for router
+swapDelta = (-99 USDC, 98 USDT) - (1 USDC, 0)
+            = (-100 USDC, 98 USDT)
+```
+    
+5. **最终结果**：
+    - Hook 的债务被结清：它收取了 1 USDC 费用，但又将其“返还”给兑换流程。
+    - 路由器（代表用户）必须支付 100 USDC（包含费用的原始数量），并收到 98 USDT。
+
+此流程展示了 `BeforeSwapDelta` 如何有效地将 hook 尚未结算的 delta“转移”给兑换路由器，从而在单笔原子交易中让用户支付费用并由 hook 收取费用。
+
+## 替代方式：在 afterSwap 中收取 Hook 费用
+
+在 `afterSwap` 中收取 hook 费用，与在 `beforeSwap` 中收取有所不同，因为 `afterSwap` 允许 hook 根据实际输出计算并收取费用。
+对于部分兑换，通常更适合使用这种方式，因为 `afterSwap` 根据 `BalanceDelta` 中观察到的**实际输出**收取费用，不会向用户多收。
+
+### 何时优先使用 afterSwap？
+- 希望费用根据**实际转移的数量**计算（而不是请求的数量）。
+- 兑换经常**触及价格限制**或**流动性上限**。
+
+### 第 1 步：设置权限标志
+
+在 hook 中启用 `afterSwap` 和 `afterSwapReturnDelta` 权限：
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {BaseHook} from "v4-periphery/src/utils/BaseHook.sol";
+import {Hooks} from "v4-core/src/libraries/Hooks.sol";
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
+import {PoolKey} from "v4-core/src/types/PoolKey.sol";
+import {Currency} from "v4-core/src/types/Currency.sol";
+import {BalanceDelta} from "v4-core/src/types/BalanceDelta.sol";
+import {SwapParams} from "v4-core/src/types/PoolOperation.sol";
+
+contract HookFeeAfterSwap is BaseHook {
+    uint256 public constant HOOK_FEE_PERCENTAGE = 10;
+    uint256 public constant FEE_DENOMINATOR     = 100_000;
+
+    constructor(IPoolManager _poolManager) BaseHook(_poolManager) {}
+
+function getHookPermissions() public pure override returns (Hooks.Permissions memory) {
+    return Hooks.Permissions({
+        beforeInitialize: false,
+        afterInitialize: false,
+        beforeAddLiquidity: false,
+        beforeRemoveLiquidity: false,
+        afterAddLiquidity: false,
+        afterRemoveLiquidity: false,
+        beforeSwap: false,
+        afterSwap: true,
+        beforeDonate: false,
+        afterDonate: false,
+        beforeSwapReturnDelta: false,
+        afterSwapReturnDelta: true,
+        afterAddLiquidityReturnDelta: false,
+        afterRemoveLiquidityReturnDelta: false
+    });
+}
+}
+```
+
+### 第 2 步：实现 `afterSwap` 函数：
+
+在 afterSwap 中，不需要构造 BeforeSwapDelta。我们从 **BalanceDelta** 中读取实际输出，并根据该数量计算费用。
+
+<Callout title="未指定的 currency（afterSwap）" type="info">
+你返回的 `int128` 对应**未指定的 currency**。映射方式如下：
+
+- **exactIn** → 未指定项 = **输出**代币 → 以**输出**代币收取费用；用户收到的输出更少。
+- **exactOut** → 未指定项 = **输入**代币 → 以**输入**代币收取费用；用户必须支付更多输入代币。
+</Callout>
+
+```solidity
+function _afterSwap(
+        address,
+        PoolKey calldata key,
+        SwapParams calldata params,
+        BalanceDelta delta,
+        bytes calldata
+    ) internal override returns (bytes4, int128) {
+        bool outputIsToken0 = params.zeroForOne ? false : true;
+
+        int256 outputAmount = outputIsToken0 ? delta.amount0() : delta.amount1();
+        if (outputAmount <= 0) {
+            return (BaseHook.afterSwap.selector, 0);
+        }
+
+        uint256 feeAmount = (uint256(outputAmount) * HOOK_FEE_PERCENTAGE) / FEE_DENOMINATOR;
+
+        require(feeAmount <= ((uint256(1) << 127) - 1), "fee too large");
+
+        bool isExactIn = (params.amountSpecified < 0);
+
+        Currency feeCurrency;
+        if (isExactIn) {
+            feeCurrency = outputIsToken0 ? key.currency0 : key.currency1;
+        } else {
+            bool inputIsToken0 = params.zeroForOne ? true : false;
+            feeCurrency = inputIsToken0 ? key.currency0 : key.currency1;
+        }
+
+        poolManager.take(feeCurrency, address(this), feeAmount);
+
+        return (BaseHook.afterSwap.selector, int128(int256(feeAmount)));
+    }
+```
+
+### 完整的 afterSwap 合约：
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {BaseHook} from "v4-periphery/src/utils/BaseHook.sol";
+import {Hooks} from "v4-core/src/libraries/Hooks.sol";
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
+import {PoolKey} from "v4-core/src/types/PoolKey.sol";
+import {Currency} from "v4-core/src/types/Currency.sol";
+import {BalanceDelta} from "v4-core/src/types/BalanceDelta.sol";
+import {SwapParams} from "v4-core/src/types/PoolOperation.sol";
+
+contract HookFeeAfterSwap is BaseHook {
+    uint256 public constant HOOK_FEE_PERCENTAGE = 10;
+    uint256 public constant FEE_DENOMINATOR     = 100_000;
+
+    constructor(IPoolManager _poolManager) BaseHook(_poolManager) {}
+
+    function getHookPermissions() public pure override returns (Hooks.Permissions memory) {
+        return Hooks.Permissions({
+            beforeInitialize: false,
+            afterInitialize: false,
+            beforeAddLiquidity: false,
+            beforeRemoveLiquidity: false,
+            afterAddLiquidity: false,
+            afterRemoveLiquidity: false,
+            beforeSwap: false,
+            afterSwap: true,
+            beforeDonate: false,
+            afterDonate: false,
+            beforeSwapReturnDelta: false,
+            afterSwapReturnDelta: true,
+            afterAddLiquidityReturnDelta: false,
+            afterRemoveLiquidityReturnDelta: false
+        });
+    }
+
+    function _afterSwap(
+        address ,
+        PoolKey calldata key,
+        SwapParams calldata params,
+        BalanceDelta delta,
+        bytes calldata
+    ) internal override returns (bytes4, int128) {
+        bool outputIsToken0 = params.zeroForOne ? false : true;
+
+        int256 outputAmount = outputIsToken0 ? delta.amount0() : delta.amount1();
+        if (outputAmount <= 0) {
+            return (BaseHook.afterSwap.selector, 0);
+        }
+
+        uint256 feeAmount = (uint256(outputAmount) * HOOK_FEE_PERCENTAGE) / FEE_DENOMINATOR;
+
+        require(feeAmount <= ((uint256(1) << 127) - 1), "fee too large");
+
+        bool isExactIn = (params.amountSpecified < 0);
+
+        Currency feeCurrency;
+        if (isExactIn) {
+            feeCurrency = outputIsToken0 ? key.currency0 : key.currency1;
+        } else {
+            bool inputIsToken0 = params.zeroForOne ? true : false;
+            feeCurrency = inputIsToken0 ? key.currency0 : key.currency1;
+        }
+
+        poolManager.take(feeCurrency, address(this), feeAmount);
+
+        return (BaseHook.afterSwap.selector, int128(int256(feeAmount)));
+    }
+}
+```
+
+## 总结
+
+通过这种方式实现 hook 费用，我们利用 Uniswap v4 的 delta 记账系统创建了顺畅的费用收取机制。这种方式可以实现复杂的费用结构和行为，而不会干扰核心兑换流程，也不需要单独转移费用。

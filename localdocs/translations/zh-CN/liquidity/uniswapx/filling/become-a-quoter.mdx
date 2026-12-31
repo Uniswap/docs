@@ -1,0 +1,143 @@
+---
+title: 成为报价方
+description: 为所有受支持的链设置 UniswapX 报价方，满足响应要求，并从 Beta 环境迁移到生产环境。
+---
+
+集成 UniswapX 报价方，以便在所有 UniswapX 链上竞争独占填充权：Ethereum 和 [Dutch V3 链](/docs/liquidity/uniswapx/filling/dutch-v3-chains/filling-on-dutch-v3-chains)。本页面向曾在其他协议上运行类似系统的资深 DeFi 团队。
+
+<Callout type="info" title="报价方需加入 Uniswap Labs 允许列表">
+
+本指南仅适用于报价方。报价方需加入 Uniswap Labs 允许列表：[申请成为报价方](/quoter)，获批后按以下步骤完成集成。无独占权填充订单无需加入允许列表；请参阅[填充方概览](/docs/liquidity/uniswapx/filling/overview)，并加入 [UniswapX Telegram 频道](https://t.me/UniswapXdiscussion)以获取填充方公告和支持。
+
+</Callout>
+
+## 报价方要求
+要作为报价方参与，你必须托管一个遵循 UniswapX RFQ API Schema 并能响应报价请求的服务。对于指定订单，提交最具竞争力报价的 RFQ 参与者将在拍卖的_独占期_内获得权利，使用其 Executor 填充订单。
+
+## 性能要求 {#performance-expectations}
+为了确保兑换方体验顺畅，并保证报价方之间的拍卖公平，参与者必须满足以下性能标准：
+
+<Callout type="warning" title="每个报价请求都必须在 500ms 内响应">
+
+你的服务器必须在 500ms 内响应每个报价请求。所有链的时限均相同，并包括完整的往返时间。
+
+如果无法提供报价，请返回空正文的 `204`。
+
+不要让报价请求超时。对于相当比例的请求发生超时的端点，Uniswap Labs 可自行决定将其停用，直到问题解决。
+
+</Callout>
+
+## 处理放弃与断路器 {#fade-mechanics}
+报价方应遵守并执行自己提交的报价。如果报价方提交了获胜报价却未能填充后续订单，就会被计为一次放弃。放弃率达到一定水平后会触发“断路器”，暂时停止该报价方接收新请求。
+
+<Callout type="warning" title="冷却时间">
+报价方平滑后的放弃率超过拦截阈值时会被拦截。首次拦截持续 15 分钟，此后每次连续拦截时长翻倍，最长为 32 小时。完整计算方式请参阅[源代码](https://github.com/Uniswap/uniswapx-parameterization-api/blob/72d594919da363af579f6e79e8bb3fc9d170deb8/lib/core/circuit-breaker.ts)。
+</Callout>
+
+有关什么情况算作放弃（以及什么情况不算）的详情，请参阅[放弃机制常见问题](/docs/liquidity/uniswapx/filling/faq#fade-mechanics)。
+
+## RFQ API 集成详情
+要成功接收并响应 UniswapX RFQ 报价，你必须提供一个可公开访问的端点，根据以下 Schema 处理传入的报价请求：
+
+### 请求 Schema
+```json
+{
+  "method": "POST",
+  "headers": {
+    "content-type": "application/json"
+  },
+  "data": {
+    "requestId": "uuid",
+    "tokenInChainId": 1,
+    "tokenOutChainId": 1,
+    "swapper": "0x0000000000000000000000000000000000000000",
+    "tokenIn": "0xA0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+    "tokenOut": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+    "amount": "1000000",
+    "type": "EXACT_INPUT",
+    "protocol": "v2",
+    "numOutputs": 1,
+    "quoteId": "uuid"
+  }
+}
+```
+
+`protocol` 字段表示报价适用的订单版本：Ethereum 订单为 `v2`，Dutch V3 链上的订单为 `v3`。`swapper` 始终为零地址，因此无法按兑换方分别定价。
+
+### 你会收到的链和版本 {#chains-and-versions-you-receive}
+默认情况下，你的端点会收到每条 UniswapX 链以及 `v2`、`v3` 订单的报价请求。对于你不提供报价的链或订单版本，请返回 `204`。
+
+即使兑换金额低于 UniswapX 约 300 美元的最低金额（Tempo 没有最低金额要求），请求仍会发送到你的端点，因为在应用最低金额限制前，请求会与 AMM 路由并行发送。请按实际价格报价，而不要按金额筛选：如果报价比 AMM 路由至少改善 0.2%，则即使低于最低金额，UniswapX 仍会保留在路由中。
+
+### 响应 Schema
+如果你可以满足报价请求，服务器应返回状态码 `200` 和以下数据：
+```json
+{
+  "chainId": 1,
+  "amountIn": "1000000",
+  "amountOut": "548123456789000000",
+  "filler": "0x1234567890abcdef1234567890abcdef12345678",
+  "requestId": "uuid",
+  "tokenIn": "0xA0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+  "tokenOut": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+  "quoteId": "uuid"
+}
+```
+
+如果无法或不愿提供报价，预期响应为空正文的 `204`。如果响应为 `200`，但报价金额为 `0`（`EXACT_INPUT` 对应 `amountOut`，`EXACT_OUTPUT` 对应 `amountIn`），也会被视为未提供报价。
+
+符合以下任一条件时，响应会被丢弃：
+
+- 缺少 `filler` 字段或该字段不是地址。`filler` 是填充订单的地址，断路器会据此记录放弃。
+- 缺少 `chainId`、`requestId`、`tokenIn`、`tokenOut`、`amountIn` 或 `amountOut`。
+- `tokenIn` 或 `tokenOut` 与请求不匹配。
+
+响应中的 `swapper` 字段会被忽略。
+
+请在响应中原样返回收到的 `requestId`。如果响应中的 `requestId` 不同，响应会被丢弃。
+
+### 成对请求 {#paired-requests}
+每个报价请求都会以一对的形式发送到你的端点：一个真实请求和一个反向请求。反向请求会交换 `tokenIn` 和 `tokenOut`，使用相同的 `amount`，并使用相反的 `type`（`EXACT_INPUT` 或 `EXACT_OUTPUT`）。两个请求会同时以随机顺序发送，各自有 500ms 截止时间。
+
+如果这一对请求中的任意一个超时或因错误失败（非 2xx 状态或连接失败），整组请求都会被丢弃，包括真实请求一侧的有效报价。如果 `EXACT_OUTPUT` 定价比 `EXACT_INPUT` 慢，请确保两侧都能在时限内响应。某一侧返回 `204` 不会导致整组请求被丢弃。
+
+### 请求 ID 和重新报价
+每个请求都带有唯一的 `quoteId` 和 `requestId`。同一笔兑换的每一轮报价（包括订单发布前立即进行的硬报价）都会发送一对新的请求，并使用新的 ID，因此无法通过 ID 将同一笔兑换的请求关联起来。订单发布时会携带你在获胜硬报价响应中返回的 `quoteId`。
+
+### 因断路器而停用时的 Schema {#schema-when-disabled-due-to-circuit-breaker}
+如果你已完成接入，但目前被断路器停用，端点将停止接收报价请求。此时，在报价请求进行期间，你会在相同 URL 上收到另一条 `POST` 请求，其正文中只有 `blockUntilTimestamp`，即拦截结束时的 Unix 时间（秒）。每条通知的超时时间为 10ms，且不会重试，因此不要依赖一定会收到通知：
+
+```json
+{
+  "method": "POST",
+  "headers": {
+    "content-type": "application/json"
+  },
+  "data": {
+    "blockUntilTimestamp": 1735689600
+  }
+}
+```
+
+## 迁移到生产环境
+所有新的报价方实例都从接入 [Beta 环境](https://beta.api.uniswap.org/v2/uniswapx/docs)开始。迁移到生产环境前，必须先证明至少完成了 **5 笔有效的独占 RFQ 填充**。Beta 环境会提供有效的主网订单，这些订单应通过生产合约填充，但不会接收来自生产界面的流量。
+
+<Callout type="info" title="接入需要获得 Uniswap Labs 批准">
+报价方需加入 Uniswap Labs 允许列表。如果你尚未申请，请先[申请成为报价方](/quoter)，然后再开始以下步骤。
+</Callout>
+
+### 迁移到生产环境的步骤
+
+1. **向 Uniswap Labs 联系人提供报价服务器 URL**，以及用于填充订单的合约地址。建议使用计划在生产环境中使用的同一套报价基础设施。
+2. **通过公开代码库中的 [UniswapX CLI](https://github.com/Uniswap/uniswapx-tool?tab=readme-ov-file#simple-order-creation) 向 Beta 环境发送报价和订单**。
+
+   Beta 环境需要使用为 Beta 签发的 Uniswap API 密钥。你的 Uniswap Labs 联系人会在接入时提供此密钥；在 [developers.uniswap.org](https://developers.uniswap.org/) 生成的密钥适用于生产环境的 Uniswap API，不能用于 Beta。密钥和签名钱包的配置方式请参阅 [CLI README](https://github.com/Uniswap/uniswapx-tool?tab=readme-ov-file)。
+3. **发送 5 笔已填充交易的哈希**，以证明集成能在独占期内完成填充；具体来说，要在 Ethereum 的 [`decayStartTime`](https://github.com/Uniswap/UniswapX/blob/4003bedfe781d125d9eadfb92ef98b06aae14321/src/lib/V2DutchOrderLib.sol#L10) 或 Dutch V3 链的 [`decayStartBlock`](https://github.com/Uniswap/UniswapX/blob/4003bedfe781d125d9eadfb92ef98b06aae14321/src/lib/V3DutchOrderLib.sol#L11) 之前完成。
+
+Uniswap Labs 团队会审核这 5 笔交易，确认其为成功的独占填充。确认后，报价方设置会升级到生产环境，并开始接收流量。
+
+<Callout title="有意成为报价方？" type="warn">
+
+首先[申请成为报价方](/quoter)。有关接入流程的问题，请联系 [quoters@uniswap.org](mailto:quoters@uniswap.org)。
+
+</Callout>

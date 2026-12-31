@@ -1,0 +1,10 @@
+{
+  "title": "指南",
+  "pages": [
+    "getting-started",
+    "swapping",
+    "managing-liquidity",
+    "pool-data",
+    "price-oracle"
+  ]
+}

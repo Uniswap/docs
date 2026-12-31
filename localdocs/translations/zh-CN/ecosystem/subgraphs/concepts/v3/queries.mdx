@@ -1,0 +1,151 @@
+---
+title: v3 查询
+description: 探索 Uniswap v3 subgraph 的核心实体和实用 GraphQL 查询模式。
+---
+
+Uniswap v3 subgraph 会为 Factory 和 Pool 合约中的链上事件编制索引，并通过 [The Graph](https://thegraph.com/) 提供 GraphQL API。你可以使用它查询协议指标、资金池状态、兑换、代币数据和流动性头寸活动。
+
+完整 schema 见 [v3-subgraph 代码库](https://github.com/Uniswap/v3-subgraph/blob/main/src/v3/schema.graphql)。
+
+## 核心实体
+
+| 实体 | 说明 |
+|---|---|
+| **Factory** | 协议级汇总数据，例如总交易量、TVL 和交易笔数 |
+| **Pool** | 单个资金池的状态，包括流动性、价格、tick、交易量和费率档位 |
+| **Token** | 代币元数据，以及所有包含该代币的资金池汇总数据 |
+| **Swap** | 单笔兑换事件，包含代币数量、发送方和时间戳 |
+| **Position** | 按 NFT 头寸 ID 记录的头寸级流动性与费用数据 |
+| **PoolDayData / PoolHourData** | 资金池指标的时间序列快照 |
+| **TokenDayData / TokenHourData** | 代币指标的时间序列快照 |
+
+## 常见查询模式
+
+### 协议范围的指标
+
+查询 `factory` 以获取协议汇总数据：
+
+```graphql
+{
+  factory(id: "0x1f98431c8ad98523631ae4a59f267346ea31f984") {
+    poolCount
+    txCount
+    totalVolumeUSD
+    totalValueLockedUSD
+  }
+}
+```
+
+### 资金池状态
+
+按资金池地址查询指定资金池：
+
+```graphql
+{
+  pool(id: "0x8ad599c3a0ff1de082011efddc58f1908eb6e6d8") {
+    token0 { symbol }
+    token1 { symbol }
+    feeTier
+    liquidity
+    sqrtPrice
+    tick
+    totalValueLockedUSD
+  }
+}
+```
+
+### 近期兑换
+
+按时间戳顺序查询兑换事件：
+
+```graphql
+{
+  swaps(
+    first: 20
+    orderBy: timestamp
+    orderDirection: desc
+    where: { pool: "0x8ad599c3a0ff1de082011efddc58f1908eb6e6d8" }
+  ) {
+    sender
+    amount0
+    amount1
+    amountUSD
+    timestamp
+  }
+}
+```
+
+### 代币数据
+
+查询代币汇总指标：
+
+```graphql
+{
+  token(id: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48") {
+    symbol
+    name
+    decimals
+    volumeUSD
+    totalValueLockedUSD
+    poolCount
+  }
+}
+```
+
+### 头寸数据
+
+按 NFT 头寸 ID 查询头寸：
+
+```graphql
+{
+  position(id: "1") {
+    id
+    owner
+    liquidity
+    depositedToken0
+    depositedToken1
+    collectedFeesToken0
+    collectedFeesToken1
+  }
+}
+```
+
+## 分页
+
+The Graph 每次请求最多返回 1000 个实体。使用 `first` 和 `skip` 遍历大型结果集：
+
+```graphql
+{
+  pools(first: 1000, skip: 0, orderBy: totalValueLockedUSD, orderDirection: desc) {
+    id
+    token0 { symbol }
+    token1 { symbol }
+    totalValueLockedUSD
+  }
+}
+```
+
+之后每次请求都将 `skip` 增加 1000，直到返回结果少于 1000 条。
+
+## 历史数据
+
+查询指定区块中的历史状态：
+
+```graphql
+{
+  factory(
+    id: "0x1f98431c8ad98523631ae4a59f267346ea31f984"
+    block: { number: 17000000 }
+  ) {
+    poolCount
+    totalVolumeUSD
+    totalValueLockedUSD
+  }
+}
+```
+
+如需分析趋势，可查询 `PoolDayData` 和 `TokenDayData` 等每日或每小时实体。
+
+## 后续步骤
+
+更多端到端示例请参阅 [v3 查询示例](/docs/ecosystem/subgraphs/guides/v3-query-examples)。

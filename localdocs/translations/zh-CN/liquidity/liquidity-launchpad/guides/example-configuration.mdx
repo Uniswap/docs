@@ -1,0 +1,231 @@
+---
+title: 示例配置
+description: 配置 Uniswap 连续清算拍卖参数，并通过本地脚本部署示例拍卖。
+---
+
+本节将逐一介绍 CCA 拍卖的各项参数及示例配置。更多详情请参阅 [CCA 拍卖机制](/docs/liquidity/liquidity-launchpad/concepts/cca)。
+
+## 前置条件
+假定你已基本了解 CCA 拍卖机制和 Solidity。本指南接续[上一节](/docs/liquidity/liquidity-launchpad/guides/local-deployment)。
+
+## 第 1 步：定义拍卖参数
+`AuctionParameters` 结构体用于设置新的 CCA 拍卖参数。部署新拍卖时，它会编码后传给 `ContinuousClearingAuctionFactory` 合约。结构体定义如下：
+
+```solidity
+/// from: https://github.com/Uniswap/continuous-clearing-auction/blob/main/src/interfaces/IContinuousClearingAuction.sol
+struct AuctionParameters {
+    address currency; // token to raise funds in. Use address(0) for ETH
+    address tokensRecipient; // address to receive leftover tokens
+    address fundsRecipient; // address to receive all raised funds
+    uint64 startBlock; // Block which the first step starts
+    uint64 endBlock; // When the auction finishes
+    uint64 claimBlock; // Block when the auction can claimed
+    uint256 tickSpacing; // Fixed granularity for prices
+    address validationHook; // Optional hook called before a bid
+    uint256 floorPrice; // Starting floor price for the auction
+    uint128 requiredCurrencyRaised; // Amount of currency required to be raised for the auction to graduate
+    bytes auctionStepsData; // Packed bytes describing token issuance schedule
+}
+```
+
+下文将介绍每组参数。
+
+### 拍卖参与者和接收方
+
+- **`currency`**：用于筹款的代币地址。原生 ETH 请使用 `address(0)`。
+- **`tokensRecipient`**：拍卖结束后接收剩余代币的地址。
+- **`fundsRecipient`**：接收筹集资金的地址。
+
+### 拍卖时间和定价
+
+- **`startBlock`**：包含此区块；从此区块开始接受出价并执行供应量计划。
+- **`endBlock`**：不包含此区块；到此区块停止接受出价。
+- **`claimBlock`**：可以领取已购代币的区块；必须大于或等于 `endBlock`。
+- **`tickSpacing`**：出价的最小价格增量。它可以减少极小幅度的加价，并提高价格循环的效率。
+- **`floorPrice`**：拍卖开始时接受的最低价格。
+
+价格以 Q96 定点格式表示为 `currency/token` 比率。例如，底价 1000 表示为 `1000 << 96` 或 `1000 * 2^96`。
+
+### 验证和分发控制
+
+- **`validationHook`**：可选合约，用于在接受投标前进行验证。使用 `address(0)` 可禁用基于 Hook 的检查。
+- **`requiredCurrencyRaised`**：启动阈值。如果未达到，竞拍者可以提取资金，且不会出售代币。
+- **`auctionStepsData`**：以打包字节表示的计划，用于描述每个区块的代币发行量（`uint64` 速率 + 区块跨度）。
+
+有关拍卖步骤的更多详情，请参阅 [CCA 拍卖机制](/docs/liquidity/liquidity-launchpad/concepts/cca)。
+
+## 第 2 步：构建并运行示例配置
+下面创建一个 CCA 拍卖示例配置。我们将使用[上一节](/docs/liquidity/liquidity-launchpad/guides/local-deployment)中的脚本。
+
+首先，确保从 `IContinuousClearingAuction` 接口导入 `AuctionParameters` 结构体：
+
+```solidity
+import {AuctionParameters} from "../src/interfaces/IContinuousClearingAuction.sol";
+```
+
+接下来配置拍卖参数：
+
+```solidity
+address deployer = vm.envAddress("DEPLOYER");
+
+AuctionParameters memory parameters = AuctionParameters({
+    currency: address(0),                       // We'll use the native token for this example
+    tokensRecipient: deployer,
+    fundsRecipient: deployer,
+    startBlock: uint64(block.number),           // Start the auction on the current block
+    endBlock: uint64(block.number + 100),       // End the auction after 100 blocks
+    claimBlock: uint64(block.number + 100),     // Allow claims at the end of the auction
+    tickSpacing: 79228162514264334008320,           // Use a tick spacing equal to the floor price
+    validationHook: address(0),                 // Use no validation hook
+    floorPrice: 79228162514264334008320,            // Use a floor price representing a ratio of 1:1,000,000 (1 ETH for 1 million tokens)
+    requiredCurrencyRaised: 0,                  // No graduation threshold 
+    auctionStepsData: bytes("")                 // Leave this blank for now
+});
+```
+
+接下来构建拍卖步骤数据。为简单起见，我们会按照单调递增的计划出售代币：50 个区块内出售 10%，接下来 49 个区块内出售 49%，最后一个区块内出售剩余的 41%。有关此计划的更多详情，请参阅 [CCA 拍卖机制](/docs/liquidity/liquidity-launchpad/concepts/cca)。
+
+推导这些步骤：
+- 第一批：50 个区块内出售 10%
+用 MPS 表示 10% 得到 1e6（1,000,000）。分到 50 个区块后，每个区块为 1e6 / 50 = 20,000 MPS。
+将其打包为 bytes8 值：
+
+```solidity
+bytes8 firstTranche = uint64(20_000) | (uint64(50) << 24);
+```
+
+对其余批次重复此操作，得到最终拍卖步骤数据：
+```solidity
+bytes8 secondTranche = uint64(100_000) | (uint64(49) << 24); // 49e6 / 49 = 100_000 MPS per block
+bytes8 thirdTranche = uint64(4_100_000) | (uint64(1) << 24); // 41e6 / 1 = 4_100_000 MPS per block
+```
+
+最后，将拍卖步骤数据打包到字节数组中：
+```solidity
+bytes memory auctionStepsData = abi.encodePacked(firstTranche, secondTranche, thirdTranche);
+
+// Set the auction steps data
+parameters.auctionStepsData = auctionStepsData;
+```
+
+完成脚本前，先部署一个 MockERC20 代币。可以使用 `@openzeppelin/contracts/mocks/token/ERC20Mock.sol` 中的 `ERC20Mock`。
+
+```solidity
+import {ERC20Mock} from '@openzeppelin/contracts/mocks/token/ERC20Mock.sol';
+```
+
+现在完成脚本：
+
+```solidity
+    using AuctionStepsBuilder for bytes;
+
+    function run() public {
+        address deployer = vm.envAddress("DEPLOYER");
+
+        vm.startBroadcast();
+        ContinuousClearingAuctionFactory factory = new ContinuousClearingAuctionFactory();
+        console2.log("Factory deployed to:", address(factory));
+
+        ERC20Mock token = new ERC20Mock();
+        uint256 totalSupply = 1_000_000_000e18; // 1 billion tokens
+
+        bytes memory auctionStepsData = AuctionStepsBuilder.init().addStep(20_000, 50).addStep(100_000, 49).addStep(4_100_000, 1);
+
+        AuctionParameters memory parameters = AuctionParameters({
+            currency: address(0),
+            tokensRecipient: deployer,
+            fundsRecipient: deployer,
+            startBlock: uint64(block.number),
+            endBlock: uint64(block.number + 100),
+            claimBlock: uint64(block.number + 100),
+            tickSpacing: 79228162514264334008320,
+            validationHook: address(0),
+            floorPrice: 79228162514264334008320,
+            requiredCurrencyRaised: 0,
+            auctionStepsData: auctionStepsData
+        });
+
+        IDistributionContract auction = IDistributionContract(factory.initializeDistribution(address(token), totalSupply, abi.encode(parameters), bytes32(0)));
+        token.mint(address(auction), totalSupply);
+        console2.log("Auction deployed to:", address(auction));
+
+        vm.stopBroadcast();
+    }
+```
+
+此脚本会部署 MockERC20 代币和拍卖合约，并将全部供应量（10 亿枚代币）铸造到拍卖合约中。
+
+脚本的最后一步是在拍卖合约上调用 `onTokensReceived()`，以登记已收到代币。
+
+```solidity
+    token.mint(address(auction), totalSupply);
+    auction.onTokensReceived();
+```
+
+完整脚本如下：
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.0;
+
+import {Script} from "forge-std/Script.sol";
+import {ContinuousClearingAuctionFactory} from "../src/ContinuousClearingAuctionFactory.sol";
+import {AuctionParameters} from "../src/interfaces/IContinuousClearingAuction.sol";
+import {IDistributionContract} from "../src/interfaces/external/IDistributionContract.sol";
+import {AuctionStepsBuilder} from "../test/utils/AuctionStepsBuilder.sol";
+import {ERC20Mock} from '@openzeppelin/contracts/mocks/token/ERC20Mock.sol';
+import {console2} from "forge-std/console2.sol";
+
+contract ExampleCCADeploymentScript is Script {
+    using AuctionStepsBuilder for bytes;
+    function setUp() public {}
+
+    function run() public {
+        address deployer = vm.envAddress("DEPLOYER");
+
+        vm.startBroadcast();
+        ContinuousClearingAuctionFactory factory = new ContinuousClearingAuctionFactory();
+        console2.log("Factory deployed to:", address(factory));
+
+        ERC20Mock token = new ERC20Mock();
+        uint256 totalSupply = 1_000_000_000e18; // 1 billion tokens
+
+        bytes memory auctionStepsData = AuctionStepsBuilder.init().addStep(20_000, 50).addStep(100_000, 49).addStep(4_100_000, 1);
+
+        AuctionParameters memory parameters = AuctionParameters({
+            currency: address(0),
+            tokensRecipient: deployer,
+            fundsRecipient: deployer,
+            startBlock: uint64(block.number),
+            endBlock: uint64(block.number + 100),
+            claimBlock: uint64(block.number + 100),
+            tickSpacing: 79228162514264334008320,
+            validationHook: address(0),
+            floorPrice: 79228162514264334008320,
+            requiredCurrencyRaised: 0,
+            auctionStepsData: auctionStepsData
+        });
+
+        IDistributionContract auction = IDistributionContract(factory.initializeDistribution(address(token), totalSupply, abi.encode(parameters), bytes32(0)));
+
+        token.mint(address(auction), totalSupply);
+        auction.onTokensReceived();
+
+        console2.log("Auction deployed to:", address(auction));
+        vm.stopBroadcast();
+    }
+}
+```
+
+运行脚本：
+```bash
+forge script scripts/ExampleCCADeploymentScript.s.sol:ExampleCCADeploymentScript \
+--rpc-url http://localhost:8545 --private-key <your-private-key> --broadcast
+```
+
+## 验证
+
+部署应成功，并在控制台输出工厂和拍卖合约地址。
+
+## 后续步骤
+下一节将编写脚本，与已部署的拍卖合约交互。

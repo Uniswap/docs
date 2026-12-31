@@ -1,0 +1,19 @@
+{
+  "status": "provisional",
+  "description": "Uniswap 中文术语建议，需随译文进行人工审核；专有名称和代码标识符保持原样。",
+  "terms": {
+    "swap": "兑换",
+    "token": "代币",
+    "liquidity": "流动性",
+    "pool": "资金池",
+    "quote": "报价",
+    "slippage": "滑点",
+    "wallet": "钱包",
+    "smart contract": "智能合约",
+    "position": "头寸",
+    "onchain": "链上",
+    "hook": "Hook",
+    "Universal Router": "Universal Router",
+    "Uniswap": "Uniswap"
+  }
+}

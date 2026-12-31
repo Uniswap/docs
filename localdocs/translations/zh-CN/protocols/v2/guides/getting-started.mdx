@@ -1,0 +1,200 @@
+---
+title: 智能合约入门
+description: 使用 Foundry、npm 包和本地测试，搭建 Uniswap v2 智能合约开发环境。
+---
+
+开发以太坊智能合约需要使用各种链下工具来生成和测试运行在 [Ethereum Virtual Machine (EVM)](https://eth.wiki/en/concepts/evm/ethereum-virtual-machine-(evm)-awesome-list) 上的字节码。
+有些工具还包括将字节码部署到以太坊网络和测试网的工作流。
+这类工具有很多选择。本指南将使用一组特定工具（`Foundry` + `npm`），带你编写和测试一个简单的智能合约，使其与 Uniswap Protocol 交互。
+
+## 要求
+
+要按照本指南操作，你必须安装以下工具：
+
+- [nodejs >= v12.x & npm >= 6.x](https://nodejs.org/en/)
+- [Foundry](https://book.getfoundry.sh/getting-started/installation)
+
+## 初始化项目
+
+你可以从头开始，不过使用 Foundry 之类的工具初始化空项目会更容易。
+创建一个空目录，并在该目录中运行 `forge init`。
+
+```shell script
+mkdir demo
+cd demo
+forge init .
+```
+
+## 设置 npm
+
+要引用 Uniswap v2 合约，应使用我们发布的 npm 包，其中包含核心和外围智能合约及接口。添加 npm 依赖项前，必须先初始化 npm 包。
+我们可以在同一目录中运行 `npm init` 来创建 `package.json` 文件。所有选项都可以先采用默认值，之后再修改。
+
+```shell script
+npm init
+```
+
+## 添加依赖项
+
+现在已经有了 npm 包，可以添加依赖项了。我们来添加
+[`@uniswap/v2-core`](https://www.npmjs.com/package/@uniswap/v2-core) 和
+[`@uniswap/v2-periphery`](https://www.npmjs.com/package/@uniswap/v2-periphery) 包。
+
+```shell script
+npm i --save @uniswap/v2-core
+npm i --save @uniswap/v2-periphery
+```
+
+现在可以在 `node_modules/@uniswap` 目录中找到 Uniswap v2 合约。
+
+```shell script
+moody@MacBook-Pro ~/I/u/demo> ls node_modules/@uniswap/v2-core/contracts
+UniswapV2ERC20.sol    UniswapV2Pair.sol     libraries/
+UniswapV2Factory.sol  interfaces/           test/
+moody@MacBook-Pro ~/I/u/demo> ls node_modules/@uniswap/v2-periphery/contracts/
+UniswapV2Migrator.sol  examples/              test/
+UniswapV2Router01.sol  interfaces/
+UniswapV2Router02.sol  libraries/
+```
+
+这些包同时包含智能合约源代码和构建产物。
+
+## 编写合约
+
+现在可以开始编写示例合约了。
+我们建议使用带有 Solidity 插件的 IntelliJ 或 VSCode 编写 Solidity，但你也可以使用任何文本编辑器。
+我们来编写一个合约，返回给定代币对中某种数量的流动性份额所对应的价值。
+首先创建几个文件：
+
+```shell script
+mkdir contracts/interfaces
+touch contracts/interfaces/ILiquidityValueCalculator.sol
+touch contracts/LiquidityValueCalculator.sol
+```
+
+这是我们要实现的合约接口。将其放在 `contracts/interfaces/ILiquidityValueCalculator.sol` 中。
+
+```solidity
+pragma solidity ^0.6.6;
+
+interface ILiquidityValueCalculator {
+    function computeLiquidityShareValue(uint liquidity, address tokenA, address tokenB) external returns (uint tokenAAmount, uint tokenBAmount);
+}
+```
+
+现在从构造函数开始。为了计算 Pair 地址、查询流动性份额总供应量以及储备金额，你需要知道 `UniswapV2Factory` 的部署地址。
+可以将此地址作为参数传递给构造函数并存储起来。
+
+Factory 地址在主网和所有测试网上都是固定的，因此你可能会想在合约中将其设为常量；但由于我们需要对合约进行单元测试，所以应该将其设为参数。访问这个变量时，可以使用 Solidity immutable 来节省 gas。
+
+```solidity
+pragma solidity ^0.6.6;
+
+import './interfaces/ILiquidityValueCalculator.sol';
+
+contract LiquidityValueCalculator is ILiquidityValueCalculator {
+    address public factory;
+    constructor(address factory_) public {
+        factory = factory_;
+    }
+}
+```
+
+现在需要查询 Pair 的流动性总供应量及其代币余额。
+我们将其放在单独的函数中。实现该函数需要：
+
+1. 查询 Pair 地址
+2. 获取 Pair 的储备
+3. 获取 Pair 流动性的总供应量
+4. 按 tokenA、tokenB 的顺序排列储备
+
+`UniswapV2Library` 提供了一些有用的方法。
+
+```solidity
+pragma solidity ^0.6.6;
+
+import './interfaces/ILiquidityValueCalculator.sol';
+import '@uniswap/v2-periphery/contracts/libraries/UniswapV2Library.sol';
+import '@uniswap/v2-core/contracts/interfaces/IUniswapV2Pair.sol';
+
+contract LiquidityValueCalculator is ILiquidityValueCalculator {
+    function pairInfo(address tokenA, address tokenB) internal view returns (uint reserveA, uint reserveB, uint totalSupply) {
+        IUniswapV2Pair pair = IUniswapV2Pair(UniswapV2Library.pairFor(factory, tokenA, tokenB));
+        totalSupply = pair.totalSupply();
+        (uint reserves0, uint reserves1,) = pair.getReserves();
+        (reserveA, reserveB) = tokenA == pair.token0() ? (reserves0, reserves1) : (reserves1, reserves0);
+    }
+}
+```
+
+最后，只需计算份额价值。计算部分留给读者练习。
+
+```solidity
+pragma solidity ^0.6.6;
+
+import './interfaces/ILiquidityValueCalculator.sol';
+import '@uniswap/v2-periphery/contracts/libraries/UniswapV2Library.sol';
+import '@uniswap/v2-core/contracts/interfaces/IUniswapV2Pair.sol';
+
+contract LiquidityValueCalculator is ILiquidityValueCalculator {
+    address public factory;
+    constructor(address factory_) public {
+        factory = factory_;
+    }
+
+    function pairInfo(address tokenA, address tokenB) internal view returns (uint reserveA, uint reserveB, uint totalSupply) {
+        IUniswapV2Pair pair = IUniswapV2Pair(UniswapV2Library.pairFor(factory, tokenA, tokenB));
+        totalSupply = pair.totalSupply();
+        (uint reserves0, uint reserves1,) = pair.getReserves();
+        (reserveA, reserveB) = tokenA == pair.token0() ? (reserves0, reserves1) : (reserves1, reserves0);
+    }
+
+    function computeLiquidityShareValue(uint liquidity, address tokenA, address tokenB) external override returns (uint tokenAAmount, uint tokenBAmount) {
+        (uint reserveA, uint reserveB, uint totalSupply) = pairInfo(tokenA, tokenB);
+        require(totalSupply > 0, "NO_LIQUIDITY");
+        tokenAAmount = reserveA * liquidity / totalSupply;
+        tokenBAmount = reserveB * liquidity / totalSupply;
+    }
+}
+```
+
+## 编写测试
+
+要测试你的合约，需要：
+
+1. 启动测试网
+2. 部署 `UniswapV2Factory`
+3. 至少部署 2 种 ERC20 代币，用于组成交易对
+4. 在 Factory 中创建交易对
+5. 部署 `LiquidityValueCalculator` 合约
+6. 调用 `LiquidityValueCalculator#computeLiquidityShareValue`
+7. 使用断言验证结果
+
+第 1 步由 `forge test` 命令自动处理。
+
+请注意，单元测试只能部署 `build` 目录中的 Uniswap 预编译合约。
+这是因为 Solidity 会在已编译合约产物中附加元数据哈希，其中包含合约源代码路径的哈希；在其他机器上编译不会生成完全相同的字节码。
+这会造成问题，因为在 Uniswap v2 中，我们使用 v2-periphery 中的 [`UniswapV2Library`](https://github.com/Uniswap/uniswap-v2-periphery/blob/master/contracts/libraries/UniswapV2Library.sol#L24) 字节码哈希来计算 Pair 地址。
+
+要获取用于部署 UniswapV2Factory 的字节码，可以按如下方式导入文件：
+
+```javascript
+const UniswapV2FactoryBytecode = require('@uniswap/v2-core/build/UniswapV2Factory.json').bytecode
+```
+
+我们建议使用 `@openzeppelin/contracts` 中的标准 ERC20 合约来部署 ERC20。
+
+在[此处](https://book.getfoundry.sh/reference/forge/forge-test)可以进一步了解如何使用 Foundry 部署合约和编写测试。
+
+## 编译并部署合约
+
+在[此处](https://book.getfoundry.sh/reference/forge/forge-build)可以进一步了解如何使用 Foundry 编译合约；有关部署，请参阅[此处](https://book.getfoundry.sh/reference/forge/forge-script)。
+
+## 后续阅读
+
+- [兑换](/docs/protocols/v2/guides/swapping)
+- [提供流动性](/docs/protocols/v2/guides/providing-liquidity)
+- [闪电兑换](/docs/protocols/v2/guides/flash-swaps)
+- [获取 Pair 地址](/docs/protocols/v2/guides/getting-pair-addresses)
+- [构建预言机](/docs/protocols/v2/guides/building-an-oracle)
+- [故障排除](/docs/protocols/v2/guides/troubleshooting)

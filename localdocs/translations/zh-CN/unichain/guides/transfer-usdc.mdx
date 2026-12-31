@@ -1,0 +1,387 @@
+---
+title: 在 Unichain 上转移 USDC
+description: 使用 Next.js 和 viem 构建可在 Unichain 上转移 USDC 的 dApp。
+---
+
+## 快速入门：在 Unichain 上设置并转移 USDC
+
+本指南将带你逐步创建一个用于在 Unichain 网络上转移 USDC 的 dApp。
+
+![USDC 转账应用预览](https://i.imgur.com/DzmfGKk.png)
+
+## 什么是 USDC？
+
+对于企业、开发者和消费者而言，USDC 是由 Circle 创建的数字美元，可让人们在全球范围内安全、顺畅地使用稳定的价值储存方式，包括即时、低成本支付以及 24/7 资本市场服务。
+
+> 📘 USDC 由高流动性的现金及现金等价资产提供 100% 支持，因此始终可以按 1:1 的比例兑换为 USD。[Circle](https://www.circle.com/transparency)
+
+## GitHub 仓库
+
+你可以在 [GitHub 仓库](https://github.com/circle-ccooper/Unichain-USDC-Sample-App)中找到示例应用的完整源代码。
+
+## 前置条件
+
+开始前，请确保：
+
+- 已在 Unichain 上设置钱包
+- 在 Unichain 测试网上持有 ETH 和 USDC
+- 如有需要，请使用 [USDC 水龙头](https://faucet.circle.com/)
+- 使用 Unichain Sepolia 上的 USDC 测试网代币合约：`0x31d0220469e10c4E71834a79b1f276d740d3768F`
+
+## 第 1 部分：项目设置
+
+按照以下步骤为应用设置项目文件：
+
+1. 创建新的 `Next.js` 项目
+
+```shell
+npx create-next-app@latest transfer-usdc-app --typescript -- tailwind --eslint
+```
+
+2. 安装依赖项
+
+```shell
+npm install viem @radix-ui/react-slot @radix-ui/react-tabs lucide-react
+```
+
+3. 创建目录结构
+
+```text
+app/
+  features/
+	wallet/
+	  components/
+		WalletInterface.tsx
+	  constants/
+		contracts.ts
+	  hooks/
+	    useWallets.ts
+```
+
+## 第 2 部分：创建源代码
+
+按照以下步骤为应用创建源代码：
+
+1. 定义合约常量
+
+   创建 `contracts.ts`，并复制以下代码：
+
+```javascript
+// The address of the USDC token contract on the Unichain Sepolia network
+export const USDC_CONTRACT_ADDRESS = '0x31d0220469e10c4E71834a79b1f276d740d3768F';
+
+// The ABI (Application Binary Interface) for the USDC token contract
+export const USDC_ABI = [
+  {
+    // Function to transfer USDC tokens from the caller's address to a specified address
+    constant: false,
+    inputs: [
+      { name: '_to', type: 'address' },
+      { name: '_value', type: 'uint256' },
+    ],
+    name: 'transfer',
+    outputs: [{ name: '', type: 'bool' }],
+    type: 'function',
+  },
+  {
+    // Function to get the balance of USDC tokens for a specific address
+    constant: true,
+    inputs: [{ name: '_owner', type: 'address' }],
+    name: 'balanceOf',
+    outputs: [{ name: 'balance', type: 'uint256' }],
+    type: 'function',
+  }
+];
+```
+
+2. 创建钱包 Hook
+
+创建 `useWallet.ts`，并复制以下代码：
+
+```javascript
+import { useState, useEffect } from 'react';
+import {
+  http,
+  createPublicClient,
+  createWalletClient,
+  custom,
+  encodeFunctionData,
+} from 'viem';
+import { unichainSepolia } from 'viem/chains';
+import type { Address, Hash, TransactionReceipt } from 'viem';
+import { USDC_CONTRACT_ADDRESS, USDC_ABI } from '../constants/contracts';
+
+// Create a public client to interact with the blockchain
+const publicClient = createPublicClient({
+  chain: unichainSepolia,
+  transport: http()
+});
+
+// Create a wallet client to interact with the user's wallet
+const walletClient = createWalletClient({
+  chain: unichainSepolia,
+  transport: custom(window.ethereum ?? {})
+});
+
+// Custom hook to manage wallet interactions
+export function useWallet() {
+  const [account, setAccount] = useState<Address>();
+  const [hash, setHash] = useState<Hash>();
+  const [receipt, setReceipt] = useState<TransactionReceipt>();
+  const [balance, setBalance] = useState<string>();
+
+  // Effect to wait for the transaction receipt when a hash is available
+  useEffect(() => {
+    (async () => {
+      if (hash) {
+        const receipt = await publicClient.waitForTransactionReceipt({ hash });
+        setReceipt(receipt);
+      }
+    })();
+  }, [hash]);
+
+  // Effect to fetch the balance after the transaction receipt is available
+  useEffect(() => {
+    if (account && receipt) {
+      fetchBalance(account);
+    }
+  }, [receipt]);
+
+  // Function to connect to the user's wallet
+  const connect = async () => {
+    const [address] = await walletClient.requestAddresses();
+    setAccount(address);
+    await fetchBalance(address);
+  };
+
+  // Function to fetch the USDC balance for a given address
+  const fetchBalance = async (address: Address) => {
+    const balance = await publicClient.readContract({
+      address: USDC_CONTRACT_ADDRESS,
+      abi: USDC_ABI,
+      functionName: 'balanceOf',
+      args: [address],
+    });
+
+    // Format the balance from the smallest unit (wei) to a human-readable format
+    const formattedBalance = (Number(balance) / 10 ** 6).toFixed(2);
+    setBalance(formattedBalance);
+  };
+
+  // Function to send a USDC transaction to a specified address
+  const sendTransaction = async (to: Address, value: string) => {
+    if (!account) return;
+
+    // Convert the value from USDC to the smallest unit (wei)
+    const valueInWei = BigInt(parseFloat(value) * 10 ** 6);
+
+    // Encode calldata for the transfer function
+    const data = encodeFunctionData({
+      abi: USDC_ABI,
+      functionName: 'transfer',
+      args: [to, valueInWei],
+    });
+
+    // Send the transaction using the wallet client
+    const hash = await walletClient.sendTransaction({
+      account,
+      to: USDC_CONTRACT_ADDRESS,
+      data,
+    });
+    setHash(hash);
+  };
+
+  // Return the wallet state and functions for use in components
+  return {
+    account,
+    balance,
+    receipt,
+    connect,
+    sendTransaction,
+  };
+}
+```
+
+3. 创建钱包界面组件
+
+创建 `WalletInterface.tsx`，并复制以下代码：
+
+```javascript
+'use client'
+
+import { useRef } from "react"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Tabs, TabsContent } from "@/components/ui/tabs"
+import { Wallet } from "lucide-react"
+import { useWallet } from "../hooks/useWallet"
+import type { Address } from 'viem'
+
+const bigIntReplacer = (_key: string, value: any) => {
+  if (typeof value === 'bigint') {
+    return value.toString();
+  }
+  return value;
+};
+
+export default function WalletInterface() {
+  const { account, balance, receipt, connect, sendTransaction } = useWallet();
+  const addressInput = useRef<HTMLInputElement>(null)
+  const valueInput = useRef<HTMLInputElement>(null)
+
+  const handleSendTransaction = () => {
+    if (!addressInput.current || !valueInput.current) return;
+    sendTransaction(
+      addressInput.current.value as Address,
+      valueInput.current.value
+    );
+  };
+
+  return (
+    <div className="min-h-screen bg-black p-4">
+      <div className="max-w-md mx-auto space-y-4">
+        <div className="bg-[#1c1c1c] text-green-500 p-2 rounded-lg text-sm flex items-center gap-2">
+          <Wallet className="h-4 w-4" />
+          你正在使用测试网模式
+        </div>
+
+        <Card className="border-0 bg-[#1c1c1c] text-white">
+          <CardHeader>
+            <CardTitle className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="bg-[#2a2a2a] p-2 rounded-lg">
+                  <Wallet className="h-6 w-6" />
+                </div>
+                {account ? (
+                  <div>
+                    <div className="font-bold">钱包 1</div>
+                    <div className="text-sm text-gray-400">
+                      {`${account.slice(0, 6)}...${account.slice(-4)}`}
+                    </div>
+                  </div>
+                ) : (
+                  <div>连接钱包</div>
+                )}
+              </div>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {!account ? (
+              <Button
+                onClick={connect}
+                className="w-full bg-purple-700 hover:bg-purple-600 text-white"
+              >
+                连接钱包
+              </Button>
+            ) : (
+              <div className="space-y-6">
+                <div className="flex items-center">
+                  <div className="text-4xl font-bold">${balance || '0.00'}</div>
+                  <img src="/usdc.png" alt="USDC 标志" className="ml-2 w-8 h-8" />
+                </div>
+
+                <Tabs defaultValue="send" className="w-full">
+                  <TabsContent value="send" className="space-y-4">
+                    <div className="space-y-2">
+                      <Input
+                        ref={addressInput}
+                        placeholder="收款地址"
+                        className="bg-[#2a2a2a] border-0 text-white placeholder:text-gray-500"
+                      />
+                      <Input
+                        ref={valueInput}
+                        placeholder="USDC 金额"
+                        type="number"
+                        className="bg-[#2a2a2a] border-0 text-white placeholder:text-gray-500"
+                      />
+                      <Button
+                        onClick={handleSendTransaction}
+                        className="w-full bg-purple-700 hover:bg-purple-600"
+                      >
+                        转账
+                      </Button>
+                    </div>
+
+                    {receipt && (
+                      <div className="mt-4 p-4 bg-[#2a2a2a] rounded-lg">
+                        <div className="text-sm text-gray-400">交易回执：</div>
+                        <pre className="text-xs overflow-auto">
+                          {JSON.stringify(receipt, bigIntReplacer, 2)}
+                        </pre>
+                      </div>
+                    )}
+                  </TabsContent>
+                </Tabs>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+        <div className="flex justify-center items-center space-x-4 text-white text-sm mt-4">
+        <a href="https://developers.circle.com/stablecoins/what-is-usdc" className="hover:text-purple-400 transition-colors">什么是 USDC</a>
+        <a href="https://developers.circle.com/wallets" className="hover:text-purple-400 transition-colors">开发者工具</a>
+        <a href="https://www.circle.com" target="_blank" rel="noopener noreferrer" className="hover:text-purple-400 transition-colors">访问 Circle.com</a>
+      </div>
+      </div>
+    </div>
+  )
+}
+```
+
+4. 更新主页面
+
+使用以下代码更新 `app/page.tsx`：
+
+```javascript
+import WalletInterface from './features/wallet/components/WalletInterface'
+import Image from 'next/image'
+
+export default function Home() {
+  return (
+    <main>
+      <WalletInterface />
+    </main>
+
+  )
+}
+```
+
+5. 添加 TypeScript 声明
+
+      创建 `types/global.d.ts`，并复制以下代码：
+
+```javascript
+declare global {
+    interface Window {
+      ethereum?: any;
+    }
+  }
+
+  export {}
+```
+
+## 第 3 部分：使用
+
+按照以下步骤使用你的应用。
+
+1. 启动开发服务器
+
+```shell
+npm run dev
+```
+
+2. 连接钱包
+
+- 点击“连接钱包”
+- 在 Uniswap Wallet 中批准连接请求
+
+3. 转账 USDC
+
+- 输入收款地址
+- 输入 USDC 金额
+- 点击“转账”
+- 在 Uniswap Wallet 中批准交易
+
+## 总结
+
+本指南介绍了如何创建一个用于在 Unichain 网络上转移 USDC 的 dApp。如需了解更多信息，请参阅 [Circle 开发者文档](https://developers.circle.com/)。祝你编码愉快！

@@ -1,0 +1,44 @@
+---
+title: Uniswap v2 兑换
+sidebarTitle: 兑换
+description: 了解 Uniswap v2 兑换如何改变储备，以及执行过程中如何验证代币转账。
+---
+
+![](./images/trade.jpg)
+
+## 简介
+
+在 Uniswap 中，代币兑换是用一种 ERC-20 代币兑换另一种代币的简单方式。
+
+对终端用户而言，兑换操作很直观：用户选择输入代币和输出代币，指定输入数量，协议会计算他们将收到多少输出代币。随后用户只需点击一次即可执行兑换，并立即在钱包中收到输出代币。
+
+本指南将介绍协议层面的兑换过程，帮助你更深入地了解 Uniswap 的工作方式。
+
+Uniswap 中的兑换与传统平台上的交易不同。Uniswap 不使用订单簿来表示流动性或确定价格，而是使用自动做市商机制，即时反馈汇率和滑点。
+
+正如我们在[协议概览](/docs/get-started/concepts/how-uniswap-works)中所了解的，Uniswap 上的每个 Pair 底层都由一个流动性资金池支撑。流动性资金池是持有两种不同代币余额，并规定其存入和提取规则的智能合约。
+
+这条规则就是[恒定乘积公式](/docs/get-started/concepts/glossary#constant-product-formula)。取出（买入）任意一种代币时，都必须按比例存入（卖出）另一种代币，以维持乘积不变。
+
+## 兑换的组成
+
+从最基本的层面看，Uniswap v2 中的所有兑换都发生在一个名为 `swap` 的函数中：
+
+```solidity
+function swap(uint amount0Out, uint amount1Out, address to, bytes calldata data);
+```
+
+## 接收代币
+
+从函数签名应该可以看出，Uniswap 要求 `swap` 调用方通过 `amount{0,1}Out` 参数_指定希望收到多少输出代币_；这些参数分别对应所需的 `token{0,1}` 数量。
+
+## 发送代币
+
+不那么明显的是，Uniswap 如何_接收_作为兑换付款的代币。通常，需要代币来执行某些功能的智能合约会要求调用方先在代币合约上授权，然后调用一个会进一步在代币合约上调用 transferFrom 的函数。v2 Pair 接收代币的方式并非如此。Pair 会在每次交互_结束时_检查其代币余额。然后在_下一次_交互开始时，将当前余额与存储值相减，以确定当前交互者发送的代币数量。有关这种设计的理由，请参阅<a href='https://uniswap.org/whitepaper.pdf' rel='noopener noreferrer'>白皮书</a>。
+
+要点是：**调用 swap 之前必须先将代币转入 Pair**（唯一例外是[闪电兑换](/docs/protocols/v2/concepts/flash-swap)）。这意味着，要安全地使用 `swap` 函数，必须从_另一个智能合约_调用它。另一种做法是先将代币转入 Pair，再调用 `swap`；如果这两个步骤不是原子执行，这样做并不安全，因为已发送的代币会面临被套利的风险。
+
+## 开发者资源
+
+- 如需了解如何在智能合约中实现代币兑换，请阅读 [v2 兑换指南](/docs/protocols/v2/guides/swapping)。
+- 如需了解如何通过界面执行兑换，请阅读 [交易（SDK）](/docs/sdks/v2/guides/swapping)
